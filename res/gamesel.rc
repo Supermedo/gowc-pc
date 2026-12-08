@@ -1,0 +1,6 @@
+// SuperMedo God of War Collection PC: the gamesel.exe icon (resource 1: platform/window.cpp loads it for the window).
+// Made by tools/make_icons.py from the game's own title logo.
+1 ICON "gamesel.ico"
+
+// the manifest (Common Controls 6 for the game-copy dialogs, platform/game_copy.cpp)
+1 24 "gowc.manifest"

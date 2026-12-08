@@ -1,0 +1,49 @@
+// SuperMedo God of War Collection PC - the PC settings (settings.ini beside the exe).
+//
+// Both games show some of these in their own Options menu (rows the PS3 hid or that mean nothing on PC, relabelled;
+// see the games' FLP_ShellA patches). Values are read and written from any thread. set() applies the value at once and rewrites the file.
+#pragma once
+
+namespace gowc::platform::settings {
+
+enum Key {
+    kFullscreen,      // 0 windowed, 1 borderless fullscreen: Alt+Enter / F11 (kept here)
+    kTextureFilter,   // 0 the game's own, 1 anisotropic 8x, 2 anisotropic 16x (file only)
+    kVibration,       // 0 off, 1 on (the controller's motors; GOW2: file only)
+    kBackgroundAudio, // 1 the sound plays on while the window is in the background, 0 muted there (file only)
+    kWindowWidth,     // the window's client size at start (file only)
+    kWindowHeight,
+    kUnlockedFps,     // 0 the game's 60 FPS, 1 unlocked (the game steps by each frame's real time, so it keeps its speed)
+    kMaxFps,          // the limit while unlocked; 0: the monitor's refresh rate (twice it with VSync off) (file only)
+    kRenderScale,     // the render resolution against the game's 720p: 1 720p, 2 1440p, 3 2160p (the window is
+                      // resized to it too, as far as the screen allows)
+    kVSync,           // 1 frames shown on the monitor's refresh, 0 at once (tearing allowed, no waiting)
+    kAntiAliasing,    // 0 the game's own, 1 also FXAA over the finished picture (not with an upscaler on)
+    // upscaling, see platform/rsx/upscale.h. In the file by name: Upscaler=Off|DLSS|FSR,
+    // UpscaleMode=Native|Quality|Balanced|Performance|UltraPerformance (Native: DLAA / FSR Native AA), Sharpness=0..10.
+    // With an upscaler on, RenderScale is not used: the picture is made at the window's size and the 3D scene at the
+    // mode's share of it. Changes apply at once.
+    kUpscaler,        // 0 off, 1 NVIDIA DLSS, 2 AMD FSR
+    kUpscaleMode,     // 0 native, 1 quality, 2 balanced, 3 performance, 4 ultra performance
+    kSharpness,       // 0..10
+    kKeyCount
+};
+
+int get(Key k);
+inline bool fps_unlocked() { return get(kUnlockedFps) != 0; }
+void set(Key k, int v);
+// rewrite settings.ini now (PC controls: platform/input_bindings.cpp keeps its "Bind.*" lines in the same file)
+void save_now();
+
+// (an Options row shows RenderScale as 0 / 1 / 2: menu_value / from_menu)
+inline int menu_value(Key k, int v) { return k == kRenderScale ? v - 1 : v; }
+inline int from_menu(Key k, int v) { return k == kRenderScale ? v + 1 : v; }
+
+// the setting an Options row's variable stands for (the name after the movie source's "PS2_" prefix, e.g.
+// "PC_VSync"); -1 for any other name. GOW1's names have the length of the PS2 names they replace in place.
+int menu_var(const char* name);
+
+// the name a key's value is written with in settings.ini (null: written as a number)
+const char* value_name(Key k, int v);
+
+}  // namespace gowc::platform::settings

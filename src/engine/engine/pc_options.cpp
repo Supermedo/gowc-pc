@@ -1,0 +1,69 @@
+// SuperMedo God of War Collection PC - the PC settings rows of both games' Options menus (PC code, no PS3
+// counterpart). The rows the PS3 hid (Progressive Scan, Sound Mode, Vibration; GOW1 also Soften) are shown again,
+// Full Screen / Full Frame (WideScreen, always full on PC) becomes VSync, and their actions read and write "PS2_PC_*" variables instead of the PS2 ones (GOW1: src/gow1/engine/flash_movie.cpp,
+// GOW2: src/gow2/engine/flp_load2.cpp). The games' "PS2_" sources answer those names here, from the PC settings
+// (platform/settings.h, saved in settings.ini), so the games' own option words are never touched.
+#include "gow1/engine/flash_player.h"
+#include "platform/pc_menu.h"
+#include "platform/settings.h"
+
+#include <cmath>
+#include <cstring>
+#include <unordered_map>
+
+namespace gowc::engine {
+
+namespace {
+be<u32> g_words[platform::settings::kKeyCount];   // the values handed to the movies (big-endian ints)
+double g_frame_frac = 0.0;                         // PC unlocked frame rate: game time against video frames
+s32 g_frame_offset = 0;
+std::unordered_map<const void*, s32> g_flash_offset;   // each Flash player's g_frame_offset when it started
+}
+
+// PC: with an unlocked frame rate the Flash movies (menus, HUD) pick their frame by game time in 60 Hz frames instead
+// of the video frames counted since they started, so they keep their speed (they are still updated and drawn every
+// frame). Called with each frame's step; nothing changes at 60 FPS.
+void pc_frame_step(f32 step) {
+    if (!platform::settings::fps_unlocked()) return;
+    g_frame_frac += double(step) * 60.0 - 1.0;
+    const double whole = std::floor(g_frame_frac);
+    g_frame_offset += s32(whole);
+    g_frame_frac -= whole;
+}
+
+// a Flash player started (its video frame count is 0)
+void pc_flash_start(const void* player) { g_flash_offset[player] = g_frame_offset; }
+
+// the 60 Hz frames of game time in the player's `ticks` video frames (see pc_frame_step)
+s32 pc_flash_ticks(const void* player, s32 ticks) {
+    const auto it = g_flash_offset.find(player);
+    return it == g_flash_offset.end() ? ticks : ticks + g_frame_offset - it->second;
+}
+
+// the "PS2_" source's read of a PC variable: true (an int) when `name` is one
+bool pc_option_get(const char* name, u32* type, const void** val) {
+    const int k = platform::settings::menu_var(name);
+    if (k < 0) return false;
+    const auto key = platform::settings::Key(k);
+    g_words[k] = u32(platform::settings::menu_value(key, platform::settings::get(key)));
+    *type = 7;
+    *val = &g_words[k];
+    return true;
+}
+
+// the "PS2_" source's write of a PC variable: the setting taken (applied and saved)
+bool pc_option_set(const char* name, u32 type, const void* val) {
+    // PC feature: the Options lists' "Controls" row (GOW1 flash_movie.cpp, GOW2 flp_load2.cpp) sets
+    // PS2_PC_Controls: the PC controls screen opens over the menu (pc_menu keeps the game's pad idle while it is up)
+    if (std::strcmp(name, "PC_Controls") == 0) {
+        platform::pc_menu::open();
+        return true;
+    }
+    const int k = platform::settings::menu_var(name);
+    if (k < 0) return false;
+    const auto key = platform::settings::Key(k);
+    platform::settings::set(key, platform::settings::from_menu(key, value_int(type, val)));
+    return true;
+}
+
+}  // namespace gowc::engine

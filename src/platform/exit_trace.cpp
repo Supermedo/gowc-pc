@@ -1,0 +1,141 @@
+// SuperMedo God of War Collection PC: how the process ended (diagnostics only, no game behaviour).
+//
+// Every way out of the process writes one "[exit]" line to gowc.log and stderr, with the thread and the
+// call stack as module offsets (resolve them with
+// `llvm-symbolizer --relative-address --obj=build_x/gow1.exe 0x<offset>`):
+//   - exit() / return from main: an atexit handler registered first thing (so it runs last);
+//   - a crash: the unhandled-exception filter (code, address, stack);
+//   - fatal(), the window's WM_CLOSE and sys_process_exit print their own lines.
+// A run that ends with none of these lines was terminated from outside (TerminateProcess:
+// `taskkill /F /IM gow1.exe` gives exit code 1, Stop-Process gives 255, Task Manager 1).
+#include "platform/exit_trace.h"
+
+#include <windows.h>
+
+#include <cstdio>
+#include <cstdlib>
+
+#include "gowc/arena.h"
+
+namespace gowc::platform::exit_trace {
+namespace {
+
+void line(const char* text) {
+    gowc::log("%s", text);
+    std::fputs(text, stderr);
+    std::fflush(stderr);
+}
+
+// "  #n module+0xoffset" for each frame (skip = frames of this file to leave out)
+void print_stack(ULONG skip) {
+    void* frames[32];
+    const USHORT n = RtlCaptureStackBackTrace(skip, 32, frames, nullptr);
+    char buf[160];
+    for (USHORT i = 0; i < n; ++i) {
+        HMODULE mod = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<LPCSTR>(frames[i]), &mod) &&
+            GetModuleFileNameA(mod, name, sizeof name)) {
+            const char* base = name;
+            for (const char* p = name; *p; ++p)
+                if (*p == '\\' || *p == '/') base = p + 1;
+            std::snprintf(buf, sizeof buf, "  #%u %s+0x%llx\n", unsigned(i), base,
+                          static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(frames[i]) -
+                                                          reinterpret_cast<uintptr_t>(mod)));
+        } else {
+            std::snprintf(buf, sizeof buf, "  #%u %p\n", unsigned(i), frames[i]);
+        }
+        line(buf);
+    }
+}
+
+// one "  @n module+0xoffset" line for an address
+void print_addr(unsigned i, DWORD64 a) {
+    char buf[160];
+    HMODULE mod = nullptr;
+    char name[MAX_PATH] = "?";
+    if (a && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                reinterpret_cast<LPCSTR>(a), &mod) &&
+        GetModuleFileNameA(mod, name, sizeof name)) {
+        const char* base = name;
+        for (const char* p = name; *p; ++p)
+            if (*p == '\\' || *p == '/') base = p + 1;
+        std::snprintf(buf, sizeof buf, "  @%u %s+0x%llx\n", i, base,
+                      static_cast<unsigned long long>(a - reinterpret_cast<DWORD64>(mod)));
+    } else {
+        std::snprintf(buf, sizeof buf, "  @%u %016llx\n", i, static_cast<unsigned long long>(a));
+    }
+    line(buf);
+}
+
+// the faulting thread's own stack, unwound from the exception context (RtlVirtualUnwind). A call to address 0 (or
+// to any address with no unwind data) is stepped over by taking the return address from [rsp].
+void print_context_stack(CONTEXT c) {
+    line("[exit] crash stack (from the context):\n");
+    if (!c.Rip && !IsBadReadPtr(reinterpret_cast<void*>(c.Rsp), 8)) {   // a call to address 0: its return address
+        c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp);
+        c.Rsp += 8;
+    }
+    for (unsigned i = 0; i < 32 && c.Rip; ++i) {
+        print_addr(i, c.Rip);
+        DWORD64 base = 0;
+        PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &base, nullptr);
+        if (!f) {   // a leaf, or a jump into nothing: the return address is on top of the stack
+            if (IsBadReadPtr(reinterpret_cast<void*>(c.Rsp), 8)) break;
+            c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp);
+            c.Rsp += 8;
+            continue;
+        }
+        void* handler_data = nullptr;
+        DWORD64 frame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &handler_data, &frame, nullptr);
+    }
+}
+
+void on_exit() {
+    char buf[128];
+    std::snprintf(buf, sizeof buf, "[exit] exit() on thread %lu\n", GetCurrentThreadId());
+    line(buf);
+    print_stack(1);
+}
+
+LONG WINAPI on_unhandled(EXCEPTION_POINTERS* ep) {
+    const EXCEPTION_RECORD* r = ep->ExceptionRecord;
+    char buf[200];
+    HMODULE mod = nullptr;
+    uintptr_t off = 0;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCSTR>(r->ExceptionAddress), &mod))
+        off = reinterpret_cast<uintptr_t>(r->ExceptionAddress) - reinterpret_cast<uintptr_t>(mod);
+    std::snprintf(buf, sizeof buf, "[exit] crash: exception 0x%08lx at %p (module offset 0x%llx) thread %lu, info %llx %llx\n",
+                  r->ExceptionCode, r->ExceptionAddress, static_cast<unsigned long long>(off), GetCurrentThreadId(),
+                  r->NumberParameters > 0 ? static_cast<unsigned long long>(r->ExceptionInformation[0]) : 0ull,
+                  r->NumberParameters > 1 ? static_cast<unsigned long long>(r->ExceptionInformation[1]) : 0ull);
+    line(buf);
+    print_stack(0);
+    print_context_stack(*ep->ContextRecord);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+}  // namespace
+
+void install() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "[proc] pid %lu\n", GetCurrentProcessId());
+    gowc::log("%s", buf);
+    std::atexit(on_exit);
+    SetUnhandledExceptionFilter(on_unhandled);
+}
+
+void note(const char* what) {
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "[exit] %s (thread %lu)\n", what, GetCurrentThreadId());
+    line(buf);
+    print_stack(1);
+}
+
+}  // namespace gowc::platform::exit_trace

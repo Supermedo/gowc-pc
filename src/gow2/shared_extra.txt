@@ -1,0 +1,34 @@
+# GOW1 files the gow2 target compiles although some of their functions differ in GOW2 (tools/gow2_files.py).
+# Only for files whose differing functions nothing in gow2 can reach (no vtable / callback table names them);
+# the files' closed functions are the ones gow2 uses. One path per line, '#' starts a comment.
+src/gow1/boot/data_static_init.cpp    # .ctors bodies; 6 GOW1 units' bodies differ in GOW2 (not wired)
+src/gow1/boot/empty_static_init.cpp   # 0x197704 differs (GOW2 0x28e098 not wired)
+src/gow1/assets/c_ctype.cpp           # PC helper (no tags): the "C" ctype table the SDK's locale init reads
+src/gow1/libm/libm.cpp                # PC libm (no tags); the SDK libm is the same in both games
+src/gow1/engine/script_registry.cpp   # SCR_Mirror's init 0x143b34 differs (its GOW2 unit not found yet; not wired)
+src/gow1/engine/fieldtest_table.cpp   # its init 0x1d5de8 differs (GOW2 0x23528c: src/gow2/engine/fieldtest_table.cpp)
+# SPU programs: GOW2's three sound SPU ELFs are byte-identical to GOW1's (next-synth 0x4ee900,
+# effects DSP 0x4ffe80, EDGE zlib 0x4e5280 in src/sdk); its Renderer_SPU 0x4d7d00 is GOW1's code but for the
+# GOWC_GAME branches in renderer_particles.cpp (work/b69_spudiff.py, b69_spuregion.py, b69_spucmp.py)
+src/gow1/spu/renderer_spu.cpp
+src/gow1/spu/renderer_particles.cpp
+src/gow1/spu/next_synth_spu.cpp
+src/gow1/spu/mix_spu.cpp
+src/gow1/spu/pan_spu.cpp
+src/gow1/spu/filter_spu.cpp
+src/gow1/spu/lr1_spu.cpp
+src/gow1/spu/lr1_dsp.cpp
+src/gow1/spu/lr1_lines.cpp
+src/gow1/spu/lr1_reverb.cpp
+src/gow1/render/font.cpp              # 0x151bd4 (static_shader_path_destruct) is "data": GOW2 has ~20 copies, one per static ShaderPath; the C++ takes the path as an argument
+src/gow1/render/draw_context.cpp      # draw_context_draw_list 0x156f38 is open: its callee draw_list_draw differs (GOW2 0x156a3c, 1272 B, not shared: a link stub stops there)
+src/gow1/render/debug_text.cpp
+src/gow1/render/shader_draw.cpp       # model_shader_set_constants 0x213988 = GOW2 0x17ff54 (same code); listed in case the pairing still calls it near
+src/gow1/render/main_loop_passes_b.cpp  # pass_draw_scaled 0x14fe60 (GOW2 has its own: bloom2.cpp), debug_text_add 0x15024c, debug_box_add 0x150820 differ; nothing calls them. GOW2 uses the spare-target save/restore
+src/gow1/game/ghost_trail_b.cpp       # SCR_GhostTrail: GOW2 uses its spline 0x10c244, dtor 0x10c718/0x10c764, reset 0x10c7b0, measure 0x10c9cc; GOW2's own functions in src/gow2/game/ghost_trail2.cpp
+src/gow1/scream/globals.cpp           # SCREAM's data only (no functions, so the closed-file rule never picked it); without it every snd global was a zeroed placeholder: g_system_state 0 made start_sound_system return at once (no synth tick thread, no sound, the movie clock stuck at 0). Values checked against GOW2 0x56cbb0..
+src/gow1/game/blood_spots.cpp         # its frame 0xc1620 differs (GOW2 0xd4f8c: blood_spots_frame2, wired by blood_spots2.cpp; the GOW1 one is not wired)
+src/gow1/scream/grain_table.cpp       # the grain handler table only (data, no functions): gow2 linked a zeroed link stub, so the first grain played jumped to 0 (DEP crash in do_grain, c26 sound). All 51 entries = the closed GOW2 partners of GOW2 0x56db84
+src/gow1/engine/coll_sheet_b.cpp      # sheet_sphere_triangle 0x1ab178 / sheet_sphere_quad 0x1aaebc differ (GOW2 0x2a0a54 / 0x2a0798 in src/gow2/engine/coll_record2.cpp); only sheet_hit_sphere 0x1ab3f0 calls them, through the GOW1 sheet vtable in coll_record.cpp (not wired in gow2)
+src/gow1/game/game_view_b.cpp         # view_packets_build 0x148b84 differs (GOW2 0x23b264, src/gow2/game/view_packets2.cpp) and squares_64 0x1488dc (GOW2 0x23a714 keeps arenas [5] [6] before the others); neither has a caller in either game
+src/gow1/engine/anim_channel_b.cpp    # class3_channel_toggle_in 0x11ff60, class3_channel_uses_heap 0x120bcc, anim_player_uses_heap 0x1179c4 differ (GOW2 0x210f5c / 0x211a3c / 0x20ef88 in src/gow2/engine/class3_track2.cpp); called only from GOW1 code (0x120e88, 0x38598), no table

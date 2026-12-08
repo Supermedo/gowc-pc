@@ -1,0 +1,20 @@
+# build folders
+/build*/
+/out/
+
+# SDK files you add yourself (see third_party/README.md)
+/third_party/dlss/
+/third_party/fsr/bin/
+/tools/ngx_shim/bin/
+/tools/ngx_shim/obj/
+
+# what the games write next to the exes
+gowc.ini
+gowc.log
+settings.ini
+userdata/
+cache/
+shot_*.bmp
+
+__pycache__/
+*.pyc
