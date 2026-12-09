@@ -186,9 +186,12 @@ u32 actor_hurt(Actor* a, f32 amount) {
 }
 
 // @gow1 000601bc
-// the instance's world position, raised by 8 * slot 23 (the actor's height) when `raised`
+// the instance's position (its local matrix's row 3, +0x50), raised by 8 * slot 23 (the actor's height) when
+// `raised`. (Fixed 2026-12-09: this read the world matrix (+0xa0), which a root instance never fills, so actors
+// without an aim joint, the cabin twins among them, were aimed at the world's origin: the auto-aim and the grab
+// lost them unless the stick pointed that way; issues #3 and #6.)
 Vec4* actor_aim_point(Vec4* out, Actor* a, u32 raised) {
-    const be<f32>* w = a->instance->world.m;
+    const be<f32>* w = a->instance->local.m;
     out->x = f32(w[12]);
     out->y = f32(w[13]);
     out->z = f32(w[14]);

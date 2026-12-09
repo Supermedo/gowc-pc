@@ -220,13 +220,16 @@ u32 class3_channel_eval_count(u8* ch) {
 }
 
 // @gow1 00134800 @gow2 0022750c  an evaluator for `clip` made by the track (its slot 0x08), linked into the track's ring
-// before the first one keyed higher than `key` (so the ring stays sorted, equal keys in arrival order),
-// counted (+0x18) and keyed (its +0x18)
+// before the first one keyed `key` or lower (so the ring stays sorted from the highest key down, equal keys
+// newest first), counted (+0x18) and keyed (its +0x18).
+// (Fixed 2026-12-09, issue #4: this walked on while the key was <= `key`, the opposite of the PS3's
+// `cmpw key_at_pos, key; ble insert` at 0x134878 / 0x227584, so every blend track had its clips in reverse: the
+// hero's walk / run blend took run, walk and slow walk for its three turn clips and never played the walk.)
 u8* class3_track_add_eval(u8* t, u8* clip, u32 mode, s32 key) {
     u8* e = vcall<u8*>(t, 2, clip, mode);
     u8* head = t + 0xc;
     u8* pos = class3_first(head);
-    while (pos && head != pos + 4 && s32(*reinterpret_cast<be<s32>*>(pos + 0x18)) <= key) pos = class3_next(pos);
+    while (pos && head != pos + 4 && s32(*reinterpret_cast<be<s32>*>(pos + 0x18)) > key) pos = class3_next(pos);
     // (a null link is never met: the ring always comes back to the head)
     u8* at = pos ? pos + 4 : nullptr;
     const u32 node = class3_link_of(e);

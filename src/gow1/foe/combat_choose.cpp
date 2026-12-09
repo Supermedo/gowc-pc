@@ -344,6 +344,7 @@ void combat_choose(f32 point, CombatCtl* c, u32 pad) {
             f32 t = f32(fld<be<f32>>(ev, 0xc)) / len;
             if (!(t > 0.0f)) t = 0.0f;
             else if (!(t < 1.0f)) t = 1.0f;
+            t = combat_seen_point(c, t);   // PC: the point a fixed step would see (issue #6)
             if (!(f32(u16(l->start)) / 65535.0f <= t)) continue;
             if (!(f32(u16(l->end)) / 65535.0f >= t)) continue;
             {   // TEMP s80: Kratos's follow-up links of move 800 / 204 each frame (window, time, clip length)

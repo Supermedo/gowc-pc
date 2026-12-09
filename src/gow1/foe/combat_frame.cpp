@@ -3,6 +3,7 @@
 // tie joints (0xce89c), switches the creature's weapon trails, and when the playing move gets to the point
 // the queued move waits for (or ends) asks for the next move (combat_choose.cpp) and plays it.
 #include <cmath>
+#include <unordered_map>
 #include <cstring>
 
 #include "gow1/foe/combat_ctl.h"
@@ -436,6 +437,32 @@ void combat_apply_blend(CombatCtl* c) {
     c->_28 = 0;
 }
 
+namespace {
+// PC (issue #6, see combat_seen_point): each controller's forecast point from its last frame, kept with the
+// move and evaluator it was made for and the frame it was made in
+struct Forecast {
+    const CombatCtl* ctl = nullptr;
+    u32 move = 0, eval = 0;
+    s32 frame = 0;
+    f32 point = 0.0f;
+};
+std::unordered_map<const CombatCtl*, Forecast> g_forecasts;
+
+// the forecast `c` made last frame (none when it was made in another frame), forgotten
+Forecast forecast_take(CombatCtl* c) {
+    auto it = g_forecasts.find(c);
+    if (it == g_forecasts.end()) return Forecast{};
+    Forecast f = it->second;
+    g_forecasts.erase(it);
+    if (f.frame != frame_now() - 1) return Forecast{};
+    return f;
+}
+
+void forecast_note(CombatCtl* c, f32 point) {
+    g_forecasts[c] = Forecast{c, addr_of(c->move.get()), addr_of(c->eval.get()), frame_now(), point};
+}
+}  // namespace
+
 // @gow1 000d3700  the controller's frame (the creature's finish frame)
 void combat_frame(CombatCtl* c) {
     Actor* cr = c->creature;
@@ -477,6 +504,11 @@ void combat_frame(CombatCtl* c) {
         else if (!(point < 1.0f)) point = 1.0f;
     }
 
+    {   // PC: last frame's forecast, for combat_seen_point (issue #6)
+        const Forecast f = forecast_take(c);
+        combat_seen_set(f.ctl, f.move, f.eval, f.point);
+    }
+    if (c->playing) forecast_note(c, point);
     f32 next = queue_next_at(c);
     if (point < next) {
         combat_choose(point, c, pad);
@@ -508,6 +540,7 @@ void combat_frame(CombatCtl* c) {
         }
     }
 done:
+    combat_seen_set(nullptr, 0, 0, 0.0f);
     combat_tie_check(c);
     combat_apply_blend(c);
 }

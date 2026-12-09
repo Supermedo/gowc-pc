@@ -194,7 +194,7 @@ u32 combat_link_matches(CombatCtl* c, const CombatLink* l, u32* score, s32 kind,
         }
     }
     if (c->playing) {
-        const f32 t = move_point(c);
+        const f32 t = combat_seen_point(c, move_point(c));   // PC: the point a fixed step would see (issue #6)
         if (f32(u16(l->start)) / 65535.0f > t) { S68FAIL(22); return 0; }
         if (f32(u16(l->end)) / 65535.0f < t) { S68FAIL(23); return 0; }
     }
@@ -644,6 +644,33 @@ void creature_ai_table_destruct(u8* t) {
 void creature_ai_table_delete(u8* t) {
     creature_ai_table_destruct(t);
     creature_ai_table_free(t);
+}
+
+// PC (issue #6): a follow-up link ending its window at E is taken on the frame whose time t is still inside the
+// window (t <= E) while the move's forecast point (t + this frame's step) has reached E. On the PS3 every
+// frame's step was the same 1/60 s, so a frame's t was exactly the last frame's forecast and one frame always
+// held both. With an unlocked frame rate each frame's step is its own length: a frame longer than the one
+// before lands t past last frame's forecast, and an E in that gap was never taken: the move played out with
+// nothing queued (the cabin minigame stopped on the vase; issue #6). The windows are therefore tested at t
+// capped at last frame's forecast for the same move: the point a fixed step would have reached. At a steady
+// 60 FPS t equals the forecast and nothing changes.
+// (Kept here, not in combat_frame.cpp, because GOW2 builds this file too: nothing sets it there, so GOW2's
+// windows are tested at t as before.)
+namespace {
+struct Seen {
+    const CombatCtl* ctl = nullptr;
+    u32 move = 0, eval = 0;
+    f32 point = 0.0f;
+};
+Seen g_seen;   // the controller combat_frame is running for (none outside it)
+}  // namespace
+
+void combat_seen_set(const CombatCtl* c, u32 move, u32 eval, f32 point) { g_seen = Seen{c, move, eval, point}; }
+
+f32 combat_seen_point(CombatCtl* c, f32 t) {
+    const Seen& f = g_seen;
+    if (f.ctl != c || f.move != addr_of(c->move.get()) || f.eval != addr_of(c->eval.get())) return t;
+    return t > f.point ? f.point : t;
 }
 
 }  // namespace gowc::foe

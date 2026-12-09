@@ -262,7 +262,10 @@ void repeat_press_run(C4Obj* o) {
     const u32 b = u16(t->button);
     f32 p;
     if (pad_bit(pressed, b)) {
-        const f32 step = f32(t->forward) * 60.0f * dt;
+        // PC: a press counts as at least one 60 Hz frame's worth. The PS3 scaled it by the frame time, which was
+        // never under 1/60 s; with an unlocked frame rate (1/240 s frames) each press pushed a quarter as far and
+        // the mash could not be won (issue #2). At 60 FPS and below this is the PS3's own value.
+        const f32 step = f32(t->forward) * 60.0f * (dt < 1.0f / 60.0f ? 1.0f / 60.0f : dt);
         const f32 force = f32(pad[b + 0x10]) / 255.0f;
         p = std::fmaf(step, 1.0f - (1.0f - force * force) * f32(t->pressure), before);
         if (f32(s.idle) < f32(t->quick_penalty)) p = p - step * (1.0f - f32(s.idle) / f32(t->quick_penalty));

@@ -186,6 +186,11 @@ void combat_tie_align(CombatCtl* c);                             // 0xce89c
 void combat_tie_check(CombatCtl* c);                             // 0xcce44
 void combat_apply_blend(CombatCtl* c);                           // 0xca4a4
 void combat_frame(CombatCtl* c);                                 // 0xd3700
+// PC (issue #6): the playing move's point (0..1) as the links' windows are tested against it: its time now, but
+// not past the point combat_frame forecast for it last frame (see combat_moves.cpp)
+f32 combat_seen_point(CombatCtl* c, f32 t);
+// PC (issue #6): combat_frame's last-frame forecast for c's move / evaluator (c null: none), for the above
+void combat_seen_set(const CombatCtl* c, u32 move, u32 eval, f32 point);
 
 // combat_anim.cpp (an animation player's blend tracks)
 void anim_track_blend_xy(u8* ch, u8* track, f32 x, f32 y);                                    // 0x1224c0

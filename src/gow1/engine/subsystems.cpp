@@ -12,6 +12,7 @@
 #include "platform/settings.h"
 #include "platform/time.h"
 
+#include <cstdio>
 #include <cstdlib>
 
 extern "C" {
@@ -112,11 +113,34 @@ void frame_timing_update() {
         else frames = 100.0f / 100.0f;
         if (!(rate_f > frames)) step = frames / 60.0f;
     }
+    // (PC test aid GOWC_FPS_FILE=<file>, as GOW2's: every 5 frames the file's first character, 0 or 1, sets the
+    // unlocked frame rate setting, so a pad-scripted run reaches a place first and then goes on unlocked)
+    if (static const char* ff = std::getenv("GOWC_FPS_FILE"); ff && *ff) {
+        static u32 n = 0;
+        if (n++ % 5 == 0) {
+            if (std::FILE* fp = std::fopen(ff, "rb")) {
+                const int ch = std::fgetc(fp);
+                std::fclose(fp);
+                if ((ch == '0' || ch == '1') && int(platform::settings::fps_unlocked()) != ch - '0') {
+                    platform::settings::set(platform::settings::kUnlockedFps, ch - '0');
+                    gowc::log("fpsfile: unlocked %c\n", ch);
+                }
+            }
+        }
+    }
     // PC: with an unlocked frame rate every frame steps by its real length (1/600 .. 4/60 s), so the game keeps its
     // speed above 60 FPS (the PS3 stepped 1/60 s a frame unless the adaptive step was on and the frame was late)
     if (platform::settings::fps_unlocked() && rate == 1 && !skipped && !fixed) {
         const f32 percent = f32(u32(tm.delta)) / (s32(render::g_video._30) == 3 ? 115.2f : 96.1f);
         step = (percent < 10.0f ? 10.0f : percent > 400.0f ? 400.0f : percent) / 6000.0f;
+        // (PC test aid GOWC_STEP_JITTER=<percent>: each unlocked step scaled by a random 1 +- percent/100, the
+        // uneven frame times of a real PC in a scripted run)
+        if (static const char* j = std::getenv("GOWC_STEP_JITTER"); j && *j) {
+            static u32 seed = 12345;
+            seed = seed * 1103515245u + 12345u;
+            const f32 r = f32((seed >> 8) & 0xffff) / 65535.0f * 2.0f - 1.0f;
+            step *= 1.0f + r * f32(std::atof(j)) / 100.0f;
+        }
     }
     fr.step = step;
     fr.scaled_step = step * f32(fr.scale_a) * f32(fr.scale_b);

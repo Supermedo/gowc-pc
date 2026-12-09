@@ -1,6 +1,8 @@
 // SuperMedo God of War Collection PC - cellAudio and cellAudioOut: the PS3 audio ports, played through the
 // Windows default render device (WASAPI shared mode; waveOut when WASAPI cannot be opened).
 //
+// (PC feature) The output follows Windows' default device while the game runs (DeviceWatch).
+//
 // A PS3 port is a ring of nBlock blocks of 256 frames (float, nChannel interleaved). The system reads one
 // block every 256/48000 s and advances the port's read index (a u64 the game polls: the block being read, 0..nBlock-1). Here a host thread does
 // the same: it takes the block at the read index, mixes it down to stereo and hands it to the device, paced
@@ -321,19 +323,49 @@ void release(T*& p) {
     p = nullptr;
 }
 
+// (PC feature) the output follows Windows' default device: a change of the default (the player picks other
+// speakers or a headset, or the one in use goes away) is noted here, and the audio thread opens the new one.
+// (Called on a Windows thread: it only sets the flag.)
+std::atomic<bool> g_device_changed{false};
+
+constexpr GUID kIidIUnknown = {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+constexpr GUID kIidIMMNotificationClient = {0x7991eec9, 0x7e89, 0x4d85, {0x83, 0x90, 0x6c, 0x70, 0x3c, 0xec, 0x60, 0xc0}};
+
+class DeviceWatch final : public IMMNotificationClient {
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        if (IsEqualGUID(iid, kIidIUnknown) || IsEqualGUID(iid, kIidIMMNotificationClient)) {
+            *out = static_cast<IMMNotificationClient*>(this);
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 1; }    // (a static object)
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override {
+        if (flow == eRender && role == eConsole) g_device_changed = true;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
+};
+DeviceWatch g_device_watch;
+
+enum class Wasapi { kQuit, kReopen, kFailed };   // kReopen: it played, then the default changed or the device went
+
 // WASAPI shared mode on the default console device (48 kHz float stereo; the audio engine converts to the
-// device's mix format). false when it cannot be opened: the caller falls back to waveOut.
-void run_wasapi() {
-    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
-    IMMDeviceEnumerator* en = nullptr;
+// device's mix format), until the game quits, the default device changes or the device goes away.
+Wasapi run_wasapi(IMMDeviceEnumerator* en) {
     IMMDevice* dev = nullptr;
     IAudioClient* client = nullptr;
     IAudioRenderClient* render = nullptr;
     HANDLE event = nullptr;
+    Wasapi result = Wasapi::kFailed;
     do {
-        if (FAILED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
-                                    reinterpret_cast<void**>(&en))))
-            break;
         if (FAILED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev))) break;
         if (FAILED(dev->Activate(kIidIAudioClient, CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client)))) break;
         WAVEFORMATEXTENSIBLE fmt{};
@@ -371,11 +403,21 @@ void run_wasapi() {
                 gowc::log("[audio] WASAPI open (buffer %u frames)\n", capacity);
             }
         }
+        result = Wasapi::kQuit;
         f32 block[kFrames * 2];
         while (!g_quit.load()) {
             WaitForSingleObject(event, 50);
+            if (g_device_changed.load()) {
+                gowc::log("[audio] the default output device changed: opening it\n");
+                result = Wasapi::kReopen;
+                break;
+            }
             UINT32 padding = 0;
-            if (FAILED(client->GetCurrentPadding(&padding))) break;   // device lost: waveOut takes over
+            if (FAILED(client->GetCurrentPadding(&padding))) {   // the device went away
+                gowc::log("[audio] the output device went away\n");
+                result = Wasapi::kReopen;
+                break;
+            }
             // whole blocks while the buffer has room (the port's pace is the device's)
             while (capacity - padding >= kFrames && !g_quit.load()) {
                 if (FAILED(render->GetBuffer(kFrames, &data))) break;
@@ -390,13 +432,13 @@ void run_wasapi() {
     release(render);
     release(client);
     release(dev);
-    release(en);
     if (event) CloseHandle(event);
-    if (com) CoUninitialize();
+    return result;
 }
 
-// waveOut (eight 16-bit blocks queued), or with no device the clock's pace
-void run_waveout(bool headless) {
+// waveOut (eight 16-bit blocks queued), or with no device the clock's pace. `retry`: (when WASAPI could not be
+// opened) give WASAPI another try when the default device changes, and every 2 s while there is no device at all
+void run_waveout(bool headless, bool retry) {
     HWAVEOUT dev = nullptr;
     if (!headless) {
         WAVEFORMATEX fmt{};
@@ -418,9 +460,11 @@ void run_waveout(bool headless) {
         if (dev) waveOutPrepareHeader(dev, &hdr[i], sizeof(WAVEHDR));
     }
     auto next = std::chrono::steady_clock::now();
+    const auto give_up = next + std::chrono::seconds(2);
     const auto period = std::chrono::nanoseconds(1'000'000'000ull * kFrames / 48000);
     u32 slot = 0;
     while (!g_quit.load()) {
+        if (retry && (g_device_changed.load() || (!dev && std::chrono::steady_clock::now() >= give_up))) break;
         if (dev) {
             if (!(hdr[slot].dwFlags & WHDR_DONE)) {
                 Sleep(1);
@@ -449,9 +493,31 @@ void audio_thread() {
     // (PC test aid GOWC_MUTE=1: no device, as headless; the ports keep the clock's pace)
     const char* mute = std::getenv("GOWC_MUTE");
     const bool headless = std::getenv("GOWC_HEADLESS") != nullptr || (mute && *mute && *mute != '0');
-    if (!headless) run_wasapi();
-    // WASAPI could not be opened or the device went away: waveOut (or the clock) keeps the ports going
-    if (!g_quit.load()) run_waveout(headless);
+    if (headless) {
+        run_waveout(true, false);
+        return;
+    }
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    IMMDeviceEnumerator* en = nullptr;
+    if (FAILED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL, kIidIMMDeviceEnumerator,
+                                reinterpret_cast<void**>(&en))))
+        en = nullptr;
+    const bool watching = en && SUCCEEDED(en->RegisterEndpointNotificationCallback(&g_device_watch));
+    while (!g_quit.load()) {
+        g_device_changed = false;   // (a change from here on is seen: the device is picked after this)
+        const Wasapi r = en ? run_wasapi(en) : Wasapi::kFailed;
+        if (r == Wasapi::kQuit) break;
+        if (r == Wasapi::kReopen) {
+            Sleep(100);   // (a device that went away: Windows picks the new default meanwhile)
+            continue;
+        }
+        // WASAPI could not be opened (no output device, or none that takes a stream): waveOut or the clock keeps
+        // the ports going; with the device watch WASAPI gets another try later
+        run_waveout(false, watching);
+    }
+    if (watching) en->UnregisterEndpointNotificationCallback(&g_device_watch);
+    release(en);
+    if (com) CoUninitialize();
 }
 
 }  // namespace
