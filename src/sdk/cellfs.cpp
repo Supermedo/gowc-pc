@@ -6,9 +6,12 @@
 //   /app_home/...   the disc's PS3_GAME/USRDIR (where the executables live)
 //   /dev_hdd0/...   userdata/dev_hdd0 next to the exe (saves, caches: the only writable place)
 // Opening anything on the disc for writing fails with CELL_EROFS: the port never modifies the copy.
+// A copy dumped to a FAT32 drive has its big files split into .66600, .66601, ... pieces; they read as one file.
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <optional>
@@ -135,11 +138,43 @@ bool map_path(const char* ps3, Target& t) {
     return false;
 }
 
+// A PS3 dump made to a FAT32 drive splits every file over 4 GB into pieces named <file>.66600, <file>.66601, ...
+// (both games' .psarc archives are). Whether `name` is such a piece (*first: the .66600 one).
+bool is_split_piece(const std::string& name, bool* first) {
+    const size_t n = name.size();
+    if (n < 7 || name.compare(n - 6, 4, ".666") != 0 || !isdigit(u8(name[n - 2])) || !isdigit(u8(name[n - 1])))
+        return false;
+    if (first) *first = name.compare(n - 2, 2, "00") == 0;
+    return true;
+}
+
+// the pieces of `p` in order, empty when there are none
+std::vector<fs::path> split_pieces(const fs::path& p) {
+    std::vector<fs::path> out;
+    for (int i = 0; i < 100; ++i) {
+        wchar_t ext[8];
+        swprintf(ext, 8, L".666%02d", i);
+        fs::path q = p;
+        q += ext;
+        std::error_code ec;
+        if (!fs::is_regular_file(q, ec)) break;
+        out.push_back(q);
+    }
+    return out;
+}
+
+struct Piece {
+    HANDLE h;
+    u64 start, size;
+};
+
 struct File {
     HANDLE h = INVALID_HANDLE_VALUE;
     bool dir = false;
     const iso::Entry* entry = nullptr;          // a file in the disc image (h is a handle on the image)
-    u64 pos = 0;                                // its read position
+    std::vector<Piece> pieces;                  // a file split into pieces (h unused)
+    u64 split_size = 0;
+    u64 pos = 0;                                // the read position of an image file or a split one
     struct Name {
         std::string name;                       // UTF-8
         bool dir;
@@ -166,6 +201,55 @@ s32 new_fd(File* f) {
 File* get(s32 fd) {
     std::lock_guard lk(g_lock);
     return fd >= 0 && size_t(fd) < g_files.size() ? g_files[fd] : nullptr;
+}
+
+// opens the pieces of a split file; false (nothing left open) if one can't be opened
+bool open_split(File* f, const std::vector<fs::path>& parts) {
+    for (const fs::path& q : parts) {
+        HANDLE h = CreateFileW(q.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                               nullptr);
+        LARGE_INTEGER sz{};
+        if (h == INVALID_HANDLE_VALUE || !GetFileSizeEx(h, &sz)) {
+            gowc::log("[fs] open of the split piece %ls failed (%lu)\n", q.c_str(), GetLastError());
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            for (const Piece& p : f->pieces) CloseHandle(p.h);
+            f->pieces.clear();
+            return false;
+        }
+        f->pieces.push_back({h, f->split_size, u64(sz.QuadPart)});
+        f->split_size += u64(sz.QuadPart);
+    }
+    return true;
+}
+
+// reads n bytes at off across the pieces; the bytes read, or -1 on an error
+int64_t read_split(const File* f, u64 off, void* buf, u64 n) {
+    auto* out = static_cast<u8*>(buf);
+    u64 total = 0;
+    for (const Piece& p : f->pieces) {
+        if (total == n) break;
+        const u64 at = off + total;
+        if (at >= p.start + p.size) continue;
+        u64 in = at - p.start;
+        while (total < n && in < p.size) {
+            const DWORD chunk = DWORD(std::min<u64>({n - total, p.size - in, 1u << 30}));
+            OVERLAPPED ov{};
+            ov.Offset = DWORD(in);
+            ov.OffsetHigh = DWORD(in >> 32);
+            DWORD got = 0;
+            if (!ReadFile(p.h, out + total, chunk, &got, &ov) && GetLastError() != ERROR_HANDLE_EOF) return -1;
+            if (got == 0) return int64_t(total);
+            total += got;
+            in += got;
+        }
+    }
+    return int64_t(total);
+}
+
+void close_file(File* f) {
+    if (f->h != INVALID_HANDLE_VALUE) CloseHandle(f->h);
+    for (const Piece& p : f->pieces) CloseHandle(p.h);
+    delete f;
 }
 
 void put_u64(be<u32>& hi, be<u32>& lo, u64 v) {
@@ -225,6 +309,23 @@ s32 cellFsOpen(const char* path, s32 flags, be<s32>* fd, const void*, u64) {
     const fs::path& p = t.host;
     std::error_code ec;
     if (fs::is_directory(p, ec)) return CELL_EISDIR;
+    if (!write && !fs::exists(p, ec)) {
+        if (std::vector<fs::path> parts = split_pieces(p); !parts.empty()) {
+            auto* f = new File;
+            if (!open_split(f, parts)) {
+                delete f;
+                return CELL_EIO;
+            }
+            s32 n = new_fd(f);
+            if (n < 0) {
+                close_file(f);
+                return CELL_EMFILE;
+            }
+            gowc::log("[fs] %s: read from %zu split pieces\n", path, parts.size());
+            *fd = n;
+            return CELL_OK;
+        }
+    }
     if (write) fs::create_directories(p.parent_path(), ec);
     DWORD access = GENERIC_READ | ((flags & O_ACCMODE) ? GENERIC_WRITE : 0);
     DWORD disp = OPEN_EXISTING;
@@ -259,8 +360,7 @@ s32 cellFsClose(s32 fd) {
         f = g_files[fd];
         g_files[fd] = nullptr;
     }
-    CloseHandle(f->h);
-    delete f;
+    close_file(f);
     return CELL_OK;
 }
 
@@ -270,6 +370,13 @@ s32 cellFsRead(s32 fd, void* buf, u64 nbytes, be<u64>* nread) {
     if (!f || f->dir) return CELL_EBADF;
     if (f->entry) {
         const int64_t got = disc_image()->read(f->h, *f->entry, f->pos, buf, nbytes);
+        if (got < 0) return CELL_EIO;
+        f->pos += u64(got);
+        if (nread) *nread = u64(got);
+        return CELL_OK;
+    }
+    if (!f->pieces.empty()) {
+        const int64_t got = read_split(f, f->pos, buf, nbytes);
         if (got < 0) return CELL_EIO;
         f->pos += u64(got);
         if (nread) *nread = u64(got);
@@ -290,7 +397,7 @@ s32 cellFsRead(s32 fd, void* buf, u64 nbytes, be<u64>* nread) {
 // @sdk cellFsWrite
 s32 cellFsWrite(s32 fd, const void* buf, u64 nbytes, be<u64>* nwrite) {
     File* f = get(fd);
-    if (!f || f->dir || f->entry) return CELL_EBADF;
+    if (!f || f->dir || f->entry || !f->pieces.empty()) return CELL_EBADF;
     DWORD put = 0;
     if (!WriteFile(f->h, buf, DWORD(nbytes), &put, nullptr)) return CELL_EIO;
     if (nwrite) *nwrite = put;
@@ -302,8 +409,9 @@ s32 cellFsLseek(s32 fd, s64 offset, s32 whence, be<u64>* pos) {
     File* f = get(fd);
     if (!f || f->dir) return CELL_EBADF;
     if (whence < 0 || whence > 2) return CELL_EINVAL;   // SEEK_SET, SEEK_CUR, SEEK_END
-    if (f->entry) {
-        const s64 base = whence == 0 ? 0 : whence == 1 ? s64(f->pos) : s64(f->entry->size);
+    if (f->entry || !f->pieces.empty()) {
+        const u64 size = f->entry ? f->entry->size : f->split_size;
+        const s64 base = whence == 0 ? 0 : whence == 1 ? s64(f->pos) : s64(size);
         if (base + offset < 0) return CELL_EINVAL;
         f->pos = u64(base + offset);
         if (pos) *pos = f->pos;
@@ -325,6 +433,11 @@ s32 cellFsFstat(s32 fd, CellFsStat* sb) {
         return CELL_OK;
     }
     BY_HANDLE_FILE_INFORMATION fi;
+    if (!f->pieces.empty()) {
+        if (!GetFileInformationByHandle(f->pieces[0].h, &fi)) return CELL_EIO;
+        fill_stat(sb, false, f->split_size, unix_time(fi.ftLastWriteTime));
+        return CELL_OK;
+    }
     if (!GetFileInformationByHandle(f->h, &fi)) return CELL_EIO;
     fill_stat(sb, false, (u64(fi.nFileSizeHigh) << 32) | fi.nFileSizeLow, unix_time(fi.ftLastWriteTime));
     return CELL_OK;
@@ -340,7 +453,17 @@ s32 cellFsStat(const char* path, CellFsStat* sb) {
         return CELL_OK;
     }
     WIN32_FILE_ATTRIBUTE_DATA a;
-    if (!GetFileAttributesExW(t.host.c_str(), GetFileExInfoStandard, &a)) return CELL_ENOENT;
+    if (!GetFileAttributesExW(t.host.c_str(), GetFileExInfoStandard, &a)) {
+        u64 size = 0;
+        const std::vector<fs::path> parts = split_pieces(t.host);
+        for (const fs::path& q : parts) {
+            if (!GetFileAttributesExW(q.c_str(), GetFileExInfoStandard, &a)) return CELL_ENOENT;
+            size += (u64(a.nFileSizeHigh) << 32) | a.nFileSizeLow;
+        }
+        if (parts.empty()) return CELL_ENOENT;
+        fill_stat(sb, false, size, unix_time(a.ftLastWriteTime));
+        return CELL_OK;
+    }
     bool dir = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     fill_stat(sb, dir, dir ? 0 : (u64(a.nFileSizeHigh) << 32) | a.nFileSizeLow, unix_time(a.ftLastWriteTime));
     return CELL_OK;
@@ -350,7 +473,7 @@ s32 cellFsStat(const char* path, CellFsStat* sb) {
 s32 cellFsFsync(s32 fd) {
     File* f = get(fd);
     if (!f || f->dir) return CELL_EBADF;
-    if (!f->entry) FlushFileBuffers(f->h);
+    if (!f->entry && f->pieces.empty()) FlushFileBuffers(f->h);
     return CELL_OK;
 }
 
@@ -382,8 +505,15 @@ s32 cellFsOpendir(const char* path, be<s32>* fd) {
         }
         for (auto& e : fs::directory_iterator(t.host, ec)) {
             auto u8 = e.path().filename().u8string();
+            std::string name(u8.begin(), u8.end());
             std::error_code e2;
-            f->entries.push_back({std::string(u8.begin(), u8.end()), e.is_directory(e2)});
+            const bool is_dir = e.is_directory(e2);
+            bool first = false;
+            if (!is_dir && is_split_piece(name, &first)) {   // a split file is listed once, by its own name
+                if (!first) continue;
+                name.resize(name.size() - 6);
+            }
+            f->entries.push_back({name, is_dir});
         }
     }
     s32 n = new_fd(f);
@@ -501,6 +631,10 @@ s32 cellFsAioRead(CellFsAio* aio, be<s32>* id, void (*func)(CellFsAio* aio, s32 
             err = CELL_EBADF;
         } else if (f->entry) {
             const int64_t n = disc_image()->read(f->h, *f->entry, aio->offset, aio->buf.get(), u64(aio->size));
+            if (n < 0) err = CELL_EIO;
+            else got = u64(n);
+        } else if (!f->pieces.empty()) {
+            const int64_t n = read_split(f, aio->offset, aio->buf.get(), u64(aio->size));
             if (n < 0) err = CELL_EIO;
             else got = u64(n);
         } else {

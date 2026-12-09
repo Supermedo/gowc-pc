@@ -24,6 +24,9 @@ You need your own copy of the game. Nothing from the disc is in this repo or in 
   - the folder with `PS3_GAME` in it (the same kind of dump RPCS3 uses), or
   - a decrypted `.iso` of the disc.
 
+A dump made to a FAT32 drive splits the two big game archives into `.66600`, `.66601`... pieces. That's fine,
+leave them as they are.
+
 Encrypted dumps won't work. Other regions can be picked but I've only tested the US disc.
 
 ## Playing
@@ -40,6 +43,13 @@ To use a different copy later, press Square (X on an Xbox pad, J on the keyboard
 More about this in [docs/GAME_COPY.md](docs/GAME_COPY.md).
 
 Saves go in `userdata` next to the exes.
+
+### Updates
+
+From v0.1.1 on, the launcher checks this page for a newer release when it starts. When there is one it shows
+"Update to ..." at the bottom: press Select (View on an Xbox pad, Backspace on the keyboard) and it downloads,
+checks and installs it, then starts again. Only the port's own files are replaced; your saves, settings and
+game copy stay. To turn the check off, add the line `updates=off` to `gowc.ini`.
 
 ## Controls
 

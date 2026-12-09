@@ -1,6 +1,9 @@
 # SuperMedo God of War Collection PC - native source port (decompiled C++).
 cmake_minimum_required(VERSION 3.24)
 project(gowc_pc CXX)
+# the release version: raise it for every release (the launcher offers a GitHub release whose tag is higher;
+# src/gamesel/updater.h)
+set(GOWC_VERSION "0.1.1")
 # the exe icons (res/*.rc, res/*.ico: tools/make_icons.py)
 enable_language(RC)
 set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} -I${CMAKE_SOURCE_DIR}/res")
@@ -93,7 +96,11 @@ set_target_properties(gow2 PROPERTIES EXCLUDE_FROM_ALL ON)
 # starts gow1.exe / gow2.exe from its folder). src/gamesel, docs/GAMESEL_SURVEY.md.
 file(GLOB_RECURSE GAMESEL_SRC CONFIGURE_DEPENDS src/gamesel/*.cpp)
 add_executable(gamesel ${GAMESEL_SRC} res/gamesel.rc)
-target_link_libraries(gamesel PRIVATE gowc_platform winmm)
+target_link_libraries(gamesel PRIVATE gowc_platform winmm winhttp bcrypt)
+target_compile_definitions(gamesel PRIVATE "GOWC_VERSION=\"${GOWC_VERSION}\"")
+if(GOWC_DEV_COPY)   # development builds look for updates only with GOWC_UPDATE_URL
+  target_compile_definitions(gamesel PRIVATE GOWC_DEV_BUILD)
+endif()
 target_link_options(gamesel PRIVATE ${GOWC_LINK_LOW} -static -Wl,--stack,8388608)
 set_target_properties(gamesel PROPERTIES EXCLUDE_FROM_ALL ON)
 

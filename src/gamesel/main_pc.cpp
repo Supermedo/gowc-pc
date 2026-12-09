@@ -21,6 +21,7 @@
 // Picking a game starts gow1.exe / gow2.exe from this exe's folder with the same working directory (the games
 // find the player's game copy like this launcher: platform/game_copy.h), then the launcher exits.
 // (PC feature) Square changes the game copy: the copy dialogs, then the launcher starts again with the new one.
+// (PC feature) Select installs a newer release when there is one (gamesel/updater.h).
 #include <windows.h>
 #include <mmsystem.h>
 
@@ -31,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include "gamesel/updater.h"
 #include "gowc/arena.h"
 #include "platform/game_copy.h"
 #include "platform/input_bindings.h"
@@ -99,6 +101,7 @@ struct Menu {
     bool quit = false;                   // +0x344
     int launch = -1;                     // the game to start (the exitspawn path at 0x1f00d00)
     bool change_copy = false;            // (PC feature) square: choose another game copy
+    bool do_update = false;              // (PC feature) select: install the newer release
 };
 
 struct Input {
@@ -107,6 +110,7 @@ struct Input {
     bool cross = false, circle = false, quit_key = false;   // pressed this frame (edges)
     bool controls = false;                                  // (PC feature) triangle: the CONTROLS screen
     bool copy = false;                                      // (PC feature) square: change the game copy
+    bool update = false;                                    // (PC feature) select: update the port
 };
 
 bool edge(bool now, bool& was) {
@@ -135,6 +139,8 @@ void update(Menu& m, const Input& in) {
             gowc::platform::pc_menu::open();   // (PC feature) the CONTROLS screen; the pad reads idle while it is open
         } else if (in.copy) {
             m.change_copy = true;              // (PC feature) the game-copy dialogs (main loop)
+        } else if (in.update) {
+            m.do_update = true;                // (PC feature) the update, when there is one (main loop)
         } else if (in.cross) {
             if (m.index == 2) m.overlay = kTiny;
             else m.leave = kTiny;   // 0, 1: start a game; 3: the credits movie
@@ -265,8 +271,16 @@ void add_hints(float alpha, float bonus) {
                      (cy + bh * 0.5f) / kH, bonus, true);
     }
     alpha *= 1.0f - bonus;
+    // (PC feature) this build's version, small in the corner, and the update when there is one
+    const std::string ver = std::string("v") + gowc::updater::version();
+    const float vcap = 11.0f;
+    ov::add_text(ver.c_str(), (1240.0f - gowc::platform::ui::text_width(ver.c_str(), vcap)) / kW, 690.0f / kH,
+                 vcap / kH, alpha * 0.6f);
+    const std::string newer = gowc::updater::newer_version();
+    const std::string update = newer.empty() ? std::string() : "= Update to " + newer;
     if (set == 3) {   // the PlayStation set: the pictures' own line stays; only the CONTROLS hint is added
         ov::add_text("Triangle = Controls    Square = Game Copy", 345.0f / kW, cy / kH, cap / kH, alpha);
+        if (!update.empty()) ov::add_text(("Select " + update).c_str(), 345.0f / kW, (cy + 28.0f) / kH, cap / kH, alpha);
         return;
     }
     float x = 126.0f;
@@ -282,6 +296,7 @@ void add_hints(float alpha, float bonus) {
     item(bd::kCross, "= Select");
     item(bd::kTriangle, "= Controls");
     item(bd::kSquare, "= Game Copy");
+    if (!update.empty()) item(bd::kSelect, update.c_str());
 }
 
 // ---- input: the SDK pad (XInput pad 0, the port's keyboard map, GOWC_PADSCRIPT) plus Esc
@@ -289,7 +304,8 @@ void add_hints(float alpha, float bonus) {
 bool g_input_resync = false;   // after the game-copy dialogs: what is held now counts as pressed before
 
 Input read_input(Menu& m) {
-    static bool was_cross = false, was_circle = false, was_esc = false, was_triangle = false, was_square = false;
+    static bool was_cross = false, was_circle = false, was_esc = false, was_triangle = false, was_square = false,
+                was_select = false;
     Input in;
     CellPadData pad{};
     if (cellPadGetData(0, &pad) == 0 && pad.len > 0) {
@@ -305,6 +321,7 @@ Input read_input(Menu& m) {
         in.circle = edge(d2 & 0x20, was_circle);
         in.controls = edge(d2 & 0x10, was_triangle);   // (PC feature) triangle: the CONTROLS screen
         in.copy = edge(d2 & 0x80, was_square);          // (PC feature) square: change the game copy
+        in.update = edge(d1 & 0x01, was_select);        // (PC feature) select: update the port
     }
     const HWND w = HWND(gowc::platform::window::hwnd());
     const bool focus = w && GetForegroundWindow() == w;
@@ -418,6 +435,9 @@ void flip(Display& d) {
 
 int main(int, char**) {
     gowc::arena::init();
+    gowc::log("[gamesel] version %s\n", gowc::updater::version());
+    gowc::updater::clean_old();     // (PC feature) what the last update left behind
+    gowc::updater::start_check();   // (PC feature) a newer release? (in the background)
     if (!gowc::game_copy::ensure()) return 0;   // the player's game copy (platform/game_copy.h); none: quit
     gowc::sdk::libc_init();
 
@@ -458,7 +478,7 @@ int main(int, char**) {
         // the menu's fades count 60 Hz frames: run as many steps as 60 Hz wall time asks for
         QueryPerformanceCounter(&now);
         const u64 due = u64((now.QuadPart - t0.QuadPart) * 60 / freq.QuadPart) + 1;
-        for (int n = 0; steps < due && n < 4 && !m.quit && !m.change_copy; ++n, ++steps) update(m, read_input(m));
+        for (int n = 0; steps < due && n < 4 && !m.quit && !m.change_copy && !m.do_update; ++n, ++steps) update(m, read_input(m));
         if (steps < due) steps = due;   // (fell behind: drop the rest)
         if (m.change_copy) {   // (PC feature) square: the game-copy dialogs over the window; a new copy: start again
             m.change_copy = false;
@@ -466,6 +486,15 @@ int main(int, char**) {
             g_input_resync = true;
             QueryPerformanceCounter(&t0);   // (the fades go on from where they were)
             steps = 0;
+        }
+        if (m.do_update) {   // (PC feature) select: download and install the newer release; on success it restarts
+            m.do_update = false;
+            if (!gowc::updater::newer_version().empty()) {
+                gowc::updater::install(gowc::platform::window::hwnd());
+                g_input_resync = true;
+                QueryPerformanceCounter(&t0);
+                steps = 0;
+            }
         }
         set_music_volume(1.0f - std::fabs(m.black));
         const bool ps_icons = gowc::platform::bindings::icon_set() == 3;

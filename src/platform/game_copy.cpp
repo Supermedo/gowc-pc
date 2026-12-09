@@ -120,6 +120,18 @@ struct Copy {
         std::error_code ec;
         return fs::is_directory(host(rel), ec);
     }
+    // a file, or (in a folder dumped to a FAT32 drive) the first of its .66600, .66601, ... pieces
+    bool has_file(const std::string& rel) const {
+        if (loc.iso) {
+            const iso::Entry* e = img.find(rel);
+            return e && !e->dir;
+        }
+        std::error_code ec;
+        fs::path p = host(rel);
+        if (fs::is_regular_file(p, ec)) return true;
+        p += L".66600";
+        return fs::is_regular_file(p, ec);
+    }
 };
 
 // PARAM.SFO: the TITLE_ID and TITLE strings
@@ -190,6 +202,16 @@ Check check(const Location& loc) {
     for (const char* d : {"GOW1", "GOW2"}) {
         if (!cp.is_dir(std::string("PS3_GAME/USRDIR/") + d)) {
             c.problem = L"It has no PS3_GAME\\USRDIR\\" + widen(d) + L" folder. Is the copy complete?";
+            return c;
+        }
+    }
+    // each game's data is one big archive (6 to 7 GB); a copy that lost it can't start that game
+    for (const char* a : {"GOW1/exec/gow1.psarc", "GOW2/exec/gow2.psarc"}) {
+        if (!cp.has_file(std::string("PS3_GAME/USRDIR/") + a)) {
+            std::wstring w = widen(a);
+            std::replace(w.begin(), w.end(), L'/', L'\\');
+            c.problem = L"It is missing PS3_GAME\\USRDIR\\" + w + L", the game's data archive (6 to 7 GB). The copy "
+                        L"is not complete: copy that file over again from your dump.";
             return c;
         }
     }
