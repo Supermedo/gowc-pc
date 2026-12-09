@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 project(gowc_pc CXX)
 # the release version: raise it for every release (the launcher offers a GitHub release whose tag is higher;
 # src/gamesel/updater.h)
-set(GOWC_VERSION "0.1.2")
+set(GOWC_VERSION "0.1.3")
 # the exe icons (res/*.rc, res/*.ico: tools/make_icons.py)
 enable_language(RC)
 set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} -I${CMAKE_SOURCE_DIR}/res")

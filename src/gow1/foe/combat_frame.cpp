@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <cstring>
 
+#include "gow1/engine/pc_frames.h"
 #include "gow1/foe/combat_ctl.h"
 #include "gow1/core/quat.h"
 #include "gow1/core/trig.h"
@@ -294,7 +295,7 @@ void combat_turn(CombatCtl* c) {
     be<f32> want[4], have[4], q[4];
     math::mat3_to_quat(want, want_rows);
     math::mat3_to_quat(have, m.m);
-    math::quat_slerp(t * rate, 0.0f, q, have, want);
+    math::quat_slerp(engine::pc_share(rate, t), 0.0f, q, have, want);   // (PC: t * rate at 60 FPS)
     be<f32>* xf = cr->xf.m;
     quat_to_rows(q[0], q[1], q[2], q[3], xf);
     xf[12] = m.m[12];
@@ -397,18 +398,20 @@ void combat_tie_align(CombatCtl* c) {
     be<f32> qt[4], qw[4], q[4];
     math::mat3_to_quat(qt, tln.m);
     math::mat3_to_quat(qw, want.m);
-    math::quat_slerp(blend, 0.0f, q, qt, qw);
+    // PC: the blend is a share a frame; at an unlocked frame rate the share for this frame's length
+    const f32 share = engine::pc_ease(blend);
+    math::quat_slerp(share, 0.0f, q, qt, qw);
     be<f32>* xf = t->xf.m;
     quat_to_rows(q[0], q[1], q[2], q[3], xf);
     xf[12] = tl.m[12];
     xf[13] = tl.m[13];
     xf[14] = tl.m[14];
     xf[15] = tl.m[15];
-    tc->_00[3] = blend * (f32(want.m[15]) - f32(tl.m[15]));
-    tc->_00[1] = blend * (f32(want.m[13]) - f32(tl.m[13]));
-    tc->_00[2] = blend * (f32(want.m[14]) - f32(tl.m[14]));
-    tc->_00[0] = blend * (f32(want.m[12]) - f32(tl.m[12]));
-    f32 next = blend * 1.1f;
+    tc->_00[3] = share * (f32(want.m[15]) - f32(tl.m[15]));
+    tc->_00[1] = share * (f32(want.m[13]) - f32(tl.m[13]));
+    tc->_00[2] = share * (f32(want.m[14]) - f32(tl.m[14]));
+    tc->_00[0] = share * (f32(want.m[12]) - f32(tl.m[12]));
+    f32 next = blend * engine::pc_decay(1.1f);
     if (next > 1.0f) next = 1.0f;
     tc->_1bc = next;
 }
@@ -472,7 +475,7 @@ void combat_frame(CombatCtl* c) {
         combat_face_focus(c);
         cr = c->creature;
     }
-    c->_2c = std::fmaf(f32(c->_30) - f32(c->_2c), 0.1f, f32(c->_2c));
+    c->_2c = std::fmaf(f32(c->_30) - f32(c->_2c), engine::pc_ease(0.1f), f32(c->_2c));   // (PC: a tenth a 60 Hz frame)
     const f32 t34 = f32(c->_34) - f32(g_0052b750);
     c->_34 = t34;
     if (t34 <= 0.0f) c->_30 = 1.0f;

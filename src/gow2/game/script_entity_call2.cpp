@@ -16,6 +16,7 @@
 #include "gow1/engine/util_rng.h"
 #include "gow1/engine/world_level.h"
 #include "gow1/platform/media.h"
+#include "gow2/engine/pc_frames2.h"
 #include "gow2/game/level_system2.h"
 #include "engine/mem/heap.h"
 #include "sdk/libc.h"
@@ -63,7 +64,9 @@ s32 fctiwz(f32 x) {
 }
 // the fade's length in frames; a fade already running keeps its progress in proportion
 void fade_set_frames(u8* t, f32 seconds) {
-    const s32 n = fctiwz(seconds / f32(g_0056baec));
+    // PC: at an unlocked frame rate the length is in 60 Hz frames (the step taken back to a 60 Hz frame), as the
+    // fade counts them (script_frame2.cpp); locked, the PS3 line
+    const s32 n = fctiwz(seconds * engine::g_pc_frames2 / f32(g_0056baec));
     const s32 old = s32(u32(word(t, 0x38)));
     if (old == 0) {
         word(t, 0x34) = 0;

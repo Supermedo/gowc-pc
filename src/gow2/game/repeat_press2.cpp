@@ -52,6 +52,7 @@ u8* handle_obj(u32 h) {
 }
 u8* ctl_of(u8* c) { return engine::vcall<u8*>(c, 13); }   // the creature's animation controller
 u8* st() { return g_0058dbb8; }
+f32 g_press_hold2 = 0.0f;   // PC: what is left of the 1/60 s of the last press (repeat_press_tick2)
 }  // namespace
 
 // @gow2 0011ce08  SCR_RepeatPress's release: with the script creature (+0x64) still there and the template's end
@@ -99,9 +100,19 @@ void repeat_press_tick2(engine::C4Obj* co) {
         } else {
             nb = gain + bar;
         }
+        // PC: that press frame was 1/60 s without decay or idle time on the PS3. What a shorter frame (unlocked
+        // frame rate) leaves of it is taken off the next frames, so the same mash gets as far as at 60 FPS
+        // (GOW1 repeat_press_run, issue #2)
+        g_press_hold2 = dt < 1.0f / 60.0f ? 1.0f / 60.0f - dt : 0.0f;
     } else {
-        const f32 decay = dt * f32(f(tp, 0x10));
-        f(s, 0x24) = dt + f32(f(s, 0x24));
+        f32 d = dt;
+        if (g_press_hold2 > 0.0f) {
+            const f32 use = g_press_hold2 < d ? g_press_hold2 : d;
+            g_press_hold2 -= use;
+            d -= use;
+        }
+        const f32 decay = d * f32(f(tp, 0x10));
+        f(s, 0x24) = d + f32(f(s, 0x24));
         nb = bar - decay;
     }
     if (nb < 0.0f) {
@@ -157,6 +168,7 @@ void scr_repeat_press2(engine::C4Obj* co) {
     w(s, 0x20) = u32(w(o, 0x74));
     f(s, 0x28) = 0.0f;
     f(s, 0x2c) = 0.0f;
+    g_press_hold2 = 0.0f;
     f(s, 0x30) = 0.0f;
     w(s, 0x40) = u32(w(hv, 0x4c));
     w(s, 0x34) = 0u;

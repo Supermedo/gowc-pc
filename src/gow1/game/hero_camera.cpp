@@ -2,6 +2,7 @@
 // 0x8e4 bytes made by the hero handle's first run, 0x352454): the game camera ("The_Viewport"'s camera at +8),
 // a template mode (+0x10) and a ring of 4 camera modes (+0x178, 0x164 bytes each; head +0x708, tail +0x70c)
 // blended from one "RCM_<name>" camera definition to the next.
+#include "gow1/engine/pc_frames.h"
 #include "gow1/game/hero_camera.h"
 #include "gow1/core/quat.h"
 #include "gow1/core/trig.h"
@@ -768,7 +769,7 @@ void cam_follow_frame(u8* cam) {
     math::mat3_to_quat(q, rot.m);
     auto* turn = reinterpret_cast<be<f32>*>(cam + 0x710);
     be<f32> qs[4];
-    math::quat_slerp(0.1f, 0.0f, qs, turn, q);
+    math::quat_slerp(engine::pc_ease(0.1f), 0.0f, qs, turn, q);   // (PC: a tenth a 60 Hz frame)
     const f32 x = qs[0], y = qs[1], z = qs[2], w = qs[3];
     turn[2] = z;
     turn[3] = w;

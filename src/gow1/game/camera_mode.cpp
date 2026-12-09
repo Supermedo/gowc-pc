@@ -1,6 +1,7 @@
 // SuperMedo God of War Collection PC - decompiled GOW1: a hero camera mode's frame (the unit 0x58514-0x5d2ac
 // of the hero camera): the angle helpers, the look worked out from the camera's matrix and back, the volume's
 // follow camera (pivot, distance, the right stick, the limits the definition sets) and the mode's frame.
+#include "gow1/engine/pc_frames.h"
 #include "gow1/game/hero_camera.h"
 #include "gow1/core/trig.h"
 #include "gow1/engine/camera.h"
@@ -429,7 +430,7 @@ V4 cam_jump_follow(CamMode* m, const V4& p, const V4& prev, u32 flags) {
             m->jump = 0u;
             return {p.x, p.y - drop, p.z, p.w};
         }
-        m->drop = f32(m->drop) * 0.9f;
+        m->drop = f32(m->drop) * engine::pc_decay(0.9f);   // (PC: 0.9 a 60 Hz frame)
         return {p.x, p.y - f32(m->drop), p.z, p.w};
     }
     switch (u32(m->jump)) {
@@ -448,7 +449,7 @@ V4 cam_jump_follow(CamMode* m, const V4& p, const V4& prev, u32 flags) {
         m->jump = 2u;
         [[fallthrough]];
     case 2:
-        m->drop = f32(m->drop) * 0.95f;
+        m->drop = f32(m->drop) * engine::pc_decay(0.95f);   // (PC: 0.95 a 60 Hz frame)
         break;
     default:
         break;

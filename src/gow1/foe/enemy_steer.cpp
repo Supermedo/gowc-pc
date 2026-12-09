@@ -10,6 +10,7 @@
 // shrinks while the creature makes progress and is shaken at random when it gets stuck (0x39c0c).
 #include <cmath>
 
+#include "gow1/engine/pc_frames.h"
 #include "gow1/foe/enemy_ai_util.h"
 #include "gow1/engine/collision.h"
 #include "gow1/engine/util_rng.h"
@@ -60,10 +61,11 @@ s32 enemy_ai_stuck(EnemyAi* a, Vec4 pos, Vec4 goal) {
     }
     if (reset) a->_83 = 0;
     a->_48 = d;
-    a->_10 = f32(a->_10) * 0.55f;
-    a->_14 = f32(a->_14) * 0.55f;
-    a->_18 = f32(a->_18) * 0.55f;
-    a->_0c = f32(a->_0c) * 0.55f;
+    const f32 keep = engine::pc_decay(0.55f);   // (PC: 0.55 a 60 Hz frame)
+    a->_10 = f32(a->_10) * keep;
+    a->_14 = f32(a->_14) * keep;
+    a->_18 = f32(a->_18) * keep;
+    a->_0c = f32(a->_0c) * keep;
     return 0;
 }
 

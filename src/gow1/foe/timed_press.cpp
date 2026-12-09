@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include "gow1/engine/pc_frames.h"
 #include "gow1/foe/combat_ctl.h"
 #include "gow1/foe/foe.h"
 #include "gow1/engine/c4_object.h"
@@ -157,6 +158,7 @@ bool auto_qte() {
     return on;
 }
 u32 g_auto_qte_frames = 0;
+f32 g_press_hold = 0.0f;   // PC: what is left of the 1/60 s of the last RepeatPress press (see repeat_press_run)
 void timed_press_run(C4Obj* o);
 }  // namespace
 
@@ -270,10 +272,20 @@ void repeat_press_run(C4Obj* o) {
         p = std::fmaf(step, 1.0f - (1.0f - force * force) * f32(t->pressure), before);
         if (f32(s.idle) < f32(t->quick_penalty)) p = p - step * (1.0f - f32(s.idle) / f32(t->quick_penalty));
         s.idle = 0.0f;
+        // PC: that press frame was 1/60 s without push back or idle time on the PS3. What a shorter frame leaves of
+        // it is taken off the next frames, or the same mash would get less far than at 60 FPS (the Hydra's bite,
+        // 0.225 a press against 1.5 a second back: 6.7 presses a second win at 60 FPS and lost at 240)
+        g_press_hold = dt < 1.0f / 60.0f ? 1.0f / 60.0f - dt : 0.0f;
     } else {
+        f32 d = dt;
+        if (g_press_hold > 0.0f) {
+            const f32 use = g_press_hold < d ? g_press_hold : d;
+            g_press_hold -= use;
+            d -= use;
+        }
         const f32 back = f32(t->push_back) * -60.0f;
-        s.idle = dt + f32(s.idle);
-        p = std::fmaf(back, dt, before);
+        s.idle = d + f32(s.idle);
+        p = std::fmaf(back, d, before);
     }
     if (p < 0.0f) {
         p = 0.0f;
@@ -292,7 +304,7 @@ void repeat_press_run(C4Obj* o) {
         both_play(ctl, partner, u16(t->fail_move));
         return;
     }
-    const f32 shown = std::fmaf(p - f32(s.shown), t->damping, s.shown);
+    const f32 shown = std::fmaf(p - f32(s.shown), engine::pc_ease(t->damping), s.shown);   // (PC: the damping is a share a 60 Hz frame)
     s.shown = shown;
     u8* nav = vcall<u8*>(obj, 11);
     if (u32(fld<be<u32>>(nav, 0xb4)) == u32(s.clip_a)) stance_seek(nav, shown);
@@ -458,6 +470,7 @@ void scr_repeat_press(C4Obj* o) {
     s.shown = 0.0f;
     s.partner = u32(fld<be<u32>>(ctl, 0x84));
     g_auto_qte_frames = 0;
+    g_press_hold = 0.0f;
     u8* nav = vcall<u8*>(obj, 11);
     s.clip_a = u32(fld<be<u32>>(nav, 0xb4));
     stance_rate(nav, 0.0f);

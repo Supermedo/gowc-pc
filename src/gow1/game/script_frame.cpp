@@ -1,5 +1,6 @@
 // SuperMedo God of War Collection PC - decompiled GOW1: the script entity system's frame (0x2645c, the
 // class-4 handle callback made by script_entities_init) and the small pieces it uses.
+#include "gow1/engine/pc_frames.h"
 #include "gow1/engine/script_vm.h"
 #include "gow1/game/script_entities.h"
 #include "gow1/game/script_handlers.h"
@@ -693,15 +694,25 @@ void script_fade_update() {
     if (mode == 0) return;
     const s32 frames = v.fade_frames;
     const s32 frame = v.fade_frame;
-    f32 alpha = frames == 0 ? 1.0f : f32(frame) / f32(frames);
-    v.fade_frame = frame + 1;
+    // PC: at an unlocked frame rate the fade counts 60 Hz frames of game time (the part frame kept here); locked,
+    // one a frame as on the PS3
+    static f32 part = 0.0f;
+    static s32 expect = -1;   // the count this left; another one: a new fade
+    if (frame != expect) part = 0.0f;
+    f32 alpha = frames == 0 ? 1.0f : (f32(frame) + part) / f32(frames);
+    part += engine::g_pc_frames;
+    const s32 adv = s32(part);
+    part -= f32(adv);
+    v.fade_frame = frame + adv;
+    expect = frame + adv;
     if (mode != 1) alpha = 1.0f - alpha;
     g_00563a08[3] = alpha;
     g_00563a08[0] = f32(v.fade_rgb[0]);
     g_00563a08[1] = f32(v.fade_rgb[1]);
     g_00563a08[2] = f32(v.fade_rgb[2]);
-    if (frames >= frame + 1) return;
+    if (frames >= frame + adv) return;
     if (mode == 2) v.fade_mode = 0;
+    expect = -1;
     v.fade_frame = 0;
     v.fade_frames = 0;
 }

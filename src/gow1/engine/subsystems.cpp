@@ -1,5 +1,6 @@
 // SuperMedo God of War Collection PC - decompiled GOW1: the subsystems main() starts after the legal screen
 // (0x1bdf78 calls these in order).
+#include "gow1/engine/pc_frames.h"
 #include "gow1/mem/heap.h"
 #include "gow1/render/video.h"
 #include "gow1/engine/rb_tree.h"
@@ -83,6 +84,7 @@ u32 clock_ticks() {
 }  // namespace
 
 void pc_frame_step(f32 step);   // src/engine/engine/pc_options.cpp (PC: the Flash movies' clock when unlocked)
+f32 g_pc_frames = 1.0f;         // PC: this frame's length in 60 Hz frames when unlocked, else 1 (gow1/engine/pc_frames.h)
 
 // @gow1 001c23d0  the step of the frame about to run
 void frame_timing_update() {
@@ -130,6 +132,7 @@ void frame_timing_update() {
     }
     // PC: with an unlocked frame rate every frame steps by its real length (1/600 .. 4/60 s), so the game keeps its
     // speed above 60 FPS (the PS3 stepped 1/60 s a frame unless the adaptive step was on and the frame was late)
+    g_pc_frames = 1.0f;
     if (platform::settings::fps_unlocked() && rate == 1 && !skipped && !fixed) {
         const f32 percent = f32(u32(tm.delta)) / (s32(render::g_video._30) == 3 ? 115.2f : 96.1f);
         step = (percent < 10.0f ? 10.0f : percent > 400.0f ? 400.0f : percent) / 6000.0f;
@@ -141,6 +144,7 @@ void frame_timing_update() {
             const f32 r = f32((seed >> 8) & 0xffff) / 65535.0f * 2.0f - 1.0f;
             step *= 1.0f + r * f32(std::atof(j)) / 100.0f;
         }
+        g_pc_frames = step * 60.0f;
     }
     fr.step = step;
     fr.scaled_step = step * f32(fr.scale_a) * f32(fr.scale_b);

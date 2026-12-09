@@ -13,6 +13,7 @@
 #include <bit>
 #include <cmath>
 
+#include "gow1/engine/pc_frames.h"
 #include "gow1/foe/foe.h"
 #include "gow1/foe/combat_ctl.h"
 #include "gow1/foe/actor_util.h"
@@ -177,7 +178,7 @@ void aim_blend(f32 left, f32 right, C4Obj* o) {
     }
     c->_20 = x;
     c->_28 = 1;
-    c->_24 = std::fmaf(y - prev, 0.1f, prev);
+    c->_24 = std::fmaf(y - prev, engine::pc_ease(0.1f), prev);   // (PC: a tenth a 60 Hz frame)
     combat_apply_blend(c);
 }
 

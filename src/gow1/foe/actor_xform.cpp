@@ -17,6 +17,7 @@
 //          both bits are cleared at the end
 #include <cmath>
 
+#include "gow1/engine/pc_frames.h"
 #include "gow1/core/quat.h"
 #include "gow1/engine/object.h"
 #include "gow1/game/actor.h"
@@ -81,7 +82,7 @@ void actor_place_smooth(f32 lift, Actor* a, Vec4 p, Mat4 X) {
         be<f32> qx[4], qs[4], q[4];
         math::mat3_to_quat(qx, X.m);
         math::mat3_to_quat(qs, shown.m);
-        math::quat_slerp(blend * f32(w.x), 0.0f, q, qs, qx);
+        math::quat_slerp(engine::pc_share(w.x, blend), 0.0f, q, qs, qx);   // (PC: blend * w.x at 60 FPS)
         f32 x = q[0], y = q[1], z = q[2], qw = q[3];
         const f32 len = std::sqrt(std::fmaf(qw, qw, std::fmaf(z, z, std::fmaf(x, x, y * y))));
         if (len != 0.0f) {
@@ -106,7 +107,7 @@ void actor_place_smooth(f32 lift, Actor* a, Vec4 p, Mat4 X) {
         shown.m[9] = yz - wx;
         shown.m[10] = 1.0f - (yy + xx);
 
-        const f32 k = std::fmaf(blend, f32(w.y) - 1.0f, 1.0f) * f32(w.x);
+        const f32 k = engine::pc_grow(w.y, blend) * f32(w.x);   // (PC: 1 + blend * (w.y - 1) at 60 FPS)
         w.x = k;
         bool snap = k >= 1.0f;
         // close enough to the target on every row (dots above 0.999): snap too, unless state bit 0x20000000
@@ -156,12 +157,12 @@ void actor_place_smooth(f32 lift, Actor* a, Vec4 p, Mat4 X) {
         }
         const f32 sx = sr3.x, sz = sr3.z, sw = sr3.w;
         const f32 sy = (u32(*reinterpret_cast<const be<u32>*>(a->_14c)) & 1) ? dy : f32(sr3.y);
-        const f32 k = blend * f32(w.z);
+        const f32 k = engine::pc_share(w.z, blend);   // (PC: blend * w.z at 60 FPS)
         sr3.y = std::fmaf(f32(xr3.y) - sy, k, sy);
         sr3.z = std::fmaf(f32(xr3.z) - sz, k, sz);
         sr3.w = std::fmaf(f32(xr3.w) - sw, k, sw);
         sr3.x = std::fmaf(f32(xr3.x) - sx, k, sx);
-        const f32 kz = std::fmaf(blend, f32(w.w) - 1.0f, 1.0f) * f32(w.z);
+        const f32 kz = engine::pc_grow(w.w, blend) * f32(w.z);   // (PC: 1 + blend * (w.w - 1) at 60 FPS)
         w.z = kz;
         bool snap = kz >= 1.0f;
         // within 0.8 of the target: snap (not while state bit 0x40000000)
