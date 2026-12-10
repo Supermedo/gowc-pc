@@ -16,6 +16,9 @@ bool poll(const bindings::RawPad* pad, bool focused);
 
 void open();            // (the launcher's CONTROLS entry)
 bool is_open();
+// (the RSX thread) a hash of everything draw() paints: a flip that already has that picture in its texture can
+// skip composing and uploading the screen again. 0 while closed.
+uint32_t picture();
 
 // (the overlay, RSX thread) draw the screen when open
 void draw(ui::Canvas& c);
