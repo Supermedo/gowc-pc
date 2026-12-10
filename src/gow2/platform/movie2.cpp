@@ -210,6 +210,12 @@ void movie_run2() {
     if (!m.no_sound) snd::continue_sound(m.sound);
     m.start_time = ps2clock::timebase();
     s32 skip_wait = 15;   // frames before a button may end it
+    // PC: a button held since before the movie began does not end it when it is let go. The PS3 took a while to
+    // start a movie, so the press that asked for it (Treasures: "press X to play") was over by then; a PC starts
+    // at once, the button is still down, and its release ended the movie as soon as the 15 frames were over
+    // (a quarter second at 60 FPS, far less with an unlocked frame rate): the movie only played while the
+    // button stayed held (issue #17)
+    u32 stale = u32(*reinterpret_cast<const be<u32>*>(g_00822544 + 0x28));
     m._6e4 = 3;
     for (;;) {
         platform::sysutil_poll(platform::g_sysutil.get());
@@ -231,7 +237,7 @@ void movie_run2() {
         if (m.skippable && --skip_wait < 0) {
             const auto* pad = reinterpret_cast<const be<u32>*>(g_00822544 + 0x28);   // pad 0: held, held before
             const u32 held = pad[0];
-            const u32 released = (held ^ u32(pad[1])) & ~held;
+            const u32 released = (held ^ u32(pad[1])) & ~held & ~stale;
             if (released & (0x40 | 0x20 | 0x80)) {   // cross, circle, square
                 if (released & 0x10) m.skip_requested = 1;
                 return movie_end2();
@@ -241,6 +247,7 @@ void movie_run2() {
                 return movie_end2();
             }
         }
+        stale &= u32(*reinterpret_cast<const be<u32>*>(g_00822544 + 0x28));   // (PC) let go: a new press counts
         if (u32(*reinterpret_cast<const be<u32>*>(sound::g_smpd_shared.state_ptr.get() + 0x5ac)) == 2) {   // the disc is out
             return movie_end2();
         }

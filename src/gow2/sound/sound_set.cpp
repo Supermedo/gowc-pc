@@ -125,7 +125,15 @@ void sound_set_destroy_self2(ObjClass* c) {
     sound_set_dtor2(c);
     mem::free_checked(c);
 }
-const ObjClassVt g_sound_set_vt2 = GOWC_LEVEL_SET_VT(sound_set_dtor2, sound_set_destroy_self2, sound_set_update_all2, sound_make_default2);
+// The sound set does not pause with the world: its pause_all / resume_all slots are empty functions on the PS3
+// (0x2a6764 / 0x2a6768), not the other sets' world_pause_all, which paused its emitter servers with the game
+// so that no emitter was updated while a menu was up (GOW1 issue #15: the menus' own sounds never started)
+const ObjClassVt g_sound_set_vt2 = [] {
+    ObjClassVt vt = GOWC_LEVEL_SET_VT(sound_set_dtor2, sound_set_destroy_self2, sound_set_update_all2, sound_make_default2);
+    vt.pause_all = obj_class_slot_2c;    // 0x30 0x2a6764 (empty)
+    vt.resume_all = obj_class_slot_2c;   // 0x34 0x2a6768 (empty)
+    return vt;
+}();
 
 // each sound group's category (GOW2 0x4be69c, after the fade times; its category_volume index)
 constexpr u32 kGroupCategory2[15] = {1, 0, 1, 1, 1, 1, 1, 1, 2, 0, 1, 1, 1, 1, 1};

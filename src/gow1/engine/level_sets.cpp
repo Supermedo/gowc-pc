@@ -1623,7 +1623,17 @@ void sound_set_destroy_self(ObjClass* c) {
     sound_set_dtor(c);
     mem::free_checked(c);
 }
-const ObjClassVt g_sound_set_vt = GOWC_LEVEL_SET_VT(sound_set_dtor, sound_set_destroy_self, sound_set_update_all, sound_make_default);   // @gow1 004d6208 @gow2-twin 00516d78
+// The two sound sets (this one and class 26's below) do not pause with the world: their pause_all / resume_all
+// slots are empty functions on the PS3 (0x1b2a18 / 0x1b2a1c; class 26: 0x1aef48 / 0x1aef4c), not the other
+// sets' world_pause_all. With those, class 26's servers (still "new") were paused with the game, no emitter was
+// updated while a menu was up, and the sounds the menus ask for on the game's own emitter (Power Up cursor and
+// power-up sounds, the pop-ups) never got a volume and never started (issue #15)
+const ObjClassVt g_sound_set_vt = [] {   // @gow1 004d6208 @gow2-twin 00516d78
+    ObjClassVt vt = GOWC_LEVEL_SET_VT(sound_set_dtor, sound_set_destroy_self, sound_set_update_all, sound_make_default);
+    vt.pause_all = obj_class_slot_2c;    // 0x30 0x1b2a18 (empty)
+    vt.resume_all = obj_class_slot_2c;   // 0x34 0x1b2a1c (empty)
+    return vt;
+}();
 // @gow1 001b2cc0 @gow1 001b3d68  (class 24 in 0x1bbf84)
 void sound_set_construct(void* obj, const ObjDef* def) {
     auto* w = static_cast<LevelSet*>(obj);
@@ -2537,7 +2547,12 @@ void c26_set_destroy_self(ObjClass* c) {
     set_dtor(c);
     mem::free_checked(c);
 }
-const ObjClassVt g_c26_set_vt = GOWC_LEVEL_SET_VT(set_dtor, c26_set_destroy_self, c26_set_update_all, c26_make_default);   // @gow1 004d60b0
+const ObjClassVt g_c26_set_vt = [] {   // @gow1 004d60b0
+    ObjClassVt vt = GOWC_LEVEL_SET_VT(set_dtor, c26_set_destroy_self, c26_set_update_all, c26_make_default);
+    vt.pause_all = obj_class_slot_2c;    // 0x30 0x1aef48 (empty: see g_sound_set_vt)
+    vt.resume_all = obj_class_slot_2c;   // 0x34 0x1aef4c (empty)
+    return vt;
+}();
 // @gow1 001b2068 @gow1 001b22f0  (class 26 in 0x1bbf84)
 void c26_set_construct(void* obj, const ObjDef* def) {
     auto* w = static_cast<LevelSet*>(obj);

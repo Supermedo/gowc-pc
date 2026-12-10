@@ -940,7 +940,10 @@ void creature_rope_let_go(Creature* c, u32 fall) {
 }
 
 // @gow1 00092de8  takes hold of the rope `h` (a handle of kind 1) at `dist`: an anchor added the first time
-// (its width the creature's height * 0.5 * 1.75 / 16), moved there; event 0x41b. NB the rope is not checked.
+// (its width the creature's width * 0.5 * 1.75 / 16), moved there; event 0x41b. NB the rope is not checked.
+// The width is size.x (+0x118), not the height: with the height every creature on a rope took about twice
+// its room, so Kratos stopped short of the enemies hanging there and they stayed out of reach of their own
+// attacks (issue #21).
 u32 creature_rope_grab(Creature* c, u32 h, f32 dist) {
     c->_278 = h;
     SkinnedRope* r = nullptr;
@@ -949,7 +952,7 @@ u32 creature_rope_grab(Creature* c, u32 h, f32 dist) {
         if (u32(*ptr<be<u32>>(e)) == h) r = ptr<SkinnedRope>(u32(*ptr<be<u32>>(e + 8)));
     }
     if (s32(c->rope_anchor) == -1)
-        c->rope_anchor = rope_anchor_add(r, dist, f32(c->size.y) * 0.5f * 1.75f * 0.0625f);
+        c->rope_anchor = rope_anchor_add(r, dist, f32(c->size.x) * 0.5f * 1.75f * 0.0625f);
     c->rope_dist = rope_anchor_move(r, c->rope_anchor, dist);
     game::script_event_post(0x41b, 0, 0, 0, c->instance.get());
     return 1;
