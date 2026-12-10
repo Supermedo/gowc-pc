@@ -73,6 +73,8 @@ void take_uploads(UploadFn fn, void* ctx);
 // nearest size baked (`scale`: the size wanted / its size; the size is baked too once asked for in two frames);
 // false when the icon has no size baked yet
 bool find(int action, int set, float h, bool compact, Sprite& s, float& scale);
+// bumped whenever an icon finishes baking (the controls screen recomposes itself then)
+int revision();
 }  // namespace atlas
 
 }  // namespace gowc::platform::ui

@@ -1348,7 +1348,11 @@ uint32_t bindings_sum() {
     return h;
 }
 
+std::atomic<uint32_t> g_atlas_rev{0};   // (the controls screen composes once per change: a new icon is one)
+
 }  // namespace
+
+int revision() { return int(g_atlas_rev.load()); }
 
 void take_uploads(UploadFn fn, void* ctx) {
     static bool started = false;
@@ -1396,6 +1400,7 @@ void take_uploads(UploadFn fn, void* ctx) {
         s.hpx = d.hpx;
         fn(ctx, s.page, s.x, s.y, s.w, s.h, sp.px.data());
         tab_add(d.art, d.hpx, !d.base, s);
+        ++g_atlas_rev;
     }
     work.clear();   // (the pixels are on the GPU now)
 }

@@ -35,6 +35,7 @@
 #include "platform/rsx/shaders.h"
 #include "platform/rsx/tex.h"
 #include "platform/rsx/upscale.h"   // PC: DLSS / FSR
+#include "platform/pc_menu.h"
 #include "platform/pc_overlay.h"
 #include "platform/settings.h"
 #include "platform/window.h"
@@ -2750,7 +2751,7 @@ float4 ps(V v) : SV_Target {
     }
 
     ComPtr<ID3D12Resource> ov_tex;
-    uint32_t ov_srv = ~0u, ov_w = 0, ov_h = 0;
+    uint32_t ov_srv = ~0u, ov_w = 0, ov_h = 0, ov_pic = 0;   // ov_pic: the picture the texture holds
     std::vector<uint32_t> ov_px;
     void draw_overlay() {
         uint32_t ww, wh;
@@ -2761,34 +2762,40 @@ float4 ps(V v) : SV_Target {
         if (wa > sa) w = 2 * sa / wa; else h = 2 * wa / sa;
         const uint32_t pw = std::max(1u, uint32_t(w * 0.5f * float(ww) + 0.5f)), ph = std::max(1u, uint32_t(h * 0.5f * float(wh) + 0.5f));
         draw_icons(ww, wh, pw, ph);
-        ov_px.resize(size_t(pw) * ph);
-        if (!platform::overlay::compose(ov_px.data(), int(pw), int(ph), int(pw))) return;
-        if (!ov_tex || ov_w != pw || ov_h != ph) {
-            if (ov_tex) wait_gpu_lazy(ov_tex);
-            D3D12_RESOURCE_DESC d{};
-            d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = pw; d.Height = ph; d.DepthOrArraySize = 1; d.MipLevels = 1;
-            d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
-            D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
-            HR(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&ov_tex)));
-            if (ov_srv == ~0u) ov_srv = srv_cpu.alloc();
-            dev->CreateShaderResourceView(ov_tex.Get(), nullptr, srv_cpu.at(ov_srv));
-            ov_w = pw; ov_h = ph;
-        } else {
+        // the controls screen is rasterised on the CPU over the whole picture and uploaded whole (hundreds of ms
+        // at 4K): that is done only when the picture it would paint, or its size, changed; the blit runs every flip
+        const uint32_t pic = platform::pc_menu::is_open() ? platform::pc_menu::picture() : 0u;
+        if (!ov_tex || ov_w != pw || ov_h != ph || !pic || pic != ov_pic) {
+            ov_px.resize(size_t(pw) * ph);
+            if (!platform::overlay::compose(ov_px.data(), int(pw), int(ph), int(pw))) { ov_pic = 0; return; }
+            ov_pic = pic;
+            if (!ov_tex || ov_w != pw || ov_h != ph) {
+                if (ov_tex) wait_gpu_lazy(ov_tex);
+                D3D12_RESOURCE_DESC d{};
+                d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = pw; d.Height = ph; d.DepthOrArraySize = 1; d.MipLevels = 1;
+                d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+                D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+                HR(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&ov_tex)));
+                if (ov_srv == ~0u) ov_srv = srv_cpu.alloc();
+                dev->CreateShaderResourceView(ov_tex.Get(), nullptr, srv_cpu.at(ov_srv));
+                ov_w = pw; ov_h = ph;
+            } else {
+                D3D12_RESOURCE_BARRIER br{}; br.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                br.Transition = {ov_tex.Get(), 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
+                cl->ResourceBarrier(1, &br);
+            }
+            D3D12_RESOURCE_DESC rd = ov_tex->GetDesc();
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp; UINT rows; UINT64 rs, total;
+            dev->GetCopyableFootprints(&rd, 0, 1, 0, &fp, &rows, &rs, &total);
+            Alloc a = upload_alloc(total, 512);
+            for (UINT r = 0; r < rows; r++) memcpy(a.cpu + fp.Offset + size_t(r) * fp.Footprint.RowPitch, ov_px.data() + size_t(r) * pw, size_t(pw) * 4);
+            D3D12_TEXTURE_COPY_LOCATION dst{ov_tex.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}; dst.SubresourceIndex = 0;
+            D3D12_TEXTURE_COPY_LOCATION src{upload.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT}; src.PlacedFootprint = fp; src.PlacedFootprint.Offset += a.offset;
+            cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
             D3D12_RESOURCE_BARRIER br{}; br.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            br.Transition = {ov_tex.Get(), 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
+            br.Transition = {ov_tex.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
             cl->ResourceBarrier(1, &br);
         }
-        D3D12_RESOURCE_DESC rd = ov_tex->GetDesc();
-        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp; UINT rows; UINT64 rs, total;
-        dev->GetCopyableFootprints(&rd, 0, 1, 0, &fp, &rows, &rs, &total);
-        Alloc a = upload_alloc(total, 512);
-        for (UINT r = 0; r < rows; r++) memcpy(a.cpu + fp.Offset + size_t(r) * fp.Footprint.RowPitch, ov_px.data() + size_t(r) * pw, size_t(pw) * 4);
-        D3D12_TEXTURE_COPY_LOCATION dst{ov_tex.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}; dst.SubresourceIndex = 0;
-        D3D12_TEXTURE_COPY_LOCATION src{upload.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT}; src.PlacedFootprint = fp; src.PlacedFootprint.Offset += a.offset;
-        cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-        D3D12_RESOURCE_BARRIER br{}; br.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        br.Transition = {ov_tex.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
-        cl->ResourceBarrier(1, &br);
         float rect[4] = {-w / 2, h / 2, w, h};
         uint32_t t = srv_table_alloc(1);
         dev->CopyDescriptorsSimple(1, srv_gpu_cpu(t), srv_cpu.at(ov_srv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);

@@ -251,6 +251,25 @@ bool is_open() {
     return g.open;
 }
 
+uint32_t picture() {
+    std::lock_guard lk(g_lock);
+    if (!g.open) return 0;
+    uint32_t h = 2166136261u;
+    auto mix = [&](uint32_t v) { h = (h ^ v) * 16777619u; };
+    mix(uint32_t(g.sel)); mix(uint32_t(g.col)); mix(uint32_t(g.top));
+    mix(uint32_t(g.capture)); mix(uint32_t(g.capture_frames)); mix(uint32_t(g.armed)); mix(uint32_t(g.reset_ask));
+    mix(uint32_t(bd::icon_mode())); mix(uint32_t(bd::icon_set())); mix(uint32_t(bd::menu_key()));
+    for (int a = 0; a < bd::kActionCount; ++a) {
+        const bd::Binding b = bd::get(bd::Action(a));
+        mix(uint32_t(b.key[0]) | uint32_t(b.key[1]) << 16);
+        mix(uint32_t(b.pad));
+    }
+    mix(uint32_t(st::get(st::kUpscaler))); mix(uint32_t(st::get(st::kUpscaleMode)));
+    mix(uint32_t(st::get(st::kSharpness)));
+    mix(uint32_t(ui::atlas::revision()));
+    return h ? h : 1u;
+}
+
 bool poll(const bd::RawPad* pad, bool focused) {
     static bool menu_was = false;
     const bool menu_now = focused && (GetAsyncKeyState(bd::menu_key()) & 0x8000) != 0;
