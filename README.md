@@ -44,6 +44,10 @@ More about this in [docs/GAME_COPY.md](docs/GAME_COPY.md).
 
 Saves go in `userdata` next to the exes.
 
+### Linux & Steam Deck
+
+A Linux AppImage launcher is available for Linux desktop and Steam Deck users (runs the Windows port via Proton, with recommended **Proton-GE** or **Proton-CachyOS** installed through **ProtonPlus**, one-click Steam shortcuts for GoW1/GoW2 or the launcher, and automatic `zsync` updates via **Gear Lever**). See [docs/LINUX.md](docs/LINUX.md) for setup and usage.
+
 ### Updates
 
 From v0.1.1 on, the launcher checks this page for a newer release when it starts. When there is one it shows

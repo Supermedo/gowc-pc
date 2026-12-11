@@ -1,0 +1,588 @@
+name: Linux AppImage
+
+on:
+  release:
+    types: [published]
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'launcher/**'
+      - 'res/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/linux-appimage.yml'
+  pull_request:
+    paths:
+      - 'launcher/**'
+      - 'res/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/linux-appimage.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub release tag to bundle Windows binaries from (or "latest")'
+        required: false
+        default: 'latest'
+        type: string
+      publish_to_release:
+        description: 'Upload built AppImage, zsync, and sha256 to the GitHub Release'
+        required: false
+        default: false
+        type: boolean
+      build_windows_if_missing:
+        description: 'Build Windows binaries via MSYS2 CLANG64 if not found in the target release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-appimage-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Build, Test & Validate C++20 Launcher
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install C++20, SDL2, and packaging validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            appstream \
+            cmake \
+            desktop-file-utils \
+            g++ \
+            libsdl2-dev \
+            ninja-build \
+            pkg-config \
+            shellcheck \
+            xvfb
+
+      - name: Configure and build C++20 launcher
+        run: |
+          cmake -S launcher -B launcher/build-test -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build launcher/build-test --parallel
+
+      - name: Run CTest unit tests
+        run: |
+          ctest --test-dir launcher/build-test --output-on-failure
+
+      - name: Run headless GUI smoke test
+        run: |
+          ./launcher/build-test/gowc-launcher --version
+          ./launcher/build-test/gowc-launcher --status
+          xvfb-run -a ./launcher/build-test/gowc-launcher --smoke-test-gui
+
+      - name: Lint packaging script with shellcheck
+        run: |
+          shellcheck launcher/packaging/build_appimage.sh
+
+      - name: Validate freedesktop desktop entry
+        run: |
+          desktop-file-validate launcher/packaging/io.github.supermedo.gowc_pc.desktop
+
+      - name: Validate AppStream MetaInfo
+        run: |
+          appstreamcli validate --no-net launcher/packaging/io.github.supermedo.gowc_pc.metainfo.xml
+
+  windows-binaries:
+    name: Resolve Windows Binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      has_win_binaries: ${{ steps.resolve.outputs.has_win_binaries }}
+      need_windows_build: ${{ steps.resolve.outputs.need_windows_build }}
+      resolved_tag: ${{ steps.resolve.outputs.resolved_tag }}
+      app_version: ${{ steps.resolve.outputs.app_version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check target release for GOWC-PC*.zip
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_BUILD_WIN: ${{ inputs.build_windows_if_missing }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import posixpath
+          import re
+          import shutil
+          import time
+          import urllib.error
+          import urllib.request
+          import zipfile
+          from pathlib import Path
+
+          def set_output(key: str, value: str) -> None:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                  fh.write(f"{key}={value}\n")
+
+          cmake_text = Path("CMakeLists.txt").read_text(encoding="utf-8")
+          m = re.search(r'set\s*\(\s*GOWC_VERSION\s+"([^"]+)"\s*\)', cmake_text)
+          cmake_version = m.group(1).strip() if m else "0.1.4"
+
+          event_name = os.environ["EVENT_NAME"]
+          repo = os.environ["REPO"]
+          token = os.environ.get("GH_TOKEN", "")
+          build_if_missing = os.environ.get("INPUT_BUILD_WIN", "").lower() == "true"
+
+          if event_name == "release":
+              target_tag = os.environ["RELEASE_EVENT_TAG"]
+          elif event_name == "workflow_dispatch":
+              target_tag = os.environ.get("INPUT_RELEASE_TAG") or "latest"
+          else:
+              target_tag = "latest"
+
+          if target_tag == "latest":
+              api_url = f"https://api.github.com/repos/{repo}/releases/latest"
+          else:
+              api_url = f"https://api.github.com/repos/{repo}/releases/tags/{target_tag}"
+
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "gowc-pc-github-actions",
+          }
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          max_attempts = 12 if event_name == "release" else 1
+          retry_sleep_seconds = 15
+
+          asset = None
+          resolved_tag = ""
+          for attempt in range(1, max_attempts + 1):
+              release_data = None
+              try:
+                  req = urllib.request.Request(api_url, headers=headers)
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      release_data = json.loads(resp.read().decode("utf-8"))
+              except urllib.error.HTTPError as exc:
+                  print(f"[attempt {attempt}/{max_attempts}] No release metadata at {api_url} (HTTP {exc.code})")
+              except Exception as exc:
+                  print(f"[attempt {attempt}/{max_attempts}] Release lookup warning: {exc}")
+
+              if release_data:
+                  resolved_tag = release_data.get("tag_name", "") or ""
+                  for item in release_data.get("assets", []):
+                      name = item.get("name", "")
+                      low = name.lower()
+                      if low.startswith("gowc-pc") and low.endswith(".zip"):
+                          asset = item
+                          break
+
+              if asset is not None:
+                  break
+              if attempt < max_attempts:
+                  print(
+                      f"[attempt {attempt}/{max_attempts}] GOWC-PC*.zip not yet attached to "
+                      f"release '{target_tag}'; retrying in {retry_sleep_seconds}s..."
+                  )
+                  time.sleep(retry_sleep_seconds)
+
+          if event_name == "release" and os.environ["RELEASE_EVENT_TAG"]:
+              app_version = os.environ["RELEASE_EVENT_TAG"].lstrip("vV")
+          elif event_name == "workflow_dispatch" and resolved_tag:
+              app_version = resolved_tag.lstrip("vV")
+          elif event_name == "workflow_dispatch" and target_tag != "latest":
+              app_version = target_tag.lstrip("vV")
+          else:
+              app_version = cmake_version.lstrip("vV")
+
+          if asset:
+              zip_url = asset["browser_download_url"]
+              zip_name = asset["name"]
+              expected_size = int(asset.get("size") or 0)
+              digest = (asset.get("digest") or "").strip()
+              expected_sha256 = digest[7:].lower() if digest.lower().startswith("sha256:") else ""
+
+              print(f"Downloading {zip_name} from release {resolved_tag}")
+              dl_req = urllib.request.Request(zip_url, headers=headers)
+              zip_path = Path("release-win.zip")
+              with urllib.request.urlopen(dl_req, timeout=120) as resp, open(zip_path, "wb") as out:
+                  shutil.copyfileobj(resp, out)
+
+              if expected_size and zip_path.stat().st_size != expected_size:
+                  raise SystemExit(
+                      f"Size mismatch for {zip_name}: expected {expected_size}, got {zip_path.stat().st_size}"
+                  )
+              if expected_sha256:
+                  actual_sha256 = hashlib.sha256(zip_path.read_bytes()).hexdigest().lower()
+                  if actual_sha256 != expected_sha256:
+                      raise SystemExit(
+                          f"SHA-256 mismatch for {zip_name}: expected {expected_sha256}, got {actual_sha256}"
+                      )
+
+              dest = Path("win-stage").resolve()
+              dest.mkdir(parents=True, exist_ok=True)
+              with zipfile.ZipFile(zip_path, "r") as zf:
+                  members = [m for m in zf.infolist() if not m.is_dir()]
+                  norm = []
+                  for m_info in members:
+                      p = posixpath.normpath(m_info.filename.replace("\\", "/")).lstrip("/")
+                      if p == "." or p.startswith("../") or "/../" in p:
+                          raise SystemExit(f"Unsafe zip path: {m_info.filename}")
+                      norm.append((m_info, p))
+                  top_dirs = {p.split("/", 1)[0] for _, p in norm if "/" in p}
+                  has_root = any("/" not in p for _, p in norm)
+                  strip = next(iter(top_dirs)) + "/" if (len(top_dirs) == 1 and not has_root) else ""
+                  for m_info, p in norm:
+                      rel = p[len(strip):] if strip and p.startswith(strip) else p
+                      base_low = os.path.basename(rel).lower()
+                      if not (base_low.endswith(".exe") or base_low.endswith(".dll") or "license" in base_low):
+                          continue
+                      target = (dest / rel).resolve()
+                      if not str(target).startswith(str(dest) + os.sep):
+                          raise SystemExit(f"Blocked path traversal: {rel}")
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with zf.open(m_info, "r") as src, open(target, "wb") as dst:
+                          shutil.copyfileobj(src, dst)
+
+              set_output("has_win_binaries", "true")
+              set_output("need_windows_build", "false")
+          else:
+              if event_name == "release":
+                  raise SystemExit(
+                      f"ERROR: No GOWC-PC*.zip asset found in published release '{target_tag}' "
+                      f"after {max_attempts} attempts. Upload the official GOWC-PC*.zip archive "
+                      f"to the release and re-run this workflow."
+                  )
+              need_build = (event_name == "workflow_dispatch") and build_if_missing
+              print(
+                  f"No GOWC-PC*.zip found for target '{target_tag}'. "
+                  f"need_windows_build={need_build}"
+              )
+              set_output("has_win_binaries", "false")
+              set_output("need_windows_build", "true" if need_build else "false")
+
+          set_output("resolved_tag", resolved_tag)
+          set_output("app_version", app_version)
+          PY
+
+      - name: Upload downloaded Windows binaries artifact
+        if: steps.resolve.outputs.has_win_binaries == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: win-stage/
+          if-no-files-found: error
+          retention-days: 1
+
+  build-windows:
+    name: Build Windows Binaries (MSYS2 CLANG64)
+    needs: [windows-binaries]
+    if: needs.windows-binaries.outputs.need_windows_build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.windows-binaries.outputs.resolved_tag || github.ref }}
+
+      - name: Setup MSYS2 CLANG64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-zlib
+
+      - name: Build gow1, gow2, and gamesel
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build --target gow1 gow2 gamesel
+          mkdir -p win-stage
+          cp build/gow1.exe build/gow2.exe build/gamesel.exe win-stage/
+          shopt -s nullglob
+          for dll in build/*.dll; do
+            cp "$dll" win-stage/
+          done
+          if [ -f third_party/fsr/LICENSE.md ] && ls win-stage/amd_fidelityfx_*.dll >/dev/null 2>&1; then
+            mkdir -p win-stage/licenses
+            cp third_party/fsr/LICENSE.md win-stage/licenses/AMD_FidelityFX_LICENSE.md
+          fi
+
+      - name: Upload built Windows binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: win-stage/
+          if-no-files-found: error
+          retention-days: 1
+
+  build-appimage:
+    name: Build & Smoke-Test AppImage (Ubuntu 22.04)
+    needs: [test, windows-binaries, build-windows]
+    if: >-
+      always() &&
+      needs.test.result == 'success' &&
+      needs.windows-binaries.result == 'success' &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install C++20, X11/Wayland headers, zsync, and AppImage dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils \
+            ca-certificates \
+            cmake \
+            curl \
+            desktop-file-utils \
+            file \
+            g++ \
+            libfuse2 \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxext-dev \
+            libxfixes-dev \
+            libxi-dev \
+            libxkbcommon-dev \
+            libxrandr-dev \
+            ninja-build \
+            pkg-config \
+            python3 \
+            wayland-protocols \
+            xvfb \
+            zsync
+
+      - name: Download pinned appimagetool (v1.9.1) and type2-runtime (SHA-256 verified)
+        run: |
+          TOOLS_DIR="${RUNNER_TEMP}/appimage-tools"
+          APPIMAGETOOL_VER="1.9.1"
+          APPIMAGETOOL_SHA256="e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03"
+          RUNTIME_SHA256="617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46"
+          mkdir -p "${TOOLS_DIR}"
+          curl -fsSL \
+            "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VER}/appimagetool-x86_64.AppImage" \
+            -o "${TOOLS_DIR}/appimagetool"
+          echo "${APPIMAGETOOL_SHA256}  ${TOOLS_DIR}/appimagetool" | sha256sum -c -
+          chmod +x "${TOOLS_DIR}/appimagetool"
+          curl -fsSL \
+            "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64" \
+            -o "${TOOLS_DIR}/runtime-x86_64"
+          echo "${RUNTIME_SHA256}  ${TOOLS_DIR}/runtime-x86_64" | sha256sum -c -
+          echo "${TOOLS_DIR}" >> "${GITHUB_PATH}"
+
+      - name: Build minimal static libSDL2.a (zero bundled .so dependencies)
+        run: |
+          SDL_VER="2.30.11"
+          SDL_SHA256="8b8d4aef2038533da814965220f88f77d60dfa0f32685f80ead65e501337da7f"
+          SDL_WORK="${RUNNER_TEMP}/sdl2-static"
+          mkdir -p "${SDL_WORK}"
+          curl -fsSL \
+            "https://github.com/libsdl-org/SDL/releases/download/release-${SDL_VER}/SDL2-${SDL_VER}.tar.gz" \
+            -o "${SDL_WORK}/SDL2.tar.gz"
+          echo "${SDL_SHA256}  ${SDL_WORK}/SDL2.tar.gz" | sha256sum -c -
+          tar -xzf "${SDL_WORK}/SDL2.tar.gz" -C "${SDL_WORK}"
+          cmake -S "${SDL_WORK}/SDL2-${SDL_VER}" -B "${SDL_WORK}/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="${SDL_WORK}/prefix" \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF \
+            -DSDL_AUDIO=OFF -DSDL_HAPTIC=OFF -DSDL_SENSOR=OFF -DSDL_POWER=OFF \
+            -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF -DSDL_RENDER=OFF \
+            -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_LIBUDEV=OFF \
+            -DSDL_X11_SHARED=ON -DSDL_WAYLAND_SHARED=ON
+          cmake --build "${SDL_WORK}/build" --parallel
+          cmake --install "${SDL_WORK}/build"
+
+      - name: Build C++20 launcher (Release, static SDL2)
+        env:
+          APP_VERSION: ${{ needs.windows-binaries.outputs.app_version }}
+        run: |
+          cmake -S launcher -B launcher/build-release -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGOWC_VERSION="${APP_VERSION}" \
+            -DGOWC_ENABLE_LTO=ON \
+            -DGOWC_SDL2_STATIC_PREFIX="${RUNNER_TEMP}/sdl2-static/prefix"
+          cmake --build launcher/build-release --parallel
+
+      - name: Download Windows binaries artifact
+        if: >-
+          needs.windows-binaries.outputs.has_win_binaries == 'true' ||
+          needs.build-windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-binaries
+          path: win-stage
+
+      - name: Build AppImage and zsync metadata
+        env:
+          APP_VERSION: ${{ needs.windows-binaries.outputs.app_version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BUILD_ARGS=(
+            --version "${APP_VERSION}"
+            --repo "${GITHUB_REPOSITORY}"
+            --build-dir launcher/build-release
+            --runtime "${RUNNER_TEMP}/appimage-tools/runtime-x86_64"
+            --out-dir dist
+            --bundle-umu
+          )
+          if [ -d win-stage ] && [ -n "$(ls -A win-stage)" ]; then
+            BUILD_ARGS+=(--win-dir win-stage)
+          fi
+          ./launcher/packaging/build_appimage.sh "${BUILD_ARGS[@]}"
+
+      - name: Smoke-test AppImage and verify zsync update metadata
+        run: |
+          shopt -s nullglob
+          appimages=(dist/God_of_War_Collection-*-x86_64.AppImage)
+          test "${#appimages[@]}" -eq 1
+          APPIMAGE="${appimages[0]}"
+          ZSYNC="${APPIMAGE}.zsync"
+          SHA256="${APPIMAGE}.sha256"
+
+          test -x "${APPIMAGE}"
+          test -s "${ZSYNC}"
+          test -s "${SHA256}"
+          (cd dist && sha256sum -c "$(basename "${SHA256}")")
+
+          UPD_INFO="$(readelf -p .upd_info "${APPIMAGE}")"
+          echo "Embedded .upd_info: ${UPD_INFO}"
+          REPO_OWNER="${GITHUB_REPOSITORY%%/*}"
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          echo "${UPD_INFO}" | grep -F "gh-releases-zsync|${REPO_OWNER}|${REPO_NAME}|latest|God_of_War_Collection-*x86_64.AppImage.zsync"
+
+          "${APPIMAGE}" --appimage-extract-and-run --version
+          "${APPIMAGE}" --appimage-extract-and-run --status
+          xvfb-run -a "${APPIMAGE}" --appimage-extract-and-run --smoke-test-gui
+
+      - name: Clean-container AppImage smoke test (debian:bookworm-slim)
+        run: |
+          docker run --rm -v "${PWD}/dist:/dist:ro" debian:bookworm-slim bash -euo pipefail -c '
+            shopt -s nullglob
+            appimages=(/dist/God_of_War_Collection-*-x86_64.AppImage)
+            test "${#appimages[@]}" -eq 1
+            APPIMAGE="${appimages[0]}"
+
+            WORKDIR="$(mktemp -d)"
+            trap "rm -rf \"${WORKDIR}\"" EXIT
+            (cd "${WORKDIR}" && "${APPIMAGE}" --appimage-extract >/dev/null)
+            SQ="${WORKDIR}/squashfs-root"
+
+            export LD_LIBRARY_PATH="${SQ}/usr/lib"
+            echo "Checking gowc-launcher dynamic dependencies with ldd..."
+            ldd "${SQ}/usr/bin/gowc-launcher"
+            missing="$(ldd "${SQ}/usr/bin/gowc-launcher" 2>&1 | grep "not found" || true)"
+            if [ -n "${missing}" ]; then
+              echo "ERROR: Unresolved shared library dependencies in gowc-launcher:" >&2
+              echo "${missing}" >&2
+              exit 1
+            fi
+
+            echo "Running AppImage CLI inside clean debian:bookworm-slim container..."
+            "${APPIMAGE}" --appimage-extract-and-run --version
+            "${APPIMAGE}" --appimage-extract-and-run --status
+          '
+
+      - name: Upload AppImage artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: |
+            dist/God_of_War_Collection-*.AppImage
+            dist/God_of_War_Collection-*.AppImage.zsync
+            dist/God_of_War_Collection-*.AppImage.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish AppImage to GitHub Release
+    needs: [windows-binaries, build-appimage]
+    if: >-
+      always() &&
+      needs.build-appimage.result == 'success' &&
+      (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_to_release == true))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download AppImage artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-appimage
+          path: dist
+
+      - name: Upload AppImage, zsync, and sha256 to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_EVENT_TAG: ${{ github.event.release.tag_name }}
+          RESOLVED_TAG: ${{ needs.windows-binaries.outputs.resolved_tag }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          # Resolve target release strictly: never silently fall back to 'latest' if an explicit tag was requested.
+          TARGET_TAG=""
+          if [ "${EVENT_NAME}" = "release" ]; then
+            TARGET_TAG="${RELEASE_EVENT_TAG}"
+          elif [ -n "${INPUT_TAG}" ] && [ "${INPUT_TAG}" != "latest" ]; then
+            if [ -n "${RESOLVED_TAG}" ] && [ "${RESOLVED_TAG}" != "${INPUT_TAG}" ]; then
+              echo "ERROR: Resolved tag '${RESOLVED_TAG}' does not match requested release_tag '${INPUT_TAG}'" >&2
+              exit 1
+            fi
+            TARGET_TAG="${INPUT_TAG}"
+          elif [ -n "${RESOLVED_TAG}" ]; then
+            TARGET_TAG="${RESOLVED_TAG}"
+          else
+            TARGET_TAG="$(gh release view --repo "${GITHUB_REPOSITORY}" --json tagName -q .tagName)"
+          fi
+
+          if [ -z "${TARGET_TAG}" ]; then
+            echo "ERROR: Could not determine target GitHub release tag" >&2
+            exit 1
+          fi
+
+          # Confirm target release actually exists before uploading.
+          gh release view "${TARGET_TAG}" --repo "${GITHUB_REPOSITORY}" --json tagName >/dev/null
+
+          # Verify the built AppImage bundles gow1.exe, gow2.exe, and gamesel.exe before publishing.
+          shopt -s nullglob
+          appimages=(dist/God_of_War_Collection-*-x86_64.AppImage)
+          test "${#appimages[@]}" -eq 1
+          CHK_DIR="$(mktemp -d)"
+          trap 'rm -rf "${CHK_DIR}"' EXIT
+          (cd "${CHK_DIR}" && "${PWD}/${appimages[0]}" --appimage-extract >/dev/null)
+          for req in gow1.exe gow2.exe gamesel.exe; do
+            if [ ! -f "${CHK_DIR}/squashfs-root/usr/share/gowc/win/${req}" ]; then
+              echo "ERROR: Refusing to publish AppImage missing bundled ${req}" >&2
+              exit 1
+            fi
+          done
+
+          echo "Uploading Linux AppImage assets to release ${TARGET_TAG}"
+          gh release upload "${TARGET_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber \
+            dist/God_of_War_Collection-*.AppImage \
+            dist/God_of_War_Collection-*.AppImage.zsync \
+            dist/God_of_War_Collection-*.AppImage.sha256
