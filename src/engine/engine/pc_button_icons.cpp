@@ -153,8 +153,11 @@ int hue_action(u32 col) {
     const s32 r = (col >> 16) & 0xff, g = (col >> 8) & 0xff, b = col & 0xff;
     if (b > r + 0x40 && b > g + 0x40) return bd::kCross;
     if (g > r + 0x40 && g > b + 0x20) return bd::kTriangle;
+    // (issue #37) the square's pink (ff6699: blue over green) before the circle's orange (cc4b00: no blue): the pink
+    // passed the circle's test first and failed its own (0x99 is not 0x40 over 0x66), so every square in GOW1's
+    // texts showed as the circle's button (Plume of Prometheus "B B Y" for X X Y)
+    if (r > g + 0x40 && b > g + 0x20) return bd::kSquare;
     if (r > g + 0x60 && r > b + 0x60) return bd::kCircle;
-    if (r > g + 0x40 && b > g + 0x40) return bd::kSquare;
     return -100;
 }
 
@@ -577,6 +580,7 @@ struct DefBox {
     FlashPlayer* p;
     Mat4 world;
     f32 adv, top;
+    int action;   // (issue #37) the sprite's name's button ("[SquareButton]")
 };
 DefBox g_def_box{};
 
@@ -618,7 +622,7 @@ bool pc_button_sprite(FlashPlayer* p, const FlashSpriteDef* def, const Mat4* wor
     if (it->second < 4) {
         // the face buttons hold the disc and symbol shapes (their shapes are not centred on their origins): the
         // symbol (pc_button_shape) takes this box when it comes
-        g_def_box = {p, *world, adv, top};
+        g_def_box = {p, *world, adv, top, n.action};
         return false;
     }
     add_box(p, world, adv * 0.5f, top * 0.375f, adv * 0.5f, -top * 0.625f, n.action, cx);
@@ -712,7 +716,9 @@ bool pc_button_shape(FlashPlayer* p, const u8* shape, const Mat4* m, const be<u1
     if (g_def_box.p == p) {
         const DefBox b = g_def_box;
         g_def_box.p = nullptr;
-        add_box(p, &b.world, b.adv * 0.5f, b.top * 0.375f, b.adv * 0.5f, -b.top * 0.625f, action, cx);
+        // (issue #37) inside a named face-button sprite the symbol is the name's button (its colour only tells it is a
+        // symbol), as GOW2's texts do
+        add_box(p, &b.world, b.adv * 0.5f, b.top * 0.375f, b.adv * 0.5f, -b.top * 0.625f, b.action, cx);
         return true;
     }
     add_box(p, &g_disc_m, 0.0f, 0.0f, kFaceHalf, kFaceHalf, action, cx);

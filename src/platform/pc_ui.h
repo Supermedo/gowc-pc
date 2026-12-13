@@ -4,6 +4,7 @@
 // like the games' menu titles (pc_ui.cpp), and the button icons (pc_icons.cpp). No image files.
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 namespace gowc::platform::ui {
@@ -12,7 +13,27 @@ namespace gowc::platform::ui {
 struct Canvas {
     uint32_t* px = nullptr;
     int w = 0, h = 0, stride = 0;   // stride in pixels
+    // (issue #28) a canvas with `sig` set draws nothing: each call below only mixes what it would draw into *sig, so
+    // the overlay can tell a frame whose picture is the same as the last one and skip drawing it again
+    // (pc_overlay.cpp compose)
+    uint64_t* sig = nullptr;
 };
+
+// (issue #28) mixing values into a recording canvas's signature
+inline void sig_mix(Canvas& c, uint64_t v) {
+    uint64_t h = (*c.sig ^ v) * 0x9e3779b97f4a7c15ull;
+    *c.sig = h ^ (h >> 29);
+}
+inline void sig_mix(Canvas& c, float v) {
+    uint32_t u;
+    std::memcpy(&u, &v, 4);
+    sig_mix(c, uint64_t(u) | 0x100000000ull);
+}
+inline void sig_mix(Canvas& c, const char* s) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (; s && *s; ++s) h = (h ^ uint8_t(*s)) * 0x100000001b3ull;
+    sig_mix(c, h);
+}
 
 struct Rgba { float r, g, b, a; };
 

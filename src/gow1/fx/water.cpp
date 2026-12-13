@@ -29,6 +29,7 @@
 #include "gow1/mem/heap.h"
 #include "gow1/render/vu_batch.h"
 #include "gow1/engine/coll_query.h"
+#include "gow1/engine/pc_frames.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_hero_cam;            // the hero camera (hero_camera.cpp): +8 its node
@@ -119,9 +120,8 @@ engine::WorldNode* water_camera() {
 
 // @gow1 0009aa74  one step of the wave equation: each inner height from its four neighbours in the last
 // step and its own height two steps back (which it replaces), damped by 0.99. The step is twice the frame
-// time, at most 1/30 s.
-void water_step(Water* s) {
-    const f32 dt = f32(g_0052b750);
+// time, at most 1/30 s. (PC: the frame time passed in, water_run's 60 Hz step at an unlocked frame rate)
+void water_step(Water* s, f32 dt) {
     f32 t2;
     if (!(dt > 0.0f)) t2 = 0.0f + 0.0f;
     else if (dt >= 0.0166667f) t2 = 0.0333333f;
@@ -532,23 +532,49 @@ void water_run(Water* s, C4Obj*) {
     q._10[2] = 0;
     q._10[3] = 0;
     q._10[4] = addr_of(s);
-    gowc::engine::level_touch_bounds(static_cast<gowc::engine::ObjClass*>(g_00563984.get()), Vec4{mx, my, mz, ow + 0.0f}, radius);
-
-    const f32 rx = std::fma(std::fma(engine::rng_next(&engine::g_rng), f32(def_f(s, 0x34)), f32(def_f(s, 0x2c))),
-                            16.0f, ox);
-    const f32 rz = std::fma(std::fma(engine::rng_next(&engine::g_rng), f32(def_f(s, 0x38)), f32(def_f(s, 0x30))),
-                            16.0f, oz);
-    f32 owed = std::fma(f32(s32(def_i(s, 0x3c))), f32(g_0052b750), f32(s->drops));
-    s->drops = owed;
-    if (1.0f <= owed) {
-        for (;;) {
-            water_splash(s, def_f(s, 0x40), Vec4{rx, oy, rz, ow});
-            owed = f32(s->drops) - 1.0f;
-            s->drops = owed;
-            if (owed < 1.0f) break;
+    // PC (issue #39): the surface steps 60 times a second of game time. The PS3 stepped it once a frame at 60 FPS;
+    // at an unlocked frame rate a step a frame let the objects in it splash (a share a frame) four times as often
+    // at 240 FPS while each step spread the waves a quarter as far: tall spikes trailing the hero through shallow
+    // water. Locked, g_pc_frames is 1: one step a frame with the frame's time, as on the PS3.
+    u32 steps = 1;
+    f32 dt = g_0052b750;
+    if (const f32 n = engine::g_pc_frames; n != 1.0f) {
+        static const Water* who[16];
+        static f32 owed_steps[16];
+        u32 k = 0;
+        while (k < 16 && who[k] != s) ++k;
+        if (k == 16) {   // a new surface: a free entry (or the oldest), its first step this frame
+            static u32 next = 0;
+            k = next++ & 15;
+            who[k] = s;
+            owed_steps[k] = 1.0f - n;
         }
+        const f32 due = owed_steps[k] + n;
+        steps = due >= 4.0f ? 4u : u32(due);
+        owed_steps[k] = due >= 4.0f ? 0.0f : due - f32(steps);
+        dt = f32(g_0052b750) / n;
     }
-    water_step(s);
+    for (u32 i = 0; i < steps; ++i) {
+        if (i) water_swap(s);
+        gowc::engine::level_touch_bounds(static_cast<gowc::engine::ObjClass*>(g_00563984.get()), Vec4{mx, my, mz, ow + 0.0f}, radius);
+
+        const f32 rx = std::fma(std::fma(engine::rng_next(&engine::g_rng), f32(def_f(s, 0x34)), f32(def_f(s, 0x2c))),
+                                16.0f, ox);
+        const f32 rz = std::fma(std::fma(engine::rng_next(&engine::g_rng), f32(def_f(s, 0x38)), f32(def_f(s, 0x30))),
+                                16.0f, oz);
+        f32 owed = std::fma(f32(s32(def_i(s, 0x3c))), dt, f32(s->drops));
+        s->drops = owed;
+        if (1.0f <= owed) {
+            for (;;) {
+                water_splash(s, def_f(s, 0x40), Vec4{rx, oy, rz, ow});
+                owed = f32(s->drops) - 1.0f;
+                s->drops = owed;
+                if (owed < 1.0f) break;
+            }
+        }
+        water_step(s, dt);
+    }
+    if (steps == 0) water_swap(s);   // (PC: no step this frame: the last step's heights built again)
     water_build(s);
     water_swap(s);
 }

@@ -315,7 +315,7 @@ void bmi_delete(Bmi* b) {
 
 // @gow1 0008db28  (vtable slot 8) hurt: 1000 (and more) from the meter: the next stage; 999: a dodge (unless
 // SCR_BMINoDodge); else the stage's damage unless a stage just ended
-u32 bmi_hurt(f32 amount, Bmi* b) {
+u32 bmi_hurt(Bmi* b, f32 amount) {   // PC (issue #44): (object, amount) as vcall passes them; (amount, object) read a stray pointer on x64
     u8* o = reinterpret_cast<u8*>(b);
     if (amount >= 1000.0f) {
         bar_meter_next_stage(o);

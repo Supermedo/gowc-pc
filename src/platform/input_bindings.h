@@ -48,6 +48,7 @@ struct RawPad {
     uint16_t buttons;          // XInput wButtons
     uint8_t lt, rt;            // triggers 0..255
     int16_t lx, ly, rx, ry;    // sticks, y up
+    bool ps = false;           // (issue #22) it is a PlayStation controller's (ps_pad.h): the icons follow it
 };
 // how strongly a controller input is pressed: 0..1 (sticks by their deflection in that direction)
 float pad_value(const RawPad& p, uint8_t input);
@@ -61,12 +62,15 @@ struct Ps3Pad {
 };
 // `focused`: the keyboard is read. Returns the mapped pad, and notes the device last used.
 Ps3Pad map(const RawPad* pad, bool focused);
+// (issue #35) a stick (x, y in -1..1) widened from a round range to the DualShock's (see the .cpp)
+void dualshock_stick(float& x, float& y);
 
 // the device the player used last (icons follow it)
-enum Device { kDevicePad, kDeviceKeyboard };
+enum Device { kDevicePad, kDeviceKeyboard, kDevicePsPad };   // (kDevicePsPad: issue #22)
 Device last_device();
 void note_device(Device d);
-// which icons the games show: 0 auto (last device), 1 Xbox, 2 keyboard, 3 PlayStation (the games' own)
+// which icons the games show: 0 auto (last device: a PlayStation controller the games' own), 1 Xbox, 2 keyboard,
+// 3 PlayStation (the games' own)
 int icon_mode();
 void set_icon_mode(int m);
 // the icon set in use now: 1 Xbox, 2 keyboard, 3 PlayStation

@@ -5,6 +5,7 @@
 #include <xinput.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -183,6 +184,23 @@ float pad_value(const RawPad& p, uint8_t input) {
 
 bool key_down(uint16_t vk) { return vk && (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
+// (issue #35) The games turn a stick into a push strength: its length times (1 + cos a) / 2, a its angle from the
+// nearest axis, then 0.33..1 stretched to 0..1 (pads.cpp pad_stick_update). That is made for the DualShock's
+// square-ish range, where a full diagonal push reads about 0.83 on both axes. A round stick (XInput, DualSense)
+// reads 0.71 there: a full diagonal push gave 0.78 and a 90% one 0.67, under the 0.8 at which GOW1 aims Kratos at
+// the enemy he pushes toward (target_pick 0x72ff4). Grabs only take the aimed enemy (hit event flag 1), so they
+// slid off the soldier in front of him while an old target stood far behind. Widened by 2 / (1 + cos a) the
+// strength is the push at every angle; the direction is kept, a full diagonal push reads 0.83 on each axis.
+void dualshock_stick(float& x, float& y) {
+    const float ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    const float r = std::sqrt(x * x + y * y);
+    if (!(r > 0.0f)) return;
+    const float k = 2.0f * r / (r + (ax > ay ? ax : ay));
+    auto clamp1 = [](float v) { return v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v; };
+    x = clamp1(x * k);
+    y = clamp1(y * k);
+}
+
 Ps3Pad map(const RawPad* pad, bool focused) {
     Binding b[kActionCount];
     for (int a = 0; a < kActionCount; ++a) b[a] = get(Action(a));
@@ -206,7 +224,7 @@ Ps3Pad map(const RawPad* pad, bool focused) {
     }
     // a device counts when it starts being used (so a held key does not fight a moving stick)
     if (any_key && !key_was_used) note_device(kDeviceKeyboard);
-    else if (pad_used && !pad_was_used) note_device(kDevicePad);
+    else if (pad_used && !pad_was_used) note_device(pad->ps ? kDevicePsPad : kDevicePad);
     key_was_used = any_key;
     pad_was_used = pad_used;
 
@@ -230,9 +248,8 @@ Ps3Pad map(const RawPad* pad, bool focused) {
     if (on(kCircle)) o.d2 |= 0x20;
     if (on(kCross)) o.d2 |= 0x40;
     if (on(kSquare)) o.d2 |= 0x80;
-    // sticks: the old map's bytes ((v + 32768) >> 8, y flipped)
-    auto axis = [](float neg, float pos, bool flip) {
-        float f = pos - neg;
+    // sticks: the old map's bytes ((v + 32768) >> 8, y flipped), in the DualShock's range (issue #35)
+    auto axis = [](float f, bool flip) {
         if (f > 1) f = 1;
         if (f < -1) f = -1;
         const int raw = f >= 0 ? int(f * 32767.0f) : int(f * 32768.0f);
@@ -240,10 +257,14 @@ Ps3Pad map(const RawPad* pad, bool focused) {
         if (flip) byte = 255 - byte;
         return uint8_t(byte);
     };
-    o.lx = axis(v[kLsLeft], v[kLsRight], false);
-    o.ly = axis(v[kLsDown], v[kLsUp], true);
-    o.rx = axis(v[kRsLeft], v[kRsRight], false);
-    o.ry = axis(v[kRsDown], v[kRsUp], true);
+    float lx = v[kLsRight] - v[kLsLeft], ly = v[kLsUp] - v[kLsDown];
+    float rx = v[kRsRight] - v[kRsLeft], ry = v[kRsUp] - v[kRsDown];
+    dualshock_stick(lx, ly);
+    dualshock_stick(rx, ry);
+    o.lx = axis(lx, false);
+    o.ly = axis(ly, true);
+    o.rx = axis(rx, false);
+    o.ry = axis(ry, true);
     // idle sticks read 0x80 (pad.cpp's idle pad sets y to -1, which flips to 0x80)
     if (v[kLsDown] == 0 && v[kLsUp] == 0) o.ly = 0x80;
     if (v[kRsDown] == 0 && v[kRsUp] == 0) o.ry = 0x80;
@@ -275,7 +296,8 @@ void set_icon_mode(int m) {
 int icon_set() {
     const int m = icon_mode();
     if (m) return m;
-    return last_device() == kDeviceKeyboard ? 2 : 1;
+    const Device d = last_device();
+    return d == kDeviceKeyboard ? 2 : d == kDevicePsPad ? 3 : 1;
 }
 
 uint16_t menu_key() {

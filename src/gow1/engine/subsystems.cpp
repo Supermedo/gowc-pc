@@ -84,6 +84,7 @@ u32 clock_ticks() {
 }  // namespace
 
 void pc_frame_step(f32 step);   // src/engine/engine/pc_options.cpp (PC: the Flash movies' clock when unlocked)
+f32 pc_even_frames(f32 frames, f32 percent, f32 least);   // pc_options.cpp (PC: the step kept with the clock)
 f32 g_pc_frames = 1.0f;         // PC: this frame's length in 60 Hz frames when unlocked, else 1 (gow1/engine/pc_frames.h)
 
 // @gow1 001c23d0  the step of the frame about to run
@@ -114,6 +115,7 @@ void frame_timing_update() {
         if (percent > 100.0f) frames = percent < 400.0f ? percent / 100.0f : 4.0f;
         else frames = 100.0f / 100.0f;
         if (!(rate_f > frames)) step = frames / 60.0f;
+        step = pc_even_frames(step * 60.0f, percent, rate_f) / 60.0f;   // PC (issue #26): pc_options.cpp
     }
     // (PC test aid GOWC_FPS_FILE=<file>, as GOW2's: every 5 frames the file's first character, 0 or 1, sets the
     // unlocked frame rate setting, so a pad-scripted run reaches a place first and then goes on unlocked)

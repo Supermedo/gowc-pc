@@ -46,6 +46,7 @@ u32 clock_ticks2() {
 }  // namespace
 
 void pc_frame_step(f32 step);   // src/engine/engine/pc_options.cpp (PC: the Flash movies' clock when unlocked)
+f32 pc_even_frames(f32 frames, f32 percent, f32 least);   // pc_options.cpp (PC: the step kept with the clock)
 
 // @gow2 002b6c44  GOW1 frame_timing_update 0x1c23d0
 void frame_timing_update2() {
@@ -71,6 +72,7 @@ void frame_timing_update2() {
         if (percent > 100.0f) f = percent < 400.0f ? percent / 100.0f : 4.0f;
         else f = 100.0f / 100.0f;
         if (!(f < frames)) frames = f;
+        frames = pc_even_frames(frames, percent, f32(rate));   // PC (issue #26): pc_options.cpp
     }
     // PC: with an unlocked frame rate every frame steps by its real length (1/600 .. 4/60 s), so the game keeps its
     // speed above 60 FPS (GOW1 frame_timing_update)

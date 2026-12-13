@@ -970,7 +970,13 @@ int arrow_of_c(const char* l) {
 
 }  // namespace
 
+// (issue #28: a recording canvas, pc_ui.h Canvas::sig, takes what would be drawn and draws nothing)
 void pad_icon(Canvas& c, float cx, float cy, float h, uint8_t in, float alpha) {
+    if (c.sig) {
+        for (float v : {cx, cy, h, alpha}) sig_mix(c, v);
+        sig_mix(c, uint64_t(0x500 | in));
+        return;
+    }
     const auto s = pad_sprite(in, size_px(h));
     blit(c, *s, cx, cy, alpha);
 }
@@ -978,6 +984,12 @@ void pad_icon(Canvas& c, float cx, float cy, float h, uint8_t in, float alpha) {
 float key_icon_width(const char* lab, float h) { return key_sprite(lab, size_px(h))->width; }
 
 void key_icon(Canvas& c, float cx, float cy, float h, const char* lab, float alpha) {
+    if (c.sig) {
+        for (float v : {cx, cy, h, alpha}) sig_mix(c, v);
+        sig_mix(c, uint64_t(0x600));
+        sig_mix(c, lab);
+        return;
+    }
     const auto s = key_sprite(lab, size_px(h));
     blit(c, *s, cx, cy, alpha);
 }
@@ -989,6 +1001,12 @@ float action_icon_width(int action, int set, float h, bool compact) {
 void action_icon(Canvas& c, float cx, float cy, float h, int action, int set, float alpha, bool compact,
                  const float* tint) {
     const auto s = action_sprite(action, set, size_px(h), compact);
+    if (c.sig) {
+        for (float v : {cx, cy, h, alpha}) sig_mix(c, v);
+        sig_mix(c, uint64_t(reinterpret_cast<uintptr_t>(s.get())));   // (the art under the current bindings)
+        for (int i = 0; i < 3 && tint; ++i) sig_mix(c, tint[i]);
+        return;
+    }
     blit(c, *s, cx, cy, alpha, tint);
 }
 
