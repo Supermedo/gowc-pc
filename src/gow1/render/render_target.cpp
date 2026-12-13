@@ -1,5 +1,6 @@
 // SuperMedo God of War Collection PC - decompiled GOW1: render targets - binding colour/depth surfaces
 // with their viewport and scissor, and clearing them.
+#include "gow1/render/draw_list.h"
 #include "gow1/render/gfx.h"
 
 #include "sdk/gcm_inline.h"
@@ -150,10 +151,15 @@ void gfx_set_targets(Gfx* g, const RenderTargets* t) {
     ::cellGcmSetSurfaceWindow(ctx(), &s, 0, 0);
 
     if (const u32 inset = t->scissor_inset) {
-        ::cellGcmSetScissor(ctx(), u16(inset), u16(inset), u16(s32(g->surface_width) - s32(inset * 2)),
-                               u16(s32(g->surface_height) - s32(inset * 2)));
+        const u16 sx = u16(inset);
+        const u16 sy = u16(inset);
+        const u16 sw = u16(s32(g->surface_width) - s32(inset * 2));
+        const u16 sh = u16(s32(g->surface_height) - s32(inset * 2));
+        ::cellGcmSetScissor(ctx(), sx, sy, sw, sh);
+        uw_crop_set_pass_scissor(sx, sy, sw, sh);
     } else {
         ::cellGcmSetScissor(ctx(), 0, 0, 0xfff, 0xfff);
+        uw_crop_set_pass_scissor(0, 0, 0xfff, 0xfff);
     }
 
     const s32 w = g->surface_width;

@@ -6,6 +6,7 @@
 // system area (control registers, io tables, labels, reports) are blocks from gowc::arena.
 #pragma once
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 
@@ -90,10 +91,22 @@ struct State {
     std::atomic<u64> vblank_count{0}, last_flip_time{0}, flip_count{0};   // last_flip_time: system time (us)
     std::atomic<u32> current_display{0};
     std::atomic<bool> started{false};
-    std::atomic<float> display_aspect{16.0f / 9.0f};   // the video output (cellVideoOutConfigure): what flips are scaled to
+    std::atomic<bool> video_configured{false};         // cellVideoOutConfigure was called (false in gamesel.exe: stays 16:9)
+    std::atomic<float> base_aspect{16.0f / 9.0f};      // the video output's native aspect (cellVideoOutConfigure: 16:9 or 4:3)
+    std::atomic<float> display_aspect{16.0f / 9.0f};   // the effective display aspect (base_aspect or ultrawide): what flips are scaled to
+    std::atomic<float> game_aspect{16.0f / 9.0f};      // frame-latched display_aspect for game-thread projections/UI/crops
     std::mutex io_mx;
 };
 extern State g;
+
+inline constexpr float kAspect16x9 = 16.0f / 9.0f;
+// Single shared threshold for ultrawide mode (Auto snaps within 1% of 16:9 to base_aspect).
+inline bool is_ultrawide(float aspect) { return aspect > kAspect16x9 + 1e-3f; }
+inline float game_aspect() { return g.game_aspect.load(std::memory_order_relaxed); }
+inline void latch_game_aspect() {
+    g.game_aspect.store(g.display_aspect.load(std::memory_order_relaxed), std::memory_order_relaxed);
+}
+float compute_display_aspect(uint32_t win_w, uint32_t win_h);   // effective display aspect (settings AspectRatio + window size)
 
 // io offset -> PS3 address (0 if unmapped)
 inline u32 io_to_ea(u32 io) {

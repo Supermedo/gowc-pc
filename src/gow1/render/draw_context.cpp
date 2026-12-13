@@ -10,6 +10,7 @@
 #include "gow1/render/gfx.h"
 #include "gow1/render/mesh.h"
 #include "gow1/render/shared_count.h"
+#include "platform/rsx/gcm_state.h"
 
 extern "C" {
 extern gowc::u8 g_006d3158[];   // the renderer's "none" handle pair
@@ -224,6 +225,7 @@ void draw_context_drop(DrawContext* c, u32 id) {
 // @gow1 001fd314 @gow2 0015694c  a frame starts: the context's counters cleared, the default RSX state
 void draw_context_begin_frame(DrawContext* c) {
     // (the PS3 copies a stack block whose first 0x20 bytes are cleared: view_time and draws get stack garbage)
+    uw_crop_set_pass_scissor(0, 0, 0xfff, 0xfff);
     draw_context_clear_counters(c);
     gfx_frame_state(g_gfx);
     if (c->show_grid)
@@ -239,6 +241,8 @@ void draw_context_end_frame(DrawContext* c) {
         call_delegate(c->end_callbacks.first.get()[i]);
     c->end_callback_time = f32(c->end_callback_time) + engine::stopwatch_elapsed(&callbacks);
     gfx_end_draw(g_gfx);
+    uw_crop_clear();   // clear after draw_entries finishes; marks are recorded before draw_context_begin_frame
+    rsx::latch_game_aspect();   // latch one aspect for the upcoming game frame so projections/UI/crops agree
     c->view_time = f32(c->view_time) + engine::stopwatch_elapsed(&total);
 }
 

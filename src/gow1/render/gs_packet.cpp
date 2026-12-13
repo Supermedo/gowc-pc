@@ -296,6 +296,7 @@ void gs_packet_build(u8* tables, u32 group, u32 kind, u32 slot) {
 
             engine::Mat4 proj{};
             gs_draw_projection(cam, kind == 4 ? 1 : 0, &proj);
+            if (kind == 4) uw_crop_mark(addr_of(packet));
             u8* extra_obj = nullptr;
             if (def54 & 0x80) extra_obj = load_u8p(load_u8p(load_u8p(load_u8p(load_u8p(obj, 0xd0), 8), 0), 0x64), 0x38);
             if (def54 & 0x6040) {

@@ -3,11 +3,14 @@
 // The PC reports one display: 720p (1280x720) progressive, 16:9, 59.94 Hz, RGB. GOWC_VIDEOOUT=1080 / 720 /
 // 576 / 480 picks another mode (GOW1 answers 1080p by rendering 960x1080, which the PS3 scaled to 1920; the
 // renderer letterboxes every flip to the output's aspect ratio, so that shows correctly too).
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 
 #include "gowc/arena.h"
 #include "platform/rsx/gcm_state.h"
+#include "platform/settings.h"
+#include "platform/window.h"
 #include "sdk/ps3_api.h"
 
 using namespace gowc;
@@ -40,6 +43,26 @@ u8 output_mode() {
 CellVideoOutConfiguration g_config{};
 
 }  // namespace
+
+namespace gowc::rsx {
+
+float compute_display_aspect(uint32_t win_w, uint32_t win_h) {
+    const float base = g.base_aspect.load(std::memory_order_relaxed);
+    if (!g.video_configured.load(std::memory_order_relaxed)) return base;
+    const int mode = platform::settings::get(platform::settings::kAspectRatio);
+    if (mode == 1) return base;
+    if (mode == 2) return 21.0f / 9.0f;
+    if (mode == 3) return 32.0f / 9.0f;
+    if (win_w > 0 && win_h > 0) {
+        const float wa = float(win_w) / float(win_h);
+        // Snap near-16:9 resolutions (e.g. 1366x768 = 1.7786) to base_aspect so they stay on the exact 16:9 path.
+        if (wa <= base * 1.01f) return base;
+        return std::clamp(wa, base, 4.0f);
+    }
+    return base;
+}
+
+}  // namespace gowc::rsx
 
 extern "C" {
 
@@ -85,9 +108,15 @@ s32 cellVideoOutConfigure(u32 videoOut, CellVideoOutConfiguration* config, const
     for (const Mode& m : kModes) known |= m.id == config->resolutionId;
     if (!known) return s32(CELL_VIDEO_OUT_ERROR_ILLEGAL_CONFIGURATION);
     g_config = *config;
-    gowc::rsx::g.display_aspect = config->aspect == 1 ? 4.0f / 3.0f : 16.0f / 9.0f;   // 0 (auto) = the state's 16:9
-    gowc::log("[videoout] configured: resolution %u, format %u, aspect %u, pitch %u\n", config->resolutionId, config->format,
-              config->aspect, u32(config->pitch));
+    gowc::rsx::g.base_aspect.store(config->aspect == 1 ? 4.0f / 3.0f : 16.0f / 9.0f, std::memory_order_relaxed);   // 0 (auto) = the state's 16:9
+    gowc::rsx::g.video_configured.store(true, std::memory_order_relaxed);
+    uint32_t ww = 0, wh = 0;
+    if (gowc::platform::window::exists()) gowc::platform::window::client_size(ww, wh);
+    const float eff = gowc::rsx::compute_display_aspect(ww, wh);
+    gowc::rsx::g.display_aspect.store(eff, std::memory_order_relaxed);
+    gowc::rsx::g.game_aspect.store(eff, std::memory_order_relaxed);
+    gowc::log("[videoout] configured: resolution %u, format %u, aspect %u, pitch %u (display aspect %.4f)\n", config->resolutionId,
+              config->format, config->aspect, u32(config->pitch), eff);
     return 0;
 }
 

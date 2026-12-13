@@ -8,6 +8,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "platform/rsx/gcm_state.h"
 #include "platform/rsx/upscale.h"
 #include "platform/settings.h"
 
@@ -18,10 +19,10 @@ namespace bd = gowc::platform::bindings;
 namespace st = gowc::platform::settings;
 namespace ups = gowc::rsx::ups;
 
-// the list: 0 the icon set, 1..3 the upscaler (PC: DLSS / FSR), the PS3 inputs, then the controls key,
-// reset, close
-constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kFirstAction = 4, kKeyRow = kFirstAction + bd::kActionCount,
-              kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kRows = kCloseRow + 1;
+// the list: 0 the icon set, 1..3 the upscaler (PC: DLSS / FSR), 4 the aspect ratio, the PS3 inputs, then the
+// controls key, reset, close
+constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kAspectRow = 4, kFirstAction = 5,
+              kKeyRow = kFirstAction + bd::kActionCount, kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kRows = kCloseRow + 1;
 constexpr int kVisible = 11;   // list lines shown at once
 
 // (PC) the upscaler rows offer only what this PC can use; they apply at once (settings.ini Upscaler,
@@ -193,6 +194,8 @@ void run(const bd::RawPad* p, bool focused) {
         bd::set_icon_mode((bd::icon_mode() + (e.right ? 1 : 3)) % 4);
     } else if (g.sel >= kUpsRow && g.sel <= kSharpRow && (e.left || e.right)) {
         ups_step(g.sel, e.right ? 1 : -1);
+    } else if (g.sel == kAspectRow && (e.left || e.right)) {
+        st::set(st::kAspectRatio, (st::get(st::kAspectRatio) + (e.right ? 1 : -1) + 4) % 4);
     } else if (action_row) {
         if (e.left) g.col = (g.col + 2) % 3;
         if (e.right) g.col = (g.col + 1) % 3;
@@ -209,6 +212,8 @@ void run(const bd::RawPad* p, bool focused) {
             bd::set_icon_mode((bd::icon_mode() + 1) % 4);
         } else if (g.sel >= kUpsRow && g.sel <= kSharpRow) {
             ups_step(g.sel, 1);
+        } else if (g.sel == kAspectRow) {
+            st::set(st::kAspectRatio, (st::get(st::kAspectRatio) + 1) % 4);
         } else if (action_row) {
             g.capture = g.col < 2 ? 1 : 2;
             g.armed = false;
@@ -327,6 +332,15 @@ void draw(ui::Canvas& c) {
             text(c, c_k2, y, v, 22 * k, (!u && row != kUpsRow) || none ? kDim : selr ? kSelected : kGold, 1);
             // (the note after the row's name: under Controller it ran into "<  NVIDIA DLSS  >")
             if (row == kUpsRow && !none) text(c, c_name + wn + 14 * k, y, "applies at once", 14 * k, kDim, 0);
+        } else if (row == kAspectRow) {   // (PC) ultrawide aspect ratio
+            static const char* const kAspects[4] = {"Auto", "16:9", "21:9", "32:9"};
+            const int a = std::clamp(st::get(st::kAspectRatio), 0, 3);
+            const bool live = gowc::rsx::g.video_configured.load(std::memory_order_relaxed);
+            const float wn = text(c, c_name, y, "Aspect ratio", 22 * k, ts, 0);
+            char v[48];
+            std::snprintf(v, sizeof v, "<  %s  >", kAspects[a]);
+            text(c, c_k2, y, v, 22 * k, selr ? kSelected : kGold, 1);
+            text(c, c_name + wn + 14 * k, y, live ? "applies at once" : "applies in game", 14 * k, kDim, 0);
         } else if (row < kKeyRow) {
             const bd::Action a = bd::Action(row - kFirstAction);
             const bd::Binding b = bd::get(a);

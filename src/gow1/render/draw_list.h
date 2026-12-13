@@ -66,4 +66,11 @@ void draw_context_make_quad(DrawContext* c);   // 0x1fedb4
 // the full-screen quad drawn with 'shader'
 void draw_with_shader(DrawContext* c, Shader* shader);   // 0x1ffa80
 
+// (PC ultrawide) per-frame 16:9 scissor crop for centred Flash UI, 3D screen objects, and HUD/menu particles
+void uw_crop_clear();
+void uw_crop_set_pass_scissor(u16 x, u16 y, u16 w, u16 h);
+void uw_crop_mark(u32 node_addr);
+bool uw_crop_marked(u32 node_addr);
+void uw_crop_apply(bool crop);
+
 }  // namespace gowc::render

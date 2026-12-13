@@ -20,6 +20,7 @@
 //   +0x15c the current mode   +0x160 the told object (g_00821cbc)
 //   +0x164 a local matrix kept (+0x168 Mat4) for the next frame's start
 //   +0x1a8 Mat4 the shakes' matrix this frame (+0x1e8 u8: set)   +0x1ec the shake slot (definition, time)
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -2511,7 +2512,8 @@ void follow_cam_update2(u8* s) {
         base = 1.3333333f;     // 0x3faaaaaa
         slope = -0.33333325f;  // 0xbeaaaaa8
     } else {
-        base = render::gfx_aspect_now() / 1.3333334f;   // 0x3faaaaab
+        const f32 ref_a = std::min(render::gfx_aspect_now(), 16.0f / 9.0f);
+        base = ref_a / 1.3333334f;   // 0x3faaaaab
         slope = 1.0f - base;
     }
     render::view_set_viewport(0.0f, 0.0f, 1.0f, 1.0f, std::fmaf(fs, slope, base), 1.0f, ptr<render::View>(u32(w32(s, 0xc))));

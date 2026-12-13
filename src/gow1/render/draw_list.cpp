@@ -3,7 +3,9 @@
 #include "gow1/render/draw_list.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <unordered_set>
 
 #include "gow1/engine/stopwatch.h"
 #include "gow1/mem/heap.h"
@@ -11,6 +13,9 @@
 #include "gow1/render/gfx.h"
 #include "gow1/render/mesh.h"
 #include "gow1/render/shader.h"
+#include "gow1/render/view.h"
+#include "platform/rsx/gcm_state.h"
+#include "sdk/ps3_api.h"
 
 extern "C" {
 extern gowc::u8 g_006d3158[];    // the renderer's "none" handle
@@ -33,7 +38,57 @@ void view_destroy(SceneView* v) {
 
 const SceneViewVt g_view_vt = {view_destruct, view_destroy};   // @gow1 004d7e18 @gow2 00512e80
 
+std::unordered_set<u32> g_uw_crop_nodes;
+u16 g_uw_pass_scissor[4] = {0, 0, 0xfff, 0xfff};
+
 }  // namespace
+
+void uw_crop_clear() { g_uw_crop_nodes.clear(); }
+
+void uw_crop_set_pass_scissor(u16 x, u16 y, u16 w, u16 h) {
+    g_uw_pass_scissor[0] = x;
+    g_uw_pass_scissor[1] = y;
+    g_uw_pass_scissor[2] = w;
+    g_uw_pass_scissor[3] = h;
+}
+
+void uw_crop_mark(u32 node_addr) {
+    if (!node_addr) return;
+    if (rsx::is_ultrawide(gfx_aspect(g_gfx.get()))) g_uw_crop_nodes.insert(node_addr);
+}
+
+bool uw_crop_marked(u32 node_addr) {
+    return !g_uw_crop_nodes.empty() && g_uw_crop_nodes.count(node_addr) != 0;
+}
+
+void uw_crop_apply(bool crop) {
+    ps3::CellGcmContextData* ctx = gCellGcmCurrentContext.get();
+    if (!ctx) return;
+    const s32 px = g_uw_pass_scissor[0];
+    const s32 py = g_uw_pass_scissor[1];
+    const s32 pw = g_uw_pass_scissor[2];
+    const s32 ph = g_uw_pass_scissor[3];
+    if (crop) {
+        const f32 aspect = gfx_aspect(g_gfx.get());
+        if (rsx::is_ultrawide(aspect) && g_gfx) {
+            const s32 sw = s32(g_gfx->surface_width);
+            const s32 sh = s32(g_gfx->surface_height);
+            if (sw > 0 && sh > 0) {
+                const s32 cw = std::clamp(s32(std::lround(f32(sw) * (rsx::kAspect16x9 / aspect))), 1, sw);
+                const s32 cx = (sw - cw) / 2;
+                // Intersect the centred 16:9 box with the active pass scissor so inset scissors are preserved.
+                const s32 x0 = std::max(cx, px);
+                const s32 y0 = std::max(0, py);
+                const s32 x1 = std::min(cx + cw, px + pw);
+                const s32 y1 = std::min(sh, py + ph);
+                ::cellGcmSetScissor(ctx, u16(std::max(0, x0)), u16(std::max(0, y0)),
+                                    u16(std::max(0, x1 - x0)), u16(std::max(0, y1 - y0)));
+                return;
+            }
+        }
+    }
+    ::cellGcmSetScissor(ctx, u16(px), u16(py), u16(pw), u16(ph));
+}
 
 // draw_with_shader's list (a function-local static: its guard, then the list)
 u8 g_draw_list_guard;    // @gow1 00713170
@@ -139,12 +194,19 @@ void draw_view(DrawContext* c, SceneView* v, const DrawEntry* entries, s32 count
 void draw_entries(DrawContext* c, DrawEntry* entries, s32 first, s32 end, u32 flags, Shader* shader) {
     engine::Stopwatch sw;
     engine::stopwatch_construct(&sw);
+    bool cropped = false;
     for (DrawEntry* e = entries + first; e < entries + end; ++e) {
+        const bool want = uw_crop_marked(addr_of(e->node.get()));
+        if (want != cropped) {
+            uw_crop_apply(want);
+            cropped = want;
+        }
         Shader* s = shader ? shader : static_cast<Shader*>(e->node->material.get());
         c->draws = u32(c->draws) + 1;
         s->vt->slot_1c(s, addr_of(e));
         s->vt->draw(s, e, 1);
     }
+    if (cropped) uw_crop_apply(false);
     c->draw_time = f32(c->draw_time) + engine::stopwatch_elapsed(&sw);
     if (!(flags & 4)) return;
 
