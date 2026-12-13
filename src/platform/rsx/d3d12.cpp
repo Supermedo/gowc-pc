@@ -165,15 +165,15 @@ struct Surface {
     D3D12_RESOURCE_STATES fb_state = D3D12_RESOURCE_STATE_COMMON;
     uint32_t fb_srv = ~0u;
     uint64_t rb_serial = 0;            // last_write already copied back to guest memory
-    float scale = 1;                   // PC render resolution: the resource is this many times the game's size
-    uint32_t made_at = 1;              // the RenderScale setting it was made under (a change remakes the targets; with
+    float scale_x = 1, scale_y = 1;    // PC render resolution / ultrawide: the resource is this many times the game's size
+    uint32_t made_at = 1;              // the RenderScale + aspect setting it was made under (a change remakes the targets; with
                                        // PC upscaling on: the upscaler's configuration, ups::scale_gen)
-    // (PC, upscaling) gw x gh: the game's size it was made for (samples); content: the scale its picture was
+    // (PC, upscaling) gw x gh: the game's size it was made for (samples); content_x/y: the scale its picture was
     // last drawn at (the upscaler's scene, at the render size, in a target made at the output size: the top-left
     // part); aa: last drawn with the antialias mode (aa_depth: the depth buffer then); stencil_clear: its last stencil
     // clear value
     uint32_t gw = 0, gh = 0;
-    float content = 1;
+    float content_x = 1, content_y = 1;
     bool aa = false;
     uint32_t aa_depth = 0;
     uint8_t stencil_clear = 0;
@@ -318,7 +318,7 @@ public:
         }
         int64_t u = int64_t(std::floor(b.u0 + 1e-6)), v = int64_t(std::floor(b.v0 + 1e-6));
         int64_t l = sx + u, t = sy + v;
-        const float k = src->content;   // PC render resolution: the copy in the surfaces' scaled pixels (its picture's)
+        const float kx = src->content_x, ky = src->content_y;   // PC render resolution: the copy in the surfaces' scaled pixels (its picture's)
         if (l < 0 || t < 0 || l + b.w > src->gw || t + b.h > src->gh) return false;
         begin_list();
         uint32_t dx, dy;
@@ -330,18 +330,25 @@ public:
                 if (bound_color_has(&old->second)) return false;
                 if (old->second.addr == src->addr) return false;
             }
-            dst = get_surface(b.dst, b.dst_pitch, src->rsx_fmt, false, std::max(w, uint32_t(b.x) + b.w), uint32_t(b.y) + b.h, k);
+            dst = get_surface(b.dst, b.dst_pitch, src->rsx_fmt, false, std::max(w, uint32_t(b.x) + b.w), uint32_t(b.y) + b.h, kx, ky);
             dx = dy = 0;
         }
-        if (dst == src || dst->fmt != src->fmt || std::fabs(dst->content - k) > 1e-4f || dx + b.x + b.w > dst->gw || dy + b.y + b.h > dst->gh) return false;
-        auto px = [k](int64_t v) { return UINT(std::lround(double(v) * k)); };
-        if (px(dx + b.x + b.w) > dst->w || px(dy + b.y + b.h) > dst->h || px(l + b.w) > src->w || px(t + b.h) > src->h) return false;
+        if (dst == src || dst->fmt != src->fmt || std::fabs(dst->content_x - kx) > 1e-4f || std::fabs(dst->content_y - ky) > 1e-4f ||
+            dx + b.x + b.w > dst->gw || dy + b.y + b.h > dst->gh) return false;
+        auto pxx = [kx](int64_t v) { return UINT(std::lround(double(v) * kx)); };
+        auto pxy = [ky](int64_t v) { return UINT(std::lround(double(v) * ky)); };
+        const UINT slx = pxx(l), srx = pxx(l + b.w), sty = pxy(t), sby = pxy(t + b.h);
+        const UINT dlx = pxx(dx + int64_t(b.x)), drx = pxx(dx + int64_t(b.x) + b.w);
+        const UINT dty = pxy(dy + int64_t(b.y)), dby = pxy(dy + int64_t(b.y) + b.h);
+        if (srx <= slx || sby <= sty || srx > src->w || sby > src->h || drx > dst->w || dby > dst->h ||
+            (srx - slx) != (drx - dlx) || (sby - sty) != (dby - dty))
+            return false;
         barrier(src->res.Get(), src->state, D3D12_RESOURCE_STATE_COPY_SOURCE);
         barrier(dst->res.Get(), dst->state, D3D12_RESOURCE_STATE_COPY_DEST);
         D3D12_TEXTURE_COPY_LOCATION sl{src->res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}, dl{dst->res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
         sl.SubresourceIndex = dl.SubresourceIndex = 0;
-        D3D12_BOX box{px(l), px(t), 0, px(l + b.w), px(t + b.h), 1};
-        cl->CopyTextureRegion(&dl, px(dx + int64_t(b.x)), px(dy + int64_t(b.y)), 0, &sl, &box);
+        D3D12_BOX box{slx, sty, 0, srx, sby, 1};
+        cl->CopyTextureRegion(&dl, dlx, dty, 0, &sl, &box);
         dst->last_write = ++draw_serial;
         return true;
     }
@@ -417,9 +424,9 @@ private:
     // antialias mode's samples per pixel across / down
     uint32_t bound_lw = 0, bound_lh = 0;
     float bound_sx = 1, bound_sy = 1;
-    float bound_rs = 1;      // PC render resolution: the bound targets' scale (in bound_sx / sy too)
+    float bound_rs_x = 1, bound_rs_y = 1;   // PC render resolution / ultrawide: the bound targets' X/Y scales (in bound_sx / sy too)
     // (PC, upscaling) bound_aa: the antialias mode's samples per pixel; bound_large: a pass of at least
-    // 600x300 (drawn at bound_rs); mv_bound: the motion-vector target is bound as the fifth (mv_rtv: its RTV);
+    // 600x300 (drawn at bound_rs_x / bound_rs_y); mv_bound: the motion-vector target is bound as the fifth (mv_rtv: its RTV);
     // tex_surf / tex_fx / fy: the draw's sampled surfaces and their texture coordinate factors (content / scale);
     // frame_start: draw_serial when the frame began; vp_var / fp_var: program -> motion-vector variant text hash
     uint32_t bound_aa = 1;
@@ -463,6 +470,9 @@ private:
     std::unordered_map<uint64_t, uint32_t> sampler_cpu;                 // sampler desc hash -> cpu index
     fs::path cache_dir;
     uint64_t shot_at = 0, shot_n = 1;   // GOWC_SHOT=frame[:count]
+    uint32_t aspect_win_w = 0, aspect_win_h = 0, aspect_stable_frames = 0;
+    int aspect_last_mode = -1;
+    bool aspect_last_cfg = false;
 
     // ---------------------------------------------------------------- init
     bool init() {
@@ -534,10 +544,14 @@ private:
         smp_inc = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
         make_null_srvs();
         make_root();
-        {   // PC: DLSS / FSR
+        {   // PC: DLSS / FSR & ultrawide display aspect
             UINT64 tf = 0;
             queue->GetTimestampFrequency(&tf);
             ups::init(dev.Get(), [](void* c) { static_cast<D3D12Backend*>(c)->wait_gpu(); }, this, tf);
+            const float eff_aspect = compute_display_aspect(win_w, win_h);
+            g.display_aspect.store(eff_aspect, std::memory_order_relaxed);
+            g.game_aspect.store(eff_aspect, std::memory_order_relaxed);
+            ups::set_initial_aspect(eff_aspect);
         }
         make_blit();
         make_depth_as_color();
@@ -860,7 +874,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     std::vector<Readback> readbacks;
     void queue_readbacks() {
         for (auto& [k, sf] : surfaces) {
-            if (sf.depth || sf.scale != 1.0f || sf.content != 1.0f || is_local(sf.addr) || sf.last_write <= sf.rb_serial || uint64_t(sf.w) * sf.h > 512 * 512) continue;
+            if (sf.depth || sf.scale_x != 1.0f || sf.scale_y != 1.0f || sf.content_x != 1.0f || sf.content_y != 1.0f || is_local(sf.addr) || sf.last_write <= sf.rb_serial || uint64_t(sf.w) * sf.h > 512 * 512) continue;
             uint32_t bpp, unit;
             switch (sf.fmt) {
             case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R32_FLOAT: bpp = 4; unit = 4; break;
@@ -1018,28 +1032,32 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     // its small passes alike, and D3D12 addresses both targets by the same pixel. A change of the setting remakes
     // them all, so a target is never drawn at another scale than the rest of the frame)
     // (gw, gh: the game's size; PC: scales need not be whole numbers, the resource is scaled(gw, scale) wide)
+    static constexpr uint32_t MAX_TEX_DIM = 16384;
     static uint32_t scaled(uint32_t n, float s) { return s == 1.0f ? n : uint32_t(std::ceil(double(n) * s - 0.01)); }
-    Surface* get_surface(uint32_t addr, uint32_t pitch, uint32_t fmt, bool depth, uint32_t gw, uint32_t gh, float scale = 1) {
+    Surface* get_surface(uint32_t addr, uint32_t pitch, uint32_t fmt, bool depth, uint32_t gw, uint32_t gh, float scale_x = 1, float scale_y = 1) {
         const uint32_t setting = ups::scale_gen(platform::settings::get(platform::settings::kRenderScale));
-        const uint32_t w = scaled(gw, scale), h = scaled(gh, scale);
+        uint32_t w = scaled(gw, scale_x), h = scaled(gh, scale_y);
+        if (w > MAX_TEX_DIM && gw) { scale_x = float(MAX_TEX_DIM) / float(gw); w = MAX_TEX_DIM; }
+        if (h > MAX_TEX_DIM && gh) { scale_y = float(MAX_TEX_DIM) / float(gh); h = MAX_TEX_DIM; }
         auto key = std::make_pair(addr, depth);
         auto it = surfaces.find(key);
         Surface old;
         bool keep = false;
         if (it != surfaces.end()) {
             Surface& s = it->second;
-            if (s.rsx_fmt == fmt && s.scale >= scale && s.made_at == setting && s.w >= w && s.h >= h) { s.pitch = pitch; return &s; }
-            // remade for a new RenderScale (or upscaler setting, or a larger scale): an A8R8G8B8 target keeps its
+            if (s.rsx_fmt == fmt && s.scale_x >= scale_x - 1e-4f && s.scale_y >= scale_y - 1e-4f && s.made_at == setting && s.w >= w && s.h >= h) { s.pitch = pitch; return &s; }
+            // remade for a new RenderScale (or upscaler / aspect setting, or a larger scale): an A8R8G8B8 target keeps its
             // picture, stretched (a paused game flips display buffers it does not draw again)
-            keep = (s.made_at != setting || s.scale < scale) && !depth && s.rsx_fmt == fmt && s.fmt == DXGI_FORMAT_B8G8R8A8_UNORM && s.last_write;
+            keep = (s.made_at != setting || s.scale_x < scale_x - 1e-4f || s.scale_y < scale_y - 1e-4f) && !depth && s.rsx_fmt == fmt && s.fmt == DXGI_FORMAT_B8G8R8A8_UNORM && s.last_write;
             for (auto& b : bound_color) if (b == &s) b = nullptr;
             if (bound_depth == &s) bound_depth = nullptr;
             old = std::move(s);
             surfaces.erase(it);
         }
         Surface s;
-        s.addr = addr; s.pitch = pitch; s.w = std::max(w, 1u); s.h = std::max(h, 1u); s.rsx_fmt = fmt; s.depth = depth; s.scale = scale; s.made_at = setting;
-        s.gw = gw; s.gh = gh; s.content = scale;
+        s.addr = addr; s.pitch = pitch; s.w = std::max(w, 1u); s.h = std::max(h, 1u); s.rsx_fmt = fmt; s.depth = depth;
+        s.scale_x = scale_x; s.scale_y = scale_y; s.made_at = setting;
+        s.gw = gw; s.gh = gh; s.content_x = scale_x; s.content_y = scale_y;
         D3D12_RESOURCE_DESC d{};
         d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = s.w; d.Height = s.h; d.DepthOrArraySize = 1; d.MipLevels = 1;
         d.SampleDesc.Count = 1;
@@ -1090,8 +1108,8 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         dev->CopyDescriptorsSimple(1, srv_gpu_cpu(t), srv_cpu.at(from.srv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         rec_valid = false; cl->SetGraphicsRootSignature(blit_root.Get());
         cl->SetPipelineState(blit_pso.Get());
-        const float fx = float(from.w) / from.content / (float(to.w) / to.scale);
-        const float fy = float(from.h) / from.content / (float(to.h) / to.scale);
+        const float fx = float(from.w) / from.content_x / (float(to.w) / to.scale_x);
+        const float fy = float(from.h) / from.content_y / (float(to.h) / to.scale_y);
         float rect[4] = {-1, 1, 2 * fx, 2 * fy};
         cl->SetGraphicsRoot32BitConstants(0, 4, rect, 0);
         cl->SetGraphicsRootDescriptorTable(1, srv_gpu_gpu(t));
@@ -1148,14 +1166,18 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         // PC render resolution (settings RenderScale): targets of at least 600x300 (the scene, its half-size passes,
         // the display) are made that many times larger, the same way as the samples above; the fragment position
         // is scaled back (pc_scale), so the game's passes address them in its own pixels
-        // (PC: with an upscaler on, ups::target_scale: the render size's scale for the 3D scene, the
-        // output's after it)
+        // (PC: with an upscaler on, ups::target_scale_xy: the render size's scales for the 3D scene, the
+        // output's after it; without one, RenderScale on Y and ultrawide-adjusted on X)
         const bool large = w >= 600 && h >= 300;
-        const float rs = large ? ups::target_scale(platform::settings::get(platform::settings::kRenderScale)) : 1.0f;
-        bound_lw = w; bound_lh = h; bound_sx = float(sx) * rs; bound_sy = float(sy) * rs; bound_rs = rs;
-        bound_aa = sx * sy; bound_large = large;
+        float rs_x = 1.0f, rs_y = 1.0f;
+        if (large) ups::target_scale_xy(platform::settings::get(platform::settings::kRenderScale), rs_x, rs_y);
         const uint32_t gw = w * sx, gh = h * sy;
-        w = scaled(gw, rs); h = scaled(gh, rs);
+        if (scaled(gw, rs_x) > MAX_TEX_DIM && gw) rs_x = float(MAX_TEX_DIM) / float(gw);
+        if (scaled(gh, rs_y) > MAX_TEX_DIM && gh) rs_y = float(MAX_TEX_DIM) / float(gh);
+        bound_lw = w; bound_lh = h; bound_sx = float(sx) * rs_x; bound_sy = float(sy) * rs_y;
+        bound_rs_x = rs_x; bound_rs_y = rs_y;
+        bound_aa = sx * sy; bound_large = large;
+        w = std::min(scaled(gw, rs_x), MAX_TEX_DIM); h = std::min(scaled(gh, rs_y), MAX_TEX_DIM);
         static const uint32_t offs[4] = {M_COLOR_AOFFSET, M_COLOR_BOFFSET, M_COLOR_COFFSET, M_COLOR_DOFFSET};
         static const uint32_t pits[4] = {M_PITCH_A, M_PITCH_B, M_PITCH_C, M_PITCH_D};
         static const uint32_t dmas[4] = {M_DMA_COLOR_A, M_DMA_COLOR_B, M_DMA_COLOR_C, M_DMA_COLOR_D};
@@ -1166,13 +1188,13 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             if (!((mask >> i) & 1)) continue;
             uint32_t a = dma_address(reg(dmas[i]), reg(offs[i]));
             if (!a) continue;
-            col[i] = get_surface(a, reg(pits[i]), cfmt, false, gw, gh, rs);
+            col[i] = get_surface(a, reg(pits[i]), cfmt, false, gw, gh, rs_x, rs_y);
             n = i + 1;
         }
         Surface* z = nullptr;
         if (zfmt) {
             uint32_t a = dma_address(reg(M_DMA_ZETA), reg(M_ZETA_OFFSET));
-            if (a) z = get_surface(a, reg(M_PITCH_Z), 0x100 | zfmt, true, gw, gh, rs);
+            if (a) z = get_surface(a, reg(M_PITCH_Z), 0x100 | zfmt, true, gw, gh, rs_x, rs_y);
         }
         bool same = z == bound_depth && n == bound_count && w == bound_w && h == bound_h;
         for (int i = 0; i < 4 && same; i++) same = col[i] == bound_color[i];
@@ -1217,7 +1239,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             for (uint32_t i = 0; i < bound_count; i++) if (bound_color[i]) {
                 cl->ClearRenderTargetView(rtv_heap.at(bound_color[i]->view), col, 1, &r);
                 bound_color[i]->last_write = ++draw_serial;
-                if (bound_large) bound_color[i]->content = bound_rs;
+                if (bound_large) { bound_color[i]->content_x = bound_rs_x; bound_color[i]->content_y = bound_rs_y; }
             }
         }
         if ((mask & 3) && bound_depth) {
@@ -1227,7 +1249,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             D3D12_CLEAR_FLAGS f = D3D12_CLEAR_FLAGS(((mask & 1) ? D3D12_CLEAR_FLAG_DEPTH : 0) | ((mask & 2) && !z16 ? D3D12_CLEAR_FLAG_STENCIL : 0));
             if (f) { cl->ClearDepthStencilView(dsv_heap.at(bound_depth->view), f, zd, UINT8(v & 0xff), 1, &r); bound_depth->last_write = ++draw_serial; }
             if (f & D3D12_CLEAR_FLAG_STENCIL) bound_depth->stencil_clear = uint8_t(v & 0xff);
-            if (f && bound_large) bound_depth->content = bound_rs;
+            if (f && bound_large) { bound_depth->content_x = bound_rs_x; bound_depth->content_y = bound_rs_y; }
         }
     }
 
@@ -1475,7 +1497,8 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             Surface& s = it->second;
             // (PC upscaling) a picture drawn at another scale than the target's: in its top-left part
             tex_surf[unit] = &s;
-            if (std::fabs(s.content - s.scale) > 1e-4f) { tex_fx[unit] = s.content * float(s.gw) / float(s.w); tex_fy[unit] = s.content * float(s.gh) / float(s.h); }
+            if (std::fabs(s.content_x - s.scale_x) > 1e-4f) tex_fx[unit] = s.content_x * float(s.gw) / float(s.w);
+            if (std::fabs(s.content_y - s.scale_y) > 1e-4f) tex_fy[unit] = s.content_y * float(s.gh) / float(s.h);
             bool bound = false;
             bool bound_as_color = false;
             for (uint32_t i = 0; i < bound_count; i++) if (bound_color[i] == &s) bound = bound_as_color = true;
@@ -1637,6 +1660,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         float tex_scale[16][4];
         uint32_t tex_info[16][4];
         float pc_scale[4];
+        float pc_ups[4];
     };
 
     // draw() time per step (diagnostics, in the [perf] line): phase_mark(k) closes step k-1
@@ -1900,8 +1924,9 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         // (the vertex program's window position is in pixels: 1 / the clip size; the fragment position is the
         // sample's: the targets' height for the origin flip)
         cb.surf[0] = float(bound_w); cb.surf[1] = float(bound_h); cb.surf[2] = 1.0f / bound_lw; cb.surf[3] = 1.0f / bound_lh;
-        cb.pc_scale[0] = 1.0f / bound_rs; cb.pc_scale[1] = cb.pc_scale[2] = cb.pc_scale[3] = 0;
-        if (mv) ups::draw_constants(cb.pc_scale, (reg(M_DEPTH_TEST) & 1) != 0, (reg(M_BLEND_ENABLE) & 1) && (reg(M_BLEND_SF) & 0xffff) == 0x302);
+        cb.pc_scale[0] = 1.0f / bound_rs_x; cb.pc_scale[1] = 1.0f / bound_rs_y; cb.pc_scale[2] = cb.pc_scale[3] = 0;
+        cb.pc_ups[0] = cb.pc_ups[1] = cb.pc_ups[2] = cb.pc_ups[3] = 0;
+        if (mv) ups::draw_constants(cb.pc_ups, (reg(M_DEPTH_TEST) & 1) != 0, (reg(M_BLEND_ENABLE) & 1) && (reg(M_BLEND_SF) & 0xffff) == 0x302);
         uint32_t win = reg(M_SHADER_WINDOW);
         // SHADER_WINDOW bit 16 is the pixel center: 0 = CELL_GCM_WINDOW_PIXEL_CENTER_HALF (the default: the fragment
         // position register holds x + 0.5, as SV_Position does), 1 = INTEGER. Read the other way round, every pass
@@ -2250,8 +2275,8 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         }
         // (PC, upscaling) the scale the targets' pictures are now at, the antialiased scene, the resolve
         for (uint32_t i = 0; i < nrt && i < 4; i++)
-            if (Surface* s = bound_color[i]) { if (bound_large) s->content = bound_rs; s->aa = bound_aa > 1; if (s->aa) s->aa_depth = bound_depth ? bound_depth->addr : 0; }
-        if (bound_depth && bound_large) bound_depth->content = bound_rs;
+            if (Surface* s = bound_color[i]) { if (bound_large) { s->content_x = bound_rs_x; s->content_y = bound_rs_y; } s->aa = bound_aa > 1; if (s->aa) s->aa_depth = bound_depth ? bound_depth->addr : 0; }
+        if (bound_depth && bound_large) { bound_depth->content_x = bound_rs_x; bound_depth->content_y = bound_rs_y; }
         if (ups::active()) ups_after_draw();
     }
 
@@ -2275,17 +2300,21 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         const uint32_t caddr = c->addr, cpitch = c->pitch, cfmt = c->rsx_fmt, daddr = d->addr, dpitch = d->pitch, dfmt = d->rsx_fmt;
         const uint8_t stencil = d->stencil_clear;
         const uint32_t gw = bound_lw, gh = bound_lh;   // (not antialiased: samples = pixels)
-        const float out = ups::output_scale();
-        const uint32_t ow = scaled(gw, out), oh = scaled(gh, out);
+        float out_x = 1.0f, out_y = 1.0f;
+        ups::output_scale_xy(out_x, out_y);
+        uint32_t ow = scaled(gw, out_x), oh = scaled(gh, out_y);
+        if (ow > MAX_TEX_DIM && gw) { out_x = float(MAX_TEX_DIM) / float(gw); ow = MAX_TEX_DIM; }
+        if (oh > MAX_TEX_DIM && gh) { out_y = float(MAX_TEX_DIM) / float(gh); oh = MAX_TEX_DIM; }
         const bool ok = ups::upscale(cl.Get(), {c->res.Get(), &c->state, uint32_t(c->srv_fmt)}, {d->res.Get(), &d->state, uint32_t(d->srv_fmt)}, bound_w, bound_h, ow, oh);
         set_heaps();   // (the upscaler binds its own; get_surface may draw a kept picture with ours)
         if (ok) {
             // the game's targets at the output size: the upscaled picture and the scene's depth (nearest) into them
-            Surface* c2 = get_surface(caddr, cpitch, cfmt, false, gw, gh, out);
-            Surface* d2 = get_surface(daddr, dpitch, dfmt, true, gw, gh, out);
+            Surface* c2 = get_surface(caddr, cpitch, cfmt, false, gw, gh, out_x, out_y);
+            Surface* d2 = get_surface(daddr, dpitch, dfmt, true, gw, gh, out_x, out_y);
             ups::composite(cl.Get(), {c2->res.Get(), &c2->state, uint32_t(c2->srv_fmt)}, rtv_heap.at(c2->view).ptr, uint32_t(c2->fmt),
                            {d2->res.Get(), &d2->state, uint32_t(d2->srv_fmt)}, dsv_heap.at(d2->view).ptr, uint32_t(d2->fmt), stencil, ow, oh);
-            c2->content = d2->content = out;
+            c2->content_x = d2->content_x = out_x;
+            c2->content_y = d2->content_y = out_y;
             c2->last_write = d2->last_write = ++draw_serial;
             c2->aa = d2->aa = false;
         }
@@ -2379,7 +2408,12 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             cl->SetGraphicsRootDescriptorTable(1, srv_gpu_gpu(t));
             D3D12_VIEWPORT vp{0, 0, float(ww), float(wh), 0, 1};
             D3D12_RECT sc{0, 0, LONG(ww), LONG(wh)};
-            if (part) sc = {LONG((1 - w / 2) / 2 * ww), LONG((1 - h / 2) / 2 * wh), LONG((1 + w / 2) / 2 * ww), LONG((1 + h / 2) / 2 * wh)};
+            if (part || w < 2.0f || h < 2.0f) {
+                sc = {LONG(std::lround((1.0f - w * 0.5f) * 0.5f * float(ww))),
+                      LONG(std::lround((1.0f - h * 0.5f) * 0.5f * float(wh))),
+                      LONG(std::lround((1.0f + w * 0.5f) * 0.5f * float(ww))),
+                      LONG(std::lround((1.0f + h * 0.5f) * 0.5f * float(wh)))};
+            }
             cl->RSSetViewports(1, &vp);
             cl->RSSetScissorRects(1, &sc);
             cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -2898,9 +2932,9 @@ void D3D12Backend::flip(uint32_t id) {
         from_gpu = true;
     }
     present_ux = present_uy = 1;   // (PC upscaling: a picture drawn at another scale than its target's)
-    if (from_gpu && std::fabs(it->second.content - it->second.scale) > 1e-4f) {
-        present_ux = it->second.content * float(it->second.gw) / float(it->second.w);
-        present_uy = it->second.content * float(it->second.gh) / float(it->second.h);
+    if (from_gpu) {
+        if (std::fabs(it->second.content_x - it->second.scale_x) > 1e-4f) present_ux = it->second.content_x * float(it->second.gw) / float(it->second.w);
+        if (std::fabs(it->second.content_y - it->second.scale_y) > 1e-4f) present_uy = it->second.content_y * float(it->second.gh) / float(it->second.h);
     }
     if (!from_gpu && db.width && db.height) {
         // nothing rendered there: show the guest memory (ARGB8, linear)
@@ -3003,7 +3037,30 @@ void D3D12Backend::flip(uint32_t id) {
     if (FAILED(hr)) { gowc::log("[d3d12] Present failed %08lx\n", (unsigned long)hr); die(); }
     mv_bound = false;
     next_frame();
-    ups::next_frame(frame_serial, win_w, win_h, db.width, db.height, g.display_aspect.load(), g.flip_count.load() + 1);   // PC: DLSS / FSR (k6: + the frame's number)
+    // Apply explicit AspectRatio/video_configured changes immediately; debounce Auto window resizes (~12 frames)
+    // so dragging a window border does not recreate render targets or upscaler features every pixel.
+    const int aspect_mode = platform::settings::get(platform::settings::kAspectRatio);
+    const bool video_cfg = g.video_configured.load(std::memory_order_relaxed);
+    float eff_aspect = g.display_aspect.load(std::memory_order_relaxed);
+    if (aspect_mode != aspect_last_mode || video_cfg != aspect_last_cfg || aspect_mode != 0) {
+        aspect_last_mode = aspect_mode;
+        aspect_last_cfg = video_cfg;
+        aspect_win_w = win_w;
+        aspect_win_h = win_h;
+        aspect_stable_frames = 0;
+        eff_aspect = compute_display_aspect(win_w, win_h);
+        g.display_aspect.store(eff_aspect, std::memory_order_relaxed);
+    } else if (win_w != aspect_win_w || win_h != aspect_win_h) {
+        aspect_win_w = win_w;
+        aspect_win_h = win_h;
+        aspect_stable_frames = 0;
+    } else if (aspect_stable_frames < 12) {
+        if (++aspect_stable_frames == 12) {
+            eff_aspect = compute_display_aspect(win_w, win_h);
+            g.display_aspect.store(eff_aspect, std::memory_order_relaxed);
+        }
+    }
+    ups::next_frame(frame_serial, win_w, win_h, db.width, db.height, eff_aspect, g.flip_count.load() + 1);   // PC: DLSS / FSR (k6: + the frame's number)
     frame_start = draw_serial;
     collect_graveyard();
 }

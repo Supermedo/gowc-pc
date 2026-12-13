@@ -31,6 +31,7 @@
 #include "gow1/scream/sound_api.h"
 #include "gow1/scream/stream.h"
 #include "gow1/sound/sound_init.h"
+#include "platform/rsx/gcm_state.h"
 #if GOWC_GAME == 2
 namespace gowc::snd { void sound_groups_fade2(s32 in, u32 mask); }   // 0x2a7b90 (src/gow2/sound/sound_banks.cpp)
 #endif
@@ -62,6 +63,36 @@ namespace gowc::media {
 void pads_update();   // pad_state.cpp 0x1c10c0
 
 MoviePlayer g_movie;   // @gow1 006d0cd0 @gow2 00822958
+
+void movie_fit_quad(be<f32>* corners, u16 width, u16 height, u8 aspect_ratio_information, bool narrow) {
+    // Fit the decoded movie frame into the active display aspect without stretching or cropping.
+    // Preserves the game's narrow (4:3) bonus-video flag and otherwise uses the MPEG-2 display
+    // aspect header (4:3, 16:9, 2.21:1) when present, falling back to decoded dimensions / 16:9.
+    f32 frame_aspect = 0.0f;
+    if (narrow) {
+        frame_aspect = 4.0f / 3.0f;
+    } else {
+        switch (aspect_ratio_information) {
+        case 2: frame_aspect = 4.0f / 3.0f; break;
+        case 3: frame_aspect = rsx::kAspect16x9; break;
+        case 4: frame_aspect = 2.21f; break;
+        default:
+            frame_aspect = (width && height) ? (f32(width) / f32(height)) : rsx::kAspect16x9;
+            break;
+        }
+    }
+    const f32 display_aspect = rsx::game_aspect();
+    if (!(frame_aspect > 0.0f) || !(display_aspect > 0.0f)) return;
+    f32 scale_x = 1.0f, scale_y = 1.0f;
+    if (frame_aspect < display_aspect) scale_x = frame_aspect / display_aspect;
+    else if (frame_aspect > display_aspect) scale_y = display_aspect / frame_aspect;
+    if (scale_x != 1.0f || scale_y != 1.0f) {
+        for (int i = 0; i < 8; i += 2) {
+            corners[i] = f32(corners[i]) * scale_x;
+            corners[i + 1] = f32(corners[i + 1]) * scale_y;
+        }
+    }
+}
 
 namespace {
 
@@ -348,9 +379,9 @@ void movie_draw_pictures() {
         }
         be<f32> quad[8];
         for (int i = 0; i < 8; ++i) quad[i] = f32(kQuadCorners[i]);
-        if (m.narrow) {
-            for (int i = 0; i < 8; i += 2) quad[i] = f32(quad[i]) * 0.75f;
-        }
+        movie_fit_quad(quad, item ? u16(item->picInfo->horizontal_size) : 0,
+                       item ? u16(item->picInfo->vertical_size) : 0,
+                       item ? u8(item->picInfo->aspect_ratio_information) : 0, m.narrow != 0);
         render::draw_quad(&shader, quad, kQuadUv, m.color);
         if (tex) tex->vt->destroy(tex);   // 0x21f620
         render::draw_context_end_frame(render::g_draw_context.get());

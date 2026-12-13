@@ -74,7 +74,7 @@ fullscreen.
 ## Settings
 
 Most things are in each game's own Options menu (V-Sync, anti-aliasing, unlocked frame rate, resolution) and in
-the F1 screen (upscaler, sharpness). They're saved to `settings.ini` next to the exes if you'd rather edit by hand.
+the F1 screen (upscaler, sharpness, aspect ratio). They're saved to `settings.ini` next to the exes if you'd rather edit by hand.
 
 The release has AMD FSR. DLSS is supported too, but only if you build it yourself with NVIDIA's SDK, see
 [third_party/README.md](third_party/README.md).

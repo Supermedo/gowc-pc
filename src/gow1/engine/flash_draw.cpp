@@ -13,11 +13,13 @@
 #include "gow1/mem/frame_arena.h"
 #include "gow1/mem/heap.h"
 #include "gow1/render/draw_context.h"
+#include "gow1/render/gfx.h"
 #include "gow1/render/mesh.h"
 #include "gow1/render/model_instance.h"
 #include "gow1/render/shader.h"
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
+#include "platform/rsx/gcm_state.h"
 #include "sdk/ps3std/vector.h"
 
 #include "gow1/render/draw_list.h"
@@ -85,6 +87,43 @@ u32 shape_part_alt(FlashSlotEntry* e, s32 model, s32 i) {
     }
 }
 
+// true if the shape spans the whole 16:9 stage (full-screen dimming veil or vignette) or is a full-width
+// untextured horizontal bar/backdrop that should remain full-width in ultrawide
+bool is_full_stage_veil(const render::RenderNode* node, const u8* parts, const render::Mesh* mesh_data,
+                        const be<f32>* m, const be<f32>* P) {
+    if (!node || !mesh_data) return false;
+    bool all_untextured = true;
+    u32 idx = 0;
+    for (const render::RenderNode* s = node; s; s = s->next.get(), ++idx) {
+        if (word(const_cast<u8*>(parts), idx * 8 + 4) != 0) all_untextured = false;
+    }
+    const f32 bx0 = mesh_data->bounds.min[0], by0 = mesh_data->bounds.min[1];
+    const f32 bx1 = mesh_data->bounds.max[0], by1 = mesh_data->bounds.max[1];
+    if (!std::isfinite(bx0) || !std::isfinite(by0) || !std::isfinite(bx1) || !std::isfinite(by1) ||
+        !(bx1 > bx0) || !(by1 > by0))
+        return false;
+    f32 x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (int k = 0; k < 4; ++k) {
+        const f32 x = (k & 1) ? bx1 : bx0;
+        const f32 y = (k & 2) ? by1 : by0;
+        const f32 X = x * f32(m[0]) + y * f32(m[4]) + f32(m[12]);
+        const f32 Y = x * f32(m[1]) + y * f32(m[5]) + f32(m[13]);
+        const f32 Z = x * f32(m[2]) + y * f32(m[6]) + f32(m[14]);
+        const f32 W = -Z;
+        if (!(W > 1e-4f)) return false;
+        const f32 sx = (f32(P[0]) * X / W) * 0.5f + 0.5f;
+        const f32 sy = 0.5f - (f32(P[5]) * Y / W) * 0.5f;
+        if (!std::isfinite(sx) || !std::isfinite(sy)) return false;
+        x0 = std::fmin(x0, sx);
+        y0 = std::fmin(y0, sy);
+        x1 = std::fmax(x1, sx);
+        y1 = std::fmax(y1, sy);
+    }
+    const bool full_w = x0 <= 0.02f && x1 >= 0.98f;
+    const bool full_h = y0 <= 0.02f && y1 >= 0.98f;
+    return full_w && (full_h || all_untextured);
+}
+
 }  // namespace
 
 // @gow1 0015575c  one entry of slot list 4 (render::slot_list_each)
@@ -126,9 +165,14 @@ void flash_slot_draw(void* entry, s32 slot) {
     for (u32 r = 0; r < 4; ++r)
         for (u32 c = 0; c < 3; ++c) m43[r * 3 + c] = f32(m[r * 4 + c]);
     mesh->vt->set_transform(mesh, m43);
-    render::gs_draw_projection(ptr<u8>(u32(p->packet)), 1, reinterpret_cast<Mat4*>(mesh->matrix));
+    render::gs_draw_projection(ptr<u8>(u32(p->packet)), 2, reinterpret_cast<Mat4*>(mesh->matrix));
 
     const u8* parts = ptr<u8>(u32(*reinterpret_cast<const be<u32>*>(shape + 4)));
+    const f32 aspect = render::gfx_aspect(render::g_gfx.get());
+    if (rsx::is_ultrawide(aspect) && !is_full_stage_veil(node, parts, mesh->mesh.get(), m, mesh->matrix)) {
+        mesh->matrix[0] = f32(mesh->matrix[0]) * (rsx::kAspect16x9 / aspect);
+        for (render::RenderNode* s = node; s; s = s->next.get()) render::uw_crop_mark(addr_of(s));
+    }
     render::ModelDrawLayer layer;
     std::memset(&layer, 0, sizeof(layer));   // the PS3 leaves _00 of an untextured part from the stack
     render::DrawList& list = render::g_gs_draw_list;

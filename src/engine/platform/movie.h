@@ -151,4 +151,5 @@ void movie_frame2();   // 0x2bfeec the frame end hook while a movie is on
 namespace gowc::render { struct Texture; }
 namespace gowc::media {
 render::Texture* movie_texture_create(s32 width, s32 height);   // 0x21f8f8 / 0x1812f0
+void movie_fit_quad(be<f32>* corners, u16 width, u16 height, u8 aspect_ratio_information, bool narrow);
 }

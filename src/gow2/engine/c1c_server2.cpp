@@ -149,6 +149,7 @@ void c1c_update_all2(ObjClass* cl) {
         if (!node) continue;
         Mat4 proj;
         render::gs_draw_projection(ptr<u8>(u32(view->_3b4)), 0, &proj);
+        if (f32(view->aspect) > 0.0f) render::uw_crop_mark(addr_of(node));
         const u32 slot_id = (mflags & 0x8000) ? u32(mat->_3e) : 0u;
         render::MaterialLayer* layer = mat->layers[0].get();
         auto* p = reinterpret_cast<render::LayerParams*>(arena->hi.get() - 0x40);

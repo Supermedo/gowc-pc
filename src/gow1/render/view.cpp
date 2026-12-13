@@ -8,6 +8,7 @@
 #include "gow1/core/trig.h"
 #include "gow1/particle/particle_writer.h"
 #include "gow1/render/gfx.h"
+#include "platform/rsx/gcm_state.h"
 
 extern "C" {
 }
@@ -51,13 +52,16 @@ const f32 kDefaultTan = std::bit_cast<f32>(0x3f1135fcu);   // 0.56723 when there
 }  // namespace
 
 // @gow1 001a20d0  GS perspective from the camera blob (after +0x30: x, unused, near, far)
+// (PC ultrawide: use_4_3 == 1 centres 4:3 HUD/menu particles & icons in the 16:9 box; use_4_3 == 2 returns the
+// unscaled 4:3 projection so flash_draw can test full-stage veils before centring non-veils.)
 void gs_draw_projection(const u8* cam, u32 use_4_3, Mat4* out) {
     cam += 0x30;
     const f32 x = f32(*reinterpret_cast<const be<f32>*>(cam));
     const f32 near_n = -f32(*reinterpret_cast<const be<f32>*>(cam + 8));
     const f32 far_v = f32(*reinterpret_cast<const be<f32>*>(cam + 0xc));
     const f32 hyp = std::sqrt(x * x - 1.0f);
-    const f32 aspect = use_4_3 ? std::bit_cast<f32>(0x3faaaaabu) : gfx_aspect(g_gfx.get());
+    const f32 dev_aspect = gfx_aspect(g_gfx.get());
+    const f32 aspect = use_4_3 ? std::bit_cast<f32>(0x3faaaaabu) : dev_aspect;
     for (int i = 0; i < 16; i++) out->m[i] = 0.0f;
     out->m[11] = -1.0f;
     f32 s = (1.0f / hyp) * near_n;
@@ -67,6 +71,9 @@ void gs_draw_projection(const u8* cam, u32 use_4_3, Mat4* out) {
     out->m[14] = (near_n * z) / denom;
     out->m[10] = z / denom;
     out->m[0] = n2 / (s + s);
+    if (use_4_3 == 1 && rsx::is_ultrawide(dev_aspect)) {
+        out->m[0] = f32(out->m[0]) * (rsx::kAspect16x9 / dev_aspect);
+    }
     s = s / aspect;
     out->m[5] = n2 / (s + s);
 }
@@ -99,10 +106,12 @@ void view_set_projection(View* v) {
         have = t > 0.0f;   // NaN or <= 0: the default
     }
     if (!have) v->tan_x = kDefaultTan;
+    const f32 aspect = gfx_aspect(g_gfx);
+    if (rsx::is_ultrawide(aspect)) v->tan_x = f32(v->tan_x) * (aspect / rsx::kAspect16x9);
 
     f32 ty = f32(v->tan_x) * f32(v->aspect_scale);
     ty = ty * (f32(v->vp_y1) - f32(v->vp_y0));
-    f32 d = gfx_aspect(g_gfx) * (f32(v->vp_x1) - f32(v->vp_x0));
+    f32 d = aspect * (f32(v->vp_x1) - f32(v->vp_x0));
     ty = ty / d;
     v->tan_y = ty;
 

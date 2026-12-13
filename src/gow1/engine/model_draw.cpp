@@ -27,6 +27,8 @@
 #include "gow1/render/model_instance.h"
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
+#include "platform/rsx/gcm_state.h"
+#include "sdk/libc.h"
 
 extern "C" {
 extern gowc::bep<gowc::render::View> g_006a0fe0;   // the view being drawn (server_class.cpp)
@@ -512,6 +514,20 @@ void part_setup(ModelObj* o, u8* part) {
     o->bits_c8 = u64(o->bits_c8) & ~kModelMaskFresh;
     g_model_pass.rec = rec;
     render::gs_draw_projection(ptr<u8>(u32(*rec->packet.get())), 0, &rec->projection);
+    // PC ultrawide: horizontally stretch R_Shell's animated title/menu fire backdrop ("gofireplane")
+    // across the full ultrawide viewport by restoring its 16:9 horizontal projection scale (keeping
+    // its depth behind Kratos and its fade-out behaviour intact).
+    const f32 dev_aspect = render::gfx_aspect(render::g_gfx.get());
+    if (rsx::is_ultrawide(dev_aspect)) {
+        const Instance* in = o ? o->owner.get() : nullptr;
+        if (in && in->def && obj_type(u32(in->def->id)) == 2) {
+            const char* name = reinterpret_cast<const char*>(in->def.get()) + 0xc;
+            if ((name[0] == 'g' || name[0] == 'G') && (name[2] == 'f' || name[2] == 'F') &&
+                sdk::stricmp(name, "gofireplane") == 0) {
+                rec->projection.m[0] = f32(rec->projection.m[0]) * (dev_aspect / rsx::kAspect16x9);
+            }
+        }
+    }
 }
 
 // @gow1 00193da4  a part drawn whole: the draw record, the materials for the model's first part, then every

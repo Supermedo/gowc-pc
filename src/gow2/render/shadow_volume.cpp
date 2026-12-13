@@ -14,6 +14,7 @@
 #include "gow1/render/draw_list.h"
 #include "gow1/render/gfx.h"
 #include "gow1/render/view.h"
+#include "platform/rsx/gcm_state.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_007f0790;   // shadow camera switch (0 in the data: not decoded where it is set)
@@ -80,16 +81,19 @@ void shadow_camera(engine::Mat4* M) {
 f32 gfx_aspect_now() { return gfx_aspect(g_gfx.get()); }
 
 // @gow2 00299040  GS perspective from the packet's camera blob (after +0x30: x, unused, near, far); the aspect
-// is the packet's view's (+0xe8 -> +0x3b0) when above 0, else the device's (GOW1 0x1a20d0 takes a 4:3 flag)
-void gs_draw_projection(const u8* cam, u32, engine::Mat4* out) {
+// is the packet's view's (+0xe8 -> +0x3b0) when above 0, else the device's (GOW1 0x1a20d0 takes a 4:3 flag).
+// (PC ultrawide: fixed-aspect shell/HUD views — 3D screen objects, blood/bubbles, particles, icons — are centred
+// in the 16:9 box unless use_4_3 == 2, which flash_draw2 uses to test full-stage veils before centring non-veils.)
+void gs_draw_projection(const u8* cam, u32 use_4_3, engine::Mat4* out) {
     const u8* view = ptr<u8>(*reinterpret_cast<const be<u32>*>(cam + 0xe8));
     const u8* c = cam + 0x30;
-    f32 aspect = *reinterpret_cast<const be<f32>*>(view + 0x3b0);
+    const f32 view_aspect = *reinterpret_cast<const be<f32>*>(view + 0x3b0);
+    const f32 dev_aspect = gfx_aspect_now();
     const f32 near_n = -f32(*reinterpret_cast<const be<f32>*>(c + 8));
     const f32 x = *reinterpret_cast<const be<f32>*>(c);
     const f32 far_v = *reinterpret_cast<const be<f32>*>(c + 0xc);
     const f32 hyp = std::sqrt(fmsub(x, x, 1.0f));
-    if (aspect <= 0.0f) aspect = gfx_aspect_now();
+    const f32 aspect = view_aspect > 0.0f ? view_aspect : dev_aspect;
     for (int i = 0; i < 16; i++) out->m[i] = 0.0f;
     out->m[11] = -1.0f;
     const f32 s = (1.0f / hyp) * near_n;
@@ -97,6 +101,9 @@ void gs_draw_projection(const u8* cam, u32, engine::Mat4* out) {
     const f32 n2 = near_n + near_n;
     const f32 denom = near_n - z;
     out->m[0] = n2 / (s + s);
+    if ((view_aspect > 0.0f || use_4_3 == 1) && use_4_3 != 2 && rsx::is_ultrawide(dev_aspect)) {
+        out->m[0] = f32(out->m[0]) * (rsx::kAspect16x9 / dev_aspect);
+    }
     const f32 sa = s / aspect;
     out->m[10] = z / denom;
     out->m[5] = n2 / (sa + sa);

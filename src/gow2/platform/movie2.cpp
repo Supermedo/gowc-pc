@@ -184,9 +184,9 @@ void movie_draw_pictures2() {
         }
         be<f32> quad[8];
         for (int i = 0; i < 8; ++i) quad[i] = f32(kQuadCorners2[i]);
-        if (m.narrow) {
-            for (int i = 0; i < 8; i += 2) quad[i] = f32(quad[i]) * 0.75f;
-        }
+        movie_fit_quad(quad, item ? u16(item->picInfo->horizontal_size) : 0,
+                       item ? u16(item->picInfo->vertical_size) : 0,
+                       item ? u8(item->picInfo->aspect_ratio_information) : 0, m.narrow != 0);
         render::draw_quad2(&shader, quad, kQuadUv2, m.color);
         if (g_mt_on) mt_add(3, mt);
         if (tex) tex->vt->destroy(tex);   // 0x181018

@@ -11,6 +11,7 @@
 //   byte 5  1: buffer 6's point is in the world (projected, warp_draw_setup2); byte 6 1: its radii too
 //   u16 at 8  the period of the waves / random offsets (frames)
 // The edge cells keep their offsets pointing inwards (the low edges >= 0, the high edges <= 0) in modes 3 and 4.
+#include <algorithm>
 #include <bit>
 #include <cmath>
 
@@ -501,7 +502,7 @@ void warp_colors_horizon2(FSWarp* e, View* view, const u8* p) {
         world = &cam->world;
     }
     const f32 pitch = math::acos_poly(reinterpret_cast<const be<f32>*>(world)[9]);
-    const f32 aspect = gfx_aspect_now();
+    const f32 aspect = std::min(gfx_aspect_now(), 16.0f / 9.0f);
     const f32 half = ((1.0f / aspect) * f32(first_camera()->fov)) * 0.5f;
     const f32 ap = std::fabs(pitch);
     const f32 top = (ap - half) / kMinusPi + 1.0f;

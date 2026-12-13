@@ -39,6 +39,8 @@ bool available(int which);
 using WaitIdle = void (*)(void* ctx);   // the renderer waits until the GPU is idle
 // timestamp_freq: the queue's GPU timestamp frequency (the upscaling's GPU time in the GOWC_UPS_LOG lines)
 void init(ID3D12Device* dev, WaitIdle wait_idle, void* ctx, uint64_t timestamp_freq = 0);
+// sets the initial display aspect during backend init without advancing frame state or jitter
+void set_initial_aspect(float aspect);
 
 // after each flip: the window's client size, the display buffer's size and the video output's aspect; frame: the
 // renderer's frame counter (selects the constant snapshot slot); flips: the flips done (PC: the number of the
@@ -47,9 +49,9 @@ void next_frame(uint64_t frame, uint32_t win_w, uint32_t win_h, uint32_t disp_w,
 
 bool active();                 // an upscaler is on this frame
 bool scene_phase();            // the 3D scene is being drawn at the render size (before the resolve)
-float target_scale(int render_scale_setting);    // targets of at least 600x300: their scale now
+void target_scale_xy(int render_scale_setting, float& sx, float& sy);   // targets of at least 600x300: their X/Y scales now
 uint32_t scale_gen(int render_scale_setting);    // render targets made under another value are made again
-float output_scale();
+void output_scale_xy(float& sx, float& sy);
 
 // ---- scene draws
 bool mv_draw(uint32_t depth_addr);                // a draw into the scene's depth buffer: the motion-vector variant
@@ -62,8 +64,8 @@ void count_mip(bool biased);   // (GOWC_UPS_LOG) a jittered draw's game texture:
 bool cut_shot(uint64_t flip);
 std::string vs_variant(const std::string& hlsl);  // shader text of the variants ("" when the text is not as expected)
 std::string ps_variant(const std::string& hlsl);
-// pc_scale y, z (jitter in clip space), w (reactive: the source alpha weights the color)
-void draw_constants(float* pc_scale, bool depth_test, bool src_alpha);
+// pc_ups x, y (jitter in clip space), z (reactive: the source alpha weights the color), w (0)
+void draw_constants(float* pc_ups, bool depth_test, bool src_alpha);
 // the motion-vector target (RGBA16F at least w x h; content w_drawn x h_drawn): its RTV (CPU handle), in the
 // render-target state, cleared at the first scene draw of the frame
 uint64_t mv_rtv(ID3D12GraphicsCommandList* cl, uint32_t w, uint32_t h, uint32_t w_drawn, uint32_t h_drawn);

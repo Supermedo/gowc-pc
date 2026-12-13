@@ -9,6 +9,7 @@
 #include "gow1/engine/camera.h"
 #include "gow1/engine/object.h"
 #include "gow1/render/view.h"
+#include "platform/rsx/gcm_state.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_007f0790;   // the shifted-camera switch (shadow_volume.cpp)
@@ -71,10 +72,13 @@ void view_set_projection(View* v) {
     }
     const f32 ratio = (f32(v->vp_y1) - f32(v->vp_y0)) / (f32(v->vp_x1) - f32(v->vp_x0));
     const f32 a = v->aspect;
-    if (a > 0.0f)
+    if (a > 0.0f) {
         v->tan_y = (ratio * (f32(v->tan_x) * f32(v->aspect_scale))) / a;
-    else
-        v->tan_y = (ratio * (f32(v->tan_x) * f32(v->aspect_scale))) / gfx_aspect_now();
+    } else {
+        const f32 aspect = gfx_aspect_now();
+        if (rsx::is_ultrawide(aspect)) v->tan_x = f32(v->tan_x) * (aspect / rsx::kAspect16x9);
+        v->tan_y = (ratio * (f32(v->tan_x) * f32(v->aspect_scale))) / aspect;
+    }
 
     f32 n = v->near_plane, f = v->far_plane;
     const f32 tx = v->tan_x, ty = v->tan_y;

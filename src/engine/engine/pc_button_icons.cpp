@@ -43,6 +43,7 @@
 #include "gow1/render/view.h"
 #include "platform/input_bindings.h"
 #include "platform/pc_overlay.h"
+#include "platform/rsx/gcm_state.h"
 
 #include <algorithm>
 #include <cctype>
@@ -124,16 +125,25 @@ struct SBox {
     }
 };
 
-// the game picture's shape (16:9): a box as high in pixels as it is wide is `aspect` times higher in 0..1 units
-constexpr f32 kAspect = 16.0f / 9.0f;
+// the frame-latched game picture's aspect ratio: a box as high in pixels as it is wide is `aspect` times higher in 0..1 units
+f32 display_aspect() {
+    const f32 a = rsx::game_aspect();
+    return a > 0.0f ? a : rsx::kAspect16x9;
+}
+// horizontal scale compressing centered 16:9 Flash UI into an ultrawide frame (1.0 at <= 16:9)
+f32 uw_scale() {
+    const f32 a = display_aspect();
+    return rsx::is_ultrawide(a) ? (rsx::kAspect16x9 / a) : 1.0f;
+}
 
 // a box `2 hw` wide (of the picture's width) and as high in pixels, centred on (x, y)
 SBox square(f32 x, f32 y, f32 hw) {
+    const f32 aspect = display_aspect();
     SBox b;
     b.x0 = x - hw;
     b.x1 = x + hw;
-    b.y0 = y - hw * kAspect;
-    b.y1 = y + hw * kAspect;
+    b.y0 = y - hw * aspect;
+    b.y1 = y + hw * aspect;
     return b;
 }
 
@@ -177,7 +187,9 @@ bool is_dark_plate(const ShapeLook& s) {
 // a near-black flat shape over the whole picture (GOW1's FLP_HUD shape 87, faded in behind the Power Up screen's
 // pop-ups): the icons added before it are under it and darkened as it darkens the picture
 void veil(const ShapeLook& s, const SBox& b) {
-    if (b.x0 > 0.02f || b.y0 > 0.02f || b.x1 < 0.98f || b.y1 < 0.98f) return;
+    const f32 sx = uw_scale();
+    const f32 margin = 0.02f * sx;
+    if (b.x0 > 0.5f - 0.5f * sx + margin || b.y0 > 0.02f || b.x1 < 0.5f + 0.5f * sx - margin || b.y1 < 0.98f) return;
     const f32 a = f32(s.c0 >> 24) / 255.0f * unit(s.cx[3]);
     if (a > 0.004f) platform::overlay::darken_added(1.0f - a);
 }
@@ -284,7 +296,8 @@ void prompt_done(const PromptRun& r) {
     case Kind::Face:
         // the icon (a whole button) a quarter larger than the PS symbol, which stands alone on a faint disc
         if (r.key.ok())
-            prompt_icon(r, act, square(r.key.cx(), r.key.cy(), std::fmax(r.key.w(), r.key.h() / kAspect) * 0.5f * 1.25f),
+            prompt_icon(r, act,
+                        square(r.key.cx(), r.key.cy(), std::fmax(r.key.w(), r.key.h() / display_aspect()) * 0.5f * 1.25f),
                         key_alpha);
         else if (r.disc.ok())
             prompt_icon(r, act, square(r.disc.cx(), r.disc.cy(), r.disc.w() * 0.5f * 0.6f), alpha);
@@ -398,7 +411,7 @@ bool pc_marker_part(const void* owner, f32 x, f32 y, f32 z, f32 r, render::View*
     if (!(w16 > 0.0f) || !(h16 > 0.0f)) return true;
     const f32 sx = 0.5f + (f32(c.x) - 32768.0f) / w16, sy = 0.5f + (f32(c.y) - 32768.0f) / h16;
     const f32 ex = 0.5f + (f32(e.x) - 32768.0f) / w16, ey = 0.5f + (f32(e.y) - 32768.0f) / h16;
-    const f32 rw = std::hypot(ex - sx, (ey - sy) / kAspect);   // the radius in widths of the picture
+    const f32 rw = std::hypot(ex - sx, (ey - sy) / display_aspect());   // the radius in widths of the picture
     if (!std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(rw)) return true;
     it->serial = serial;
     // the icon as large as the marker's dark plate (about a quarter of its bounding sphere, measured on GOW1's hold
@@ -677,7 +690,7 @@ bool pc_button_shape(FlashPlayer* p, const u8* shape, const Mat4* m, const be<u1
                     g_coin.box = square(x, y, d);
                     // the box 1.8 coins wide (a bumper icon is wider than high) and as high as the overlay needs for
                     // an icon 0.74 of the coin's height (1.22 times the box's)
-                    const f32 hy = d * kAspect * 0.61f;
+                    const f32 hy = d * display_aspect() * 0.61f;
                     platform::overlay::add_icon(idx == 188 ? bd::kL1 : bd::kR1, x - d * 1.8f, y - hy, x + d * 1.8f,
                                                 y + hy, unit(s.cx[3]), false, unit(s.cx[0]), unit(s.cx[1]),
                                                 unit(s.cx[2]));

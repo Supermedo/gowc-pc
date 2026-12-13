@@ -4,6 +4,7 @@
 // levels copied back up the chain to R+0x30350 and that added onto the scene's colour target by the params' blend.
 // When the params ask for a split (+0x58) the result goes back as a resolve strip split by the params' floats and a
 // GS packet is made in the second arena (bloom_split_packet2: the sky bands as GS sprite strips).
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -277,7 +278,7 @@ s32 sky_bands2(View* view, const be<f32>* color, be<f32>* band_color, const be<f
     }
     const engine::Mat4 world = *m;
     const f32 pitch = std::fabs(math::acos_poly(world.m[9]));   // the look's angle from straight down
-    const f32 aspect = gfx_aspect_now();
+    const f32 aspect = std::min(gfx_aspect_now(), 16.0f / 9.0f);
     const f32 fov = view_first_camera(view)->fov;
     const f32 half = ((1.0f / aspect) * fov) * 0.5f;
     const f32 top = (half + pitch) / -3.1415920f + 1.0f;

@@ -386,7 +386,7 @@ FpProgram translate_fp(const uint8_t* p, const FpKey& key) {
     s += " };\n";
     s += R"(PSOut main(V2P i, bool ff : SV_IsFrontFace) {
     float y = (misc.x & 8) ? (surf.y - i.pos.y) : i.pos.y;
-    float2 xy = float2(i.pos.x, y) * pc_scale.x - ((misc.x & 4) ? 0.0 : 0.5);
+    float2 xy = float2(i.pos.x, y) * pc_scale.xy - ((misc.x & 4) ? 0.0 : 0.5);
     in_wpos = float4(xy, i.pos.z, i.pos.w);
     bool back = (misc.x & 2) && !ff;
     in_col0 = saturate(back ? i.bcol0 : i.col0);

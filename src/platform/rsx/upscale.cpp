@@ -24,6 +24,7 @@
 
 #include "gowc/arena.h"
 #include "platform/rsx/ngx_shim_api.h"
+#include "platform/rsx/gcm_state.h"
 #include "platform/rsx/upscale.h"
 #include "platform/settings.h"
 
@@ -100,8 +101,9 @@ struct State {
     bool broken[3] = {};
     // configuration (next_frame)
     int which = 0, mode = 0, sharp = 0;
-    float P = 1, r = 1;
-    uint32_t gen = 0, disp_w = 1280, disp_h = 720;
+    float Px = 1, Py = 1, rx = 1, ry = 1;
+    float aspect = 16.0f / 9.0f;
+    uint32_t gen = 0, aspect_gen = 0, disp_w = 1280, disp_h = 720;
     bool on = false;
     int phase = kNative;
     bool seen = false, reset_next = true;
@@ -585,6 +587,8 @@ void init(ID3D12Device* dev, WaitIdle wait_idle, void* ctx, uint64_t timestamp_f
               kNames[std::clamp(want, 0, 2)], kModes[std::clamp(st::get(st::kUpscaleMode), 0, 4)], st::get(st::kSharpness));
 }
 
+void set_initial_aspect(float aspect) { S.aspect = aspect > 0 ? aspect : kAspect16x9; }
+
 void next_frame(uint64_t frame, uint32_t win_w, uint32_t win_h, uint32_t disp_w, uint32_t disp_h, float aspect, uint64_t flips) {
     if (S.log_stats && S.on && S.phase != kNative) {
         ++S.stat_frames;
@@ -621,6 +625,12 @@ void next_frame(uint64_t frame, uint32_t win_w, uint32_t win_h, uint32_t disp_w,
     QueryPerformanceFrequency(&f);
     S.frame_ms = float(double(now.QuadPart - S.t_last.QuadPart) * 1000.0 / double(f.QuadPart));
     S.t_last = now;
+    const float sa = aspect > 0 ? aspect : 16.0f / 9.0f;
+    const bool aspect_changed = std::fabs(sa - S.aspect) > 1e-4f;
+    if (aspect_changed) {
+        S.aspect = sa;
+        ++S.aspect_gen;
+    }
     if (!S.ring_ptr) return;   // (setup failed)
 
     // (test aid GOWC_UPS_CYCLE=n: every n frames the next of Off, DLSS Quality, FSR Quality, DLAA, FSR Performance,
@@ -638,37 +648,49 @@ void next_frame(uint64_t frame, uint32_t win_w, uint32_t win_h, uint32_t disp_w,
     const int mode = std::clamp(st::get(st::kUpscaleMode), 0, 4);
     S.sharp = std::clamp(st::get(st::kSharpness), 0, 10);
     if (disp_w && disp_h) { S.disp_w = disp_w; S.disp_h = disp_h; }
-    float P = S.P, r = S.r;
+    float Px = S.Px, Py = S.Py, rx = S.rx, ry = S.ry;
     if (which && win_w && win_h) {
         // the output: the letterboxed picture in the window (as presented)
-        const float wa = float(win_w) / float(win_h), sa = aspect > 0 ? aspect : 16.0f / 9.0f;
+        const float wa = float(win_w) / float(win_h);
         const float lh = wa > sa ? float(win_h) : float(win_w) / sa;
-        P = lh / float(S.disp_h);
-        const uint32_t ow = scaled(S.disp_w, P), oh = scaled(S.disp_h, P);
-        r = P;
+        const float lw = wa > sa ? float(win_h) * sa : float(win_w);
+        Py = lh / float(S.disp_h);
+        Px = lw / float(S.disp_w);
+        const uint32_t ow = scaled(S.disp_w, Px), oh = scaled(S.disp_h, Py);
+        rx = Px; ry = Py;
         if (mode) {
             if (which == kDLSS) {
                 uint32_t rw = 0, rh = 0;
-                r = S.ngx.render_size(ow, oh, mode, &rw, &rh) && rh ? float(rh) / float(S.disp_h) : P / kFsrRatio[mode];
+                if (S.ngx.render_size(ow, oh, mode, &rw, &rh) && rw && rh) {
+                    rx = float(rw) / float(S.disp_w);
+                    ry = float(rh) / float(S.disp_h);
+                } else {
+                    rx = Px / kFsrRatio[mode];
+                    ry = Py / kFsrRatio[mode];
+                }
             } else {
-                r = P / kFsrRatio[mode];
+                rx = Px / kFsrRatio[mode];
+                ry = Py / kFsrRatio[mode];
             }
         }
     }
-    if (which != S.which || mode != S.mode || (which && (P != S.P || r != S.r))) {
+    if (which != S.which || mode != S.mode || aspect_changed ||
+        (which && (Px != S.Px || Py != S.Py || rx != S.rx || ry != S.ry))) {
         release_features();
-        S.which = which; S.mode = mode; S.P = P; S.r = r;
+        S.which = which; S.mode = mode; S.Px = Px; S.Py = Py; S.rx = rx; S.ry = ry;
         S.reset_next = true;
         uint32_t h = 2166136261u;
         auto mix = [&](uint32_t v) { h = (h ^ v) * 16777619u; };
-        uint32_t pb, rb;
-        memcpy(&pb, &P, 4); memcpy(&rb, &r, 4);
-        mix(uint32_t(which)); mix(uint32_t(mode)); mix(pb); mix(rb);
+        uint32_t pxb, pyb, rxb, ryb, ab;
+        memcpy(&pxb, &Px, 4); memcpy(&pyb, &Py, 4);
+        memcpy(&rxb, &rx, 4); memcpy(&ryb, &ry, 4);
+        memcpy(&ab, &sa, 4);
+        mix(uint32_t(which)); mix(uint32_t(mode)); mix(pxb); mix(pyb); mix(rxb); mix(ryb); mix(ab);
         S.gen = 0x80000000u | (h & 0x7fffffffu);
         if (which)
-            gowc::log("[ups] %s %s: output %ux%u (scale %.3f), scene %ux%u (scale %.3f)\n", kNames[which], kModes[mode],
-                      scaled(S.disp_w, P), scaled(S.disp_h, P), P, scaled(S.disp_w, r), scaled(S.disp_h, r), r);
-        else
+            gowc::log("[ups] %s %s: output %ux%u (scale %.3fx%.3f), scene %ux%u (scale %.3fx%.3f)\n", kNames[which], kModes[mode],
+                      scaled(S.disp_w, Px), scaled(S.disp_h, Py), Px, Py, scaled(S.disp_w, rx), scaled(S.disp_h, ry), rx, ry);
+        else if (S.on)
             gowc::log("[ups] off\n");
     }
     S.on = which != kOff;
@@ -677,22 +699,38 @@ void next_frame(uint64_t frame, uint32_t win_w, uint32_t win_h, uint32_t disp_w,
     if (!S.seen) S.reset_next = true;
     S.seen = false;
     // jitter: Halton(2, 3), at least 8 phases, 8 x the area ratio
-    const float ratio = S.on ? std::max(1.0f, S.P / S.r) : 1.0f;
-    const uint32_t phases = std::max(8u, uint32_t(std::ceil(8.0f * ratio * ratio)));
+    const float area_ratio = S.on && S.rx > 0 && S.ry > 0 ? std::max(1.0f, (S.Px / S.rx) * (S.Py / S.ry)) : 1.0f;
+    const uint32_t phases = std::max(8u, uint32_t(std::ceil(8.0f * area_ratio)));
     const uint32_t i = (S.jidx++ % phases) + 1;
     S.jx = halton(i, 2) - 0.5f;
     S.jy = halton(i, 3) - 0.5f;
-    S.rw_exp = scaled(S.disp_w, S.r);
-    S.rh_exp = scaled(S.disp_h, S.r);
+    S.rw_exp = scaled(S.disp_w, S.rx);
+    S.rh_exp = scaled(S.disp_h, S.ry);
     // (PC) the scene's textures at the output size's detail
-    S.mip_bias = S.on && !S.mip_off && S.r > 0 && S.P > 0 ? std::min(0.0f, std::log2(S.r / S.P)) + S.mip_extra : 0.0f;
+    const float scale_ratio = S.rx > 0 && S.ry > 0 && S.Px > 0 && S.Py > 0 ? std::sqrt((S.rx * S.ry) / (S.Px * S.Py)) : 1.0f;
+    S.mip_bias = S.on && !S.mip_off ? std::min(0.0f, std::log2(scale_ratio)) + S.mip_extra : 0.0f;
 }
 
 bool active() { return S.on; }
 bool scene_phase() { return S.on && S.phase == kScene; }
-float output_scale() { return S.P; }
-float target_scale(int rs) { return !S.on ? float(rs) : S.phase == kScene ? S.r : S.P; }
-uint32_t scale_gen(int rs) { return S.on ? S.gen : uint32_t(rs); }
+void output_scale_xy(float& sx, float& sy) { sx = S.Px; sy = S.Py; }
+void target_scale_xy(int rs, float& sx, float& sy) {
+    if (!S.on) {
+        sy = float(rs);
+        const float ratio = is_ultrawide(S.aspect) ? (S.aspect / kAspect16x9) : 1.0f;
+        sx = sy * ratio;
+    } else if (S.phase == kScene) {
+        sx = S.rx;
+        sy = S.ry;
+    } else {
+        sx = S.Px;
+        sy = S.Py;
+    }
+}
+uint32_t scale_gen(int rs) {
+    if (S.on) return S.gen;
+    return ((S.aspect_gen & 0x1fffffffu) << 2) | (uint32_t(rs) & 3u);
+}
 
 bool mv_draw(uint32_t depth_addr) { return S.on && S.phase == kScene && depth_addr && depth_addr == S.scene_depth; }
 
@@ -761,11 +799,12 @@ bool camera_cut() {
 }
 }  // namespace
 
-void draw_constants(float* pc, bool depth_test, bool src_alpha) {
+void draw_constants(float* pc_ups, bool depth_test, bool src_alpha) {
     // the scene moved jx render pixels right and jy down (clip space y is up)
-    pc[1] = depth_test ? 2.0f * S.jx / float(S.rw_exp) : 0.0f;
-    pc[2] = depth_test ? -2.0f * S.jy / float(S.rh_exp) : 0.0f;
-    pc[3] = src_alpha ? 1.0f : 0.0f;
+    pc_ups[0] = depth_test ? 2.0f * S.jx / float(S.rw_exp) : 0.0f;
+    pc_ups[1] = depth_test ? -2.0f * S.jy / float(S.rh_exp) : 0.0f;
+    pc_ups[2] = src_alpha ? 1.0f : 0.0f;
+    pc_ups[3] = 0.0f;
 }
 
 std::string vs_variant(const std::string& hlsl) {
@@ -789,7 +828,7 @@ std::string vs_variant(const std::string& hlsl) {
                       "      float3 qn = (abs(qw) > 1e-30 ? q.xyz / qw : q.xyz) * vp_scale.xyz + vp_offset.xyz;\n"
                       "      float qy = (misc.x & 1) ? (qn.y * surf.w * 2.0 - 1.0) : (1.0 - qn.y * surf.w * 2.0);\n"
                       "      r.mv_prev = float4((qn.x * surf.z * 2.0 - 1.0) * qw, qy * qw, 0, qw); }\n"
-                      "    r.pos.xy += pc_scale.yz * r.pos.w;   // (PC upscaling: the sub-pixel jitter)\n"))
+                      "    r.pos.xy += pc_ups.xy * r.pos.w;   // (PC upscaling: the sub-pixel jitter)\n"))
         return {};
     return s;
 }
@@ -801,7 +840,7 @@ std::string ps_variant(const std::string& hlsl) {
     if (!insert_before(s, "PSOut main(",
                        "float4 mv_out_(V2P i, float4 c) {   // (PC upscaling) the motion vector: clip-space delta to last frame, reactive, 1\n"
                        "    float2 d = i.mv_prev.w > 1e-6 && i.mv_cur.w > 1e-6 ? i.mv_prev.xy / i.mv_prev.w - i.mv_cur.xy / i.mv_cur.w : float2(0, 0);\n"
-                       "    float re = min(0.9, saturate(max(c.r, max(c.g, c.b)) * (pc_scale.w > 0.5 ? saturate(c.a) : 1.0)));\n"
+                       "    float re = min(0.9, saturate(max(c.r, max(c.g, c.b)) * (pc_ups.z > 0.5 ? saturate(c.a) : 1.0)));\n"
                        "    return float4(d, re, 1);\n}\n"))
         return {};
     const size_t at = s.rfind("    return o;\n");

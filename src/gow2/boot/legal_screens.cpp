@@ -14,6 +14,8 @@
 #include "gow1/render/font.h"
 #include "gow1/render/gfx.h"
 #include "gow1/render/video.h"
+#include "gow1/render/view.h"
+#include "platform/rsx/gcm_state.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_00822658;   // the frame's length so far (GOW1 0x6d0864)
@@ -82,6 +84,8 @@ void legal_frame_draw(s32 /*gfx*/, s32 /*pal*/) {
     }
     q.shader.texture = assets::entry_get(h->entry.get());
     for (int i = 0; i < 16; ++i) q.matrix[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+    const f32 aspect = render::gfx_aspect(render::g_gfx);
+    if (rsx::is_ultrawide(aspect)) q.matrix[0] = rsx::kAspect16x9 / aspect;
     q.shader._98 = 0;
     q.shader._99 = 0;
     render::gfx_set_matrix(render::g_gfx, q.matrix);

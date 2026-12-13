@@ -13,9 +13,11 @@
 #include "gow1/engine/frame_registry.h"
 #include "gow1/engine/model.h"
 #include "gow1/mem/heap.h"
+#include "gow1/render/gfx.h"
 #include "gow1/render/render_cmd.h"
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
+#include "platform/rsx/gcm_state.h"
 
 namespace gowc::render {
 void flare_draw(const u8* flare, const be<f32>* lo, const be<f32>* hi, f32 alpha, const be<f32>* centre, f32 hw,
@@ -89,7 +91,10 @@ void lens_flare_cmd_apply(render::RenderCmd* c, render::View* v) {
     Vec4 s;
     render::view_world_to_screen(&s, v, p);   // x16 screen units, around the viewport's GS offset
 
+    const f32 aspect = render::gfx_aspect(render::g_gfx.get());
+    const f32 uw_x = rsx::is_ultrawide(aspect) ? (rsx::kAspect16x9 / aspect) : 1.0f;
     const s32 r = ftoi(f32(f->size) * 0.5f) << 4;
+    const s32 rx = uw_x < 1.0f ? ftoi(f32(r) * uw_x) : r;
     const s32 sx = ftoi(f32(s.x));
     const s32 w16 = s32(u32(render::g_video.render_w)) << 4;
     const s32 h16 = s32(u32(render::g_video.render_h)) << 4;
@@ -98,8 +103,8 @@ void lens_flare_cmd_apply(render::RenderCmd* c, render::View* v) {
     const s32 x0 = s32(u32(xyoffset));
     const s32 y0 = s32(u32(xyoffset >> 32));
     const s32 xmin = x0 + 0x10, xmax = x0 + w16 - 0x10;
-    if (sx + r < xmin) return;
-    if (sx - r > xmax) return;
+    if (sx + rx < xmin) return;
+    if (sx - rx > xmax) return;
     const s32 sy = ftoi(f32(s.y));
     const s32 ymin = y0 + 0x10, ymax = y0 + h16 - 0x10;
     if (sy + r < ymin) return;
@@ -108,11 +113,12 @@ void lens_flare_cmd_apply(render::RenderCmd* c, render::View* v) {
     // the drawn square's on-screen part
     const s32 b = ftoi(f32(f->draw_size) * 0.5f);
     const s32 b16 = b << 4;
-    const s32 left = std::max(xmin, std::min(xmax, sx - b16));
-    const s32 right = std::max(xmin, std::min(xmax, sx + b16));
+    const s32 bx16 = (uw_x < 1.0f && b16 > 0) ? std::max(1, ftoi(f32(b16) * uw_x)) : b16;
+    const s32 left = std::max(xmin, std::min(xmax, sx - bx16));
+    const s32 right = std::max(xmin, std::min(xmax, sx + bx16));
     const s32 top = std::max(ymin, std::min(ymax, sy - b16));
     const s32 bottom = std::max(ymin, std::min(ymax, sy + b16));
-    s32 n = right - left;
+    s32 n = (uw_x < 1.0f && bx16 > 0) ? s32((s64(right - left) * b16) / bx16) : (right - left);
     if (n > bottom - top) n = bottom - top;
     if (n <= 0) return;
 
@@ -124,7 +130,7 @@ void lens_flare_cmd_apply(render::RenderCmd* c, render::View* v) {
     const be<f32> centre[4] = {f32(sx - x0) * 2.0f / fw - 1.0f, f32(sy - y0) * -2.0f / fh + 1.0f, zz, 1.0f};
     const f32 alpha = f32(s32((n * 0xc0) / (b << 5))) * 0.0078125f;
     const f32 r2 = f32(r) + f32(r);
-    render::flare_draw(f->texture.get(), lo, hi, alpha, centre, r2 / fw, r2 / fh);
+    render::flare_draw(f->texture.get(), lo, hi, alpha, centre, (r2 / fw) * uw_x, r2 / fh);
 }
 
 void lens_flare_unlink(LensFlare* f) {

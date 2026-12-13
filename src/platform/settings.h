@@ -26,6 +26,7 @@ enum Key {
     kUpscaler,        // 0 off, 1 NVIDIA DLSS, 2 AMD FSR
     kUpscaleMode,     // 0 native, 1 quality, 2 balanced, 3 performance, 4 ultra performance
     kSharpness,       // 0..10
+    kAspectRatio,     // 0 Auto (window aspect when >16:9, clamped to 4:1), 1 16:9, 2 21:9, 3 32:9 (settings.ini by name)
     kKeyCount
 };
 

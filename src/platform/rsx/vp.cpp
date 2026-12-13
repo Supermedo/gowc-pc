@@ -31,7 +31,8 @@ cbuffer DrawCB : register(b1) {
     float4 misc_f;            // x: alpha ref, y: fog p0, z: fog p1, w: fog mode
     float4 tex_scale[16];
     uint4 tex_info[16];       // x: remap, y: signed/gamma bits, z: compare func, w: flags (1 unnormalized)
-    float4 pc_scale;          // PC render resolution: x 1 / the targets' scale (the fragment position in game pixels)
+    float4 pc_scale;          // PC render resolution: x 1/scale_x, y 1/scale_y (fragment position in game pixels)
+    float4 pc_ups;            // PC upscaling: xy clip-space jitter, z reactive flag
 };
 )";
 

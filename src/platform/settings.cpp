@@ -3,7 +3,9 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -35,14 +37,17 @@ constexpr Def kDefs[kKeyCount] = {
     {"Upscaler", 0, 0, 2},
     {"UpscaleMode", 1, 0, 4},
     {"Sharpness", 3, 0, 10},
+    {"AspectRatio", 0, 0, 3},
 };
 
 // values written by name
 const char* const kUpscalerNames[] = {"Off", "DLSS", "FSR"};
 const char* const kUpscaleModeNames[] = {"Native", "Quality", "Balanced", "Performance", "UltraPerformance"};
+const char* const kAspectRatioNames[] = {"Auto", "16:9", "21:9", "32:9"};
 int value_count(Key k, const char* const** names) {
     if (k == kUpscaler) { *names = kUpscalerNames; return 3; }
     if (k == kUpscaleMode) { *names = kUpscaleModeNames; return 5; }
+    if (k == kAspectRatio) { *names = kAspectRatioNames; return 4; }
     return 0;
 }
 // a value as written: a name (any case; DLAA / NativeAA also stand for Native) or a number
@@ -142,7 +147,14 @@ void set(Key k, int v) {
     v = clamp(k, v);
     if (g_val[k].exchange(v) == v) return;
     if (k == kFullscreen && window::fullscreen() != (v != 0)) window::set_fullscreen(v != 0);
-    if (k == kRenderScale) window::set_window_size(uint32_t(1280 * v), uint32_t(720 * v));   // fitted to the screen
+    if (k == kRenderScale) {
+        uint32_t cw = 0, ch = 0;
+        if (window::exists()) window::client_size(cw, ch);
+        const double wa = (cw > 0 && ch > 0) ? (double(cw) / double(ch)) : (16.0 / 9.0);
+        // Preserve ultrawide client window ratio (snapping near-16:9 to 16:9, clamped to 4.0) without coupling to RSX.
+        const uint32_t w = wa > (16.0 / 9.0) * 1.01 ? uint32_t(std::lround(720.0 * v * std::min(wa, 4.0))) : uint32_t(1280 * v);
+        window::set_window_size(w, uint32_t(720 * v));   // fitted to the screen
+    }
     save();
 }
 

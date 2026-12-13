@@ -91,17 +91,28 @@ void draw_entries(DrawContext* c, DrawEntry* entries, s32 first, s32 end, u32 fl
     DrawEntry* start = e;
     const DrawEntry* prev = nullptr;
     s32 n = 0;
+    bool cropped = false;
+    auto flush_batch = [&](Shader* s, DrawEntry* st, s32 count) {
+        const bool want = uw_crop_marked(addr_of(st->node.get()));
+        if (want != cropped) {
+            uw_crop_apply(want);
+            cropped = want;
+        }
+        draw_batch(c, s, st, count);
+    };
     for (; e < stop; prev = e, ++e) {
         Shader* s = shader ? shader : static_cast<Shader*>(start->node->material.get());
-        if ((s->vt->can_batch(s, prev, e) & 1) && u32(n) <= 15) {
+        const bool same_crop = !prev || uw_crop_marked(addr_of(prev->node.get())) == uw_crop_marked(addr_of(e->node.get()));
+        if (same_crop && (s->vt->can_batch(s, prev, e) & 1) && u32(n) <= 15) {
             n++;
             continue;
         }
-        if (n != 0) draw_batch(c, s, start, n);
+        if (n != 0) flush_batch(s, start, n);
         start = e;
         n = 1;
     }
-    if (n != 0) draw_batch(c, shader ? shader : static_cast<Shader*>(start->node->material.get()), start, n);
+    if (n != 0) flush_batch(shader ? shader : static_cast<Shader*>(start->node->material.get()), start, n);
+    if (cropped) uw_crop_apply(false);
     c->draw_time = f32(c->draw_time) + engine::stopwatch_elapsed(&sw);
     if (!(flags & 4)) return;
 
