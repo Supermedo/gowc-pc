@@ -134,7 +134,7 @@ void movie_clock2() {
 }
 
 // the pictures the clock has reached drawn, each in its own frame (a 640 x 448 texture)
-void movie_draw_pictures2() {
+void movie_draw_pictures2(u64 prompt_expires) {
     MoviePlayer& m = M();
     const u32 wanted = m.wanted;
     bep<const ps3::CellVdecPicItem> item = nullptr;   // (the PS3 keeps the last one on its stack)
@@ -192,6 +192,7 @@ void movie_draw_pictures2() {
         if (tex) tex->vt->destroy(tex);   // 0x181018
         if (g_mt_on) mt_add(5, mt);
         render::draw_context_end_frame(render::g_draw_context.get());
+        movie_draw_skip_hint(prompt_expires);
         if (g_mt_on) mt_add(3, mt);
         render::draw_context_flip(render::g_draw_context.get());
         if (g_mt_on) mt_add(4, mt);
@@ -210,6 +211,7 @@ void movie_run2() {
     if (!m.no_sound) snd::continue_sound(m.sound);
     m.start_time = ps2clock::timebase();
     s32 skip_wait = 15;   // frames before a button may end it
+    u64 skip_prompt_expires = 0;
     // PC: a button held since before the movie began does not end it when it is let go. The PS3 took a while to
     // start a movie, so the press that asked for it (Treasures: "press X to play") was over by then; a PC starts
     // at once, the button is still down, and its release ended the movie as soon as the 15 frames were over
@@ -232,17 +234,19 @@ void movie_run2() {
         }
         const f32 before = m.time;
         movie_clock2();
-        movie_draw_pictures2();
+        movie_draw_pictures2(skip_prompt_expires);
         if (g_mt_on) mt = mt_now();
-        if (m.skippable && --skip_wait < 0) {
-            const auto* pad = reinterpret_cast<const be<u32>*>(g_00822544 + 0x28);   // pad 0: held, held before
-            const u32 held = pad[0];
-            const u32 released = (held ^ u32(pad[1])) & ~held & ~stale;
-            if (released & (0x40 | 0x20 | 0x80)) {   // cross, circle, square
+        const auto* pad = reinterpret_cast<const be<u32>*>(g_00822544 + 0x28);   // pad 0: held, held before
+        const u32 held = pad[0];
+        const u32 released = (held ^ u32(pad[1])) & ~held & ~stale;
+        if (movie_cross_skip_press(held, u32(pad[1]), stale, ps2clock::timebase(), skip_prompt_expires))
+            return movie_end2();
+        if (m.skippable) {
+            if (--skip_wait < 0 && (released & (0x20 | 0x80))) {   // circle, square
                 if (released & 0x10) m.skip_requested = 1;
                 return movie_end2();
             }
-            if (released & 0x10) {   // triangle
+            if (skip_wait < 0 && (released & 0x10)) {   // triangle
                 m.skip_requested = 1;
                 return movie_end2();
             }

@@ -32,6 +32,7 @@
 #include "gow1/scream/sound_api.h"
 #include "gow1/scream/stream.h"
 #include "gow1/sound/sound_init.h"
+#include "platform/pc_overlay.h"
 #if GOWC_GAME == 2
 namespace gowc::snd { void sound_groups_fade2(s32 in, u32 mask); }   // 0x2a7b90 (src/gow2/sound/sound_banks.cpp)
 #endif
@@ -63,6 +64,28 @@ namespace gowc::media {
 void pads_update();   // pad_state.cpp 0x1c10c0
 
 MoviePlayer g_movie;   // @gow1 006d0cd0 @gow2 00822958
+
+bool movie_cross_skip_press(u32 held, u32 previous, u32 stale, u64 now, u64& prompt_expires) {
+    constexpr u32 kCross = 0x40;
+    if (!(held & kCross) || (previous & kCross) || (stale & kCross)) return false;
+    const u64 frequency = sys_time_get_timebase_frequency();
+    if (prompt_expires > now) {
+        prompt_expires = 0;
+        return true;
+    }
+    prompt_expires = now + frequency * 3;
+    return false;
+}
+
+void movie_draw_skip_hint(u64 prompt_expires) {
+    const u64 now = ps2clock::timebase();
+    if (prompt_expires <= now) return;
+    const u64 frequency = sys_time_get_timebase_frequency();
+    const u64 fade_duration = frequency * 3 / 4;
+    const u64 remaining = prompt_expires - now;
+    const float alpha = remaining >= fade_duration ? 1.0f : float(remaining) / float(fade_duration);
+    platform::overlay::add_text("Press Cross again to skip", 0.04f, 0.93f, 0.032f, alpha);
+}
 
 void movie_fit_quad(be<f32>* corners, u16 width, u16 height, u8 aspect_ratio_information) {
     f32 frame_aspect = 0.0f;
@@ -326,7 +349,7 @@ void movie_clock() {
 }
 
 // the pictures the clock has reached drawn (0x1d2dec), each in its own frame
-void movie_draw_pictures() {
+void movie_draw_pictures(u64 prompt_expires) {
     MoviePlayer& m = M();
     const u32 wanted = m.wanted;
     bep<const ps3::CellVdecPicItem> item = nullptr;   // (the PS3 keeps the last one on its stack)
@@ -378,6 +401,7 @@ void movie_draw_pictures() {
         render::draw_quad(&shader, quad, kQuadUv, m.color);
         if (tex) tex->vt->destroy(tex);   // 0x21f620
         render::draw_context_end_frame(render::g_draw_context.get());
+        movie_draw_skip_hint(prompt_expires);
         render::draw_context_flip(render::g_draw_context.get());
         mem::heap_pop();
         shader.vt->destruct(&shader);   // movie_shader_destruct 0x2153ec
@@ -390,6 +414,7 @@ void movie_run() {
     if (!m.no_sound) snd::continue_sound(m.sound);
     m.start_time = ps2clock::timebase();
     s32 skip_wait = 15;   // frames before a button may end it
+    u64 skip_prompt_expires = 0;
     // PC: a button held since before the movie began does not end it when it is let go. The PS3 took a while to
     // start a movie, so the press that asked for it (Treasures: "press X to play") was over by then; a PC starts
     // at once, the button is still down, and its release ended the movie as soon as the 15 frames were over
@@ -410,16 +435,18 @@ void movie_run() {
             return movie_end();
         }
         movie_clock();
-        movie_draw_pictures();
-        if (m.skippable && --skip_wait < 0) {
-            const auto* pad = reinterpret_cast<const be<u32>*>(g_006d074c + 8 + 0x28);   // pad 0: held, held before
-            const u32 held = pad[0];
-            const u32 released = (held ^ u32(pad[1])) & ~held & ~stale;
-            if (released & (0x40 | 0x20 | 0x80)) {   // cross, circle, square
+        movie_draw_pictures(skip_prompt_expires);
+        const auto* pad = reinterpret_cast<const be<u32>*>(g_006d074c + 8 + 0x28);   // pad 0: held, held before
+        const u32 held = pad[0];
+        const u32 released = (held ^ u32(pad[1])) & ~held & ~stale;
+        if (movie_cross_skip_press(held, u32(pad[1]), stale, ps2clock::timebase(), skip_prompt_expires))
+            return movie_end();
+        if (m.skippable) {
+            if (--skip_wait < 0 && (released & (0x20 | 0x80))) {   // circle, square
                 if (released & 0x10) m.skip_requested = 1;
                 return movie_end();
             }
-            if (released & 0x10) {   // triangle
+            if (skip_wait < 0 && (released & 0x10)) {   // triangle
                 m.skip_requested = 1;
                 return movie_end();
             }

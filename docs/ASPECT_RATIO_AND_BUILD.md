@@ -46,15 +46,7 @@ The flags should include:
 If reusing an existing build directory that was configured before this fix, its CMake cache may contain an empty `CMAKE_CXX_FLAGS_RELWITHDEBINFO` value. Clear that cached value and reconfigure:
 
 ```sh
-cmake -U CMAKE_CXX_FLAGS_RELWITHDEBINFO -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
-cmake --build build --target gow1 gow2 gamesel
+cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -g -DNDEBUG"
+
+cmake --build build --target gow1 gow2 gamesel --parallel 8
 ```
-
-Alternatively, configure into a new build directory to avoid any old cached settings:
-
-```sh
-cmake -S . -B build-optimized -G Ninja -DCMAKE_CXX_COMPILER=clang++
-cmake --build build-optimized --target gow1 gow2 gamesel
-```
-
-The resulting executables are functionally equivalent when built from the same source and settings. Exact binary bytes can differ with compiler/toolchain versions or build paths; the verified local build used MSYS2 CLANG64 Clang 22.1.8.
