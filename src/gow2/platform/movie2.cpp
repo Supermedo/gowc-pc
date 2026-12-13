@@ -3,7 +3,7 @@
 // same code as GOW1's: src/engine/platform/movie.cpp, the state's layout in movie.h.
 //
 // What GOW2 does differently from GOW1's movie_start / movie_frame (src/engine/platform/movie.cpp, GOWC_GAME == 1):
-// - the sound is "/_movies/<name>.vpk" at volume 0x2d3; no movie goes without sound; only "bonuscredits" is narrow;
+// - the sound is "/_movies/<name>.vpk" at volume 0x2d3; no movie goes without sound; "bonuscredits" sets a legacy narrow flag;
 //   the decoder is asked for 640 x 448 pictures and the whole picture is drawn (no 448-of-480 crop);
 // - the global object's movie list (hash of the name) says how the subtitles show (+0x704, +0x708, +0x6f4);
 // - the movie's sound groups are not faded back separately when it ends (stop does that at stage 11);
@@ -184,9 +184,9 @@ void movie_draw_pictures2() {
         }
         be<f32> quad[8];
         for (int i = 0; i < 8; ++i) quad[i] = f32(kQuadCorners2[i]);
-        if (m.narrow) {
-            for (int i = 0; i < 8; i += 2) quad[i] = f32(quad[i]) * 0.75f;
-        }
+        movie_fit_quad(quad, item ? u16(item->picInfo->horizontal_size) : 0,
+                       item ? u16(item->picInfo->vertical_size) : 0,
+                       item ? u8(item->picInfo->aspect_ratio_information) : 0);
         render::draw_quad2(&shader, quad, kQuadUv2, m.color);
         if (g_mt_on) mt_add(3, mt);
         if (tex) tex->vt->destroy(tex);   // 0x181018

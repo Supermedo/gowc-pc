@@ -26,6 +26,7 @@
 #include "gow1/render/draw_context.h"
 #include "gow1/render/font.h"
 #include "gow1/render/gfx.h"
+#include "gow1/render/view.h"
 #include "gow1/scream/play.h"
 #include "gow1/scream/plugin.h"
 #include "gow1/scream/sound_api.h"
@@ -63,6 +64,29 @@ void pads_update();   // pad_state.cpp 0x1c10c0
 
 MoviePlayer g_movie;   // @gow1 006d0cd0 @gow2 00822958
 
+void movie_fit_quad(be<f32>* corners, u16 width, u16 height, u8 aspect_ratio_information) {
+    f32 frame_aspect = 0.0f;
+    switch (aspect_ratio_information) {
+    case 2: frame_aspect = 4.0f / 3.0f; break;
+    case 3: frame_aspect = 16.0f / 9.0f; break;
+    case 4: frame_aspect = 2.21f; break;
+    default:
+        if (width && height) frame_aspect = f32(width) / f32(height);
+        break;
+    }
+
+    const f32 window_aspect = render::gfx_aspect(render::g_gfx.get());
+    if (!(frame_aspect > 0.0f) || !(window_aspect > 0.0f)) return;
+
+    f32 scale_x = 1.0f, scale_y = 1.0f;
+    if (frame_aspect < window_aspect) scale_x = frame_aspect / window_aspect;
+    else scale_y = window_aspect / frame_aspect;
+    for (int i = 0; i < 8; i += 2) {
+        corners[i] = f32(corners[i]) * scale_x;
+        corners[i + 1] = f32(corners[i + 1]) * scale_y;
+    }
+}
+
 namespace {
 
 constexpr u32 kSmpd = 0x534d5044;   // 'SMPD': SMPD function 0x1c, a movie plays (1) or not (0)
@@ -83,7 +107,7 @@ const MovieGroups kMovieGroups[3] = {   // @gow1 005316dc
     {"A01MP05", 0x7cfd}, {"A01MP02", 0x7eff}, {"A01MP03", 0x7eff},
 };
 
-// the bonus movies (shown at 3/4 width) (0x4d08dc)
+// movies carrying the original player's legacy narrow flag (0x4d08dc)
 const bep<const char> kBonusMovies[14] = {   // @gow1 004d08dc
     "bonus03", "bonus06", "bonus10", "bonus12", "bonus14", "bonus16", "bonus17",
     "bonus18", "bonus24", "bonus25", "bonus21", "bonus20", "bonus19", "bonus01",
@@ -348,9 +372,9 @@ void movie_draw_pictures() {
         }
         be<f32> quad[8];
         for (int i = 0; i < 8; ++i) quad[i] = f32(kQuadCorners[i]);
-        if (m.narrow) {
-            for (int i = 0; i < 8; i += 2) quad[i] = f32(quad[i]) * 0.75f;
-        }
+        movie_fit_quad(quad, item ? u16(item->picInfo->horizontal_size) : 0,
+                       item ? u16(item->picInfo->vertical_size) : 0,
+                       item ? u8(item->picInfo->aspect_ratio_information) : 0);
         render::draw_quad(&shader, quad, kQuadUv, m.color);
         if (tex) tex->vt->destroy(tex);   // 0x21f620
         render::draw_context_end_frame(render::g_draw_context.get());
