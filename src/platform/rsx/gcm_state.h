@@ -91,6 +91,7 @@ struct State {
     std::atomic<u32> current_display{0};
     std::atomic<bool> started{false};
     std::atomic<float> display_aspect{16.0f / 9.0f};   // the video output (cellVideoOutConfigure): what flips are scaled to
+    std::atomic<float> window_aspect{16.0f / 9.0f};     // the actual PC client area: used for projection and presentation
     std::mutex io_mx;
 };
 extern State g;

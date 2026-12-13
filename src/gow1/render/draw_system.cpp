@@ -582,7 +582,7 @@ s32 sky_bands(void* viewport, const be<f32>* color, be<f32>* band_color, const b
     const engine::Mat4 world = *m;
     const f32 pitch = std::fabs(math::acos_poly(world.m[9]));   // the look's angle from straight down
     const f32 fov = *reinterpret_cast<const be<f32>*>(reinterpret_cast<const u8*>(first_cam()) + 0xf8);
-    const f32 half = ((1.0f / f32(g_video.aspect)) * fov) * 0.5f;
+    const f32 half = ((1.0f / gfx_aspect(g_gfx.get())) * fov) * 0.5f;
     const f32 top = (half + pitch) / -3.1415920f + 1.0f;
     const f32 bottom = (pitch - half) / -3.1415920f + 1.0f;
     const be<f32>* c0 = color;
