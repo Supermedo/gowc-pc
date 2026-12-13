@@ -212,6 +212,7 @@ void movie_run2() {
     m.start_time = ps2clock::timebase();
     s32 skip_wait = 15;   // frames before a button may end it
     u64 skip_prompt_expires = 0;
+    u64 skip_hold_started = 0;
     // PC: a button held since before the movie began does not end it when it is let go. The PS3 took a while to
     // start a movie, so the press that asked for it (Treasures: "press X to play") was over by then; a PC starts
     // at once, the button is still down, and its release ended the movie as soon as the 15 frames were over
@@ -239,7 +240,8 @@ void movie_run2() {
         const auto* pad = reinterpret_cast<const be<u32>*>(g_00822544 + 0x28);   // pad 0: held, held before
         const u32 held = pad[0];
         const u32 released = (held ^ u32(pad[1])) & ~held & ~stale;
-        if (movie_cross_skip_press(held, u32(pad[1]), stale, ps2clock::timebase(), skip_prompt_expires))
+        if (movie_cross_skip_hold(held, u32(pad[1]), stale, ps2clock::timebase(), skip_hold_started,
+                                  skip_prompt_expires))
             return movie_end2();
         if (m.skippable) {
             if (--skip_wait < 0 && (released & (0x20 | 0x80))) {   // circle, square
