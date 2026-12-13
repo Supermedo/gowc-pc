@@ -571,7 +571,10 @@ jobs:
           test "${#appimages[@]}" -eq 1
           CHK_DIR="$(mktemp -d)"
           trap 'rm -rf "${CHK_DIR}"' EXIT
-          (cd "${CHK_DIR}" && "${PWD}/${appimages[0]}" --appimage-extract >/dev/null)
+          # (the path taken before the cd; downloaded artifacts lose their executable bit)
+          APPIMAGE_PATH="$(realpath "${appimages[0]}")"
+          chmod +x "${APPIMAGE_PATH}"
+          (cd "${CHK_DIR}" && "${APPIMAGE_PATH}" --appimage-extract >/dev/null)
           for req in gow1.exe gow2.exe gamesel.exe; do
             if [ ! -f "${CHK_DIR}/squashfs-root/usr/share/gowc/win/${req}" ]; then
               echo "ERROR: Refusing to publish AppImage missing bundled ${req}" >&2
