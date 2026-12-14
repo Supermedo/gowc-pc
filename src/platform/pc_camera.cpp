@@ -110,6 +110,7 @@ std::atomic<int> g_photo{kOff};   // photo mode's state
 std::atomic<int> g_free{kOff};    // the debug free camera's state (kOff / kStarting / kFlying)
 std::atomic<bool> g_help{true};   // photo mode's help shown
 uint64_t g_reads = 0, g_play_read = ~0ull >> 1;
+std::atomic<uint64_t> g_ctl_ms{0};   // (the overlay) when the Controller Display was last drawn (GetTickCount64)
 bool g_guard = false;             // after a toggle: the pad stays idle until everything is let go
 bool g_f2_was = false, g_f3_was = false;
 
@@ -203,18 +204,31 @@ bool key_edge(int vk, bool focused, bool& was) {
 
 void filter_pad(bindings::Ps3Pad& p, bool focused) {
     ++g_reads;
+    // the games' Controller Display is up (and the game is not in play): d-pad left / right switch the right stick's
+    // layout, Square photo mode (the screen itself has only Back). Those buttons are kept from the game while it is up.
+    // (by time: the front end reads the pad more than once a frame)
+    if (GetTickCount64() - g_ctl_ms.load() < 150 && g_reads - g_play_read > 3) {
+        static uint32_t was1 = 0, was2 = 0;
+        const uint32_t e1 = p.d1 & ~was1, e2 = p.d2 & ~was2;
+        was1 = p.d1, was2 = p.d2;
+        if (e1 & (kD1Left | kD1Right)) st::set(st::kStickLayout, st::get(st::kStickLayout) ? 0 : 1);
+        if (e2 & kD2Square) st::set(st::kPhotoMode, st::get(st::kPhotoMode) ? 0 : 1);
+        p.d1 &= ~(kD1Left | kD1Right);
+        p.d2 &= ~kD2Square;
+        p.press[0] = p.press[1] = p.press[7] = 0;   // (right, left, square pressures)
+        return;
+    }
     const bool photo_on = st::get(st::kPhotoMode) != 0;
     const int free_var = free_cam_var();
-    const bool nudge_on = st::get(st::kCameraNudge) != 0;
     const bool modern = st::get(st::kStickLayout) != 0;
     // (all off: the pad is left as it is)
-    if (!photo_on && !free_var && !nudge_on && !modern && g_photo == kOff && g_free == kOff && !g_guard) {
+    if (!photo_on && !free_var && !modern && g_photo == kOff && g_free == kOff && !g_guard) {
         g_f2_was = g_f3_was = false;
         return;
     }
     const bool in_play = g_reads - g_play_read <= 3;
-    // R3 is ours while any of these is on (the games use it only for port debug aids): a tap (let go within
-    // 0.35 s, the right stick left alone) toggles the photo / free camera, a hold turns the right stick into the nudge
+    // R3 is ours while photo mode (or the free camera) is on (the games use it only for port debug aids): a tap (let go
+    // within 0.35 s, the right stick left alone) toggles the photo / free camera
     bool tap = false, rage = false;
     {
         static ULONGLONG down_at = 0;
@@ -305,21 +319,21 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
             p.rx = p.lx, p.ry = p.ly;
             p.lx = p.ly = 0x80;
         }
-    } else if (nudge_on && (p.d1 & kD1R3)) {
-        // the nudge: R3 held turns the right stick into the camera's
-        g_nudge.tyaw = -in.rx * kNudgeYaw;
-        g_nudge.tpitch = in.ry * kNudgePitch;
-        p.rx = p.ry = 0x80;
     } else {
         g_nudge.tyaw = g_nudge.tpitch = 0.0f;
     }
-    p.d1 &= ~kD1R3;   // (the taps and holds above are not the game's)
+    if (photo_on || free_var) p.d1 &= ~kD1R3;   // (the R3 taps above are not the game's)
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // the games' hooks
 
 void note_play_frame() { g_play_read = g_reads; }
+
+void note_controller_screen() {
+    if (g_reads - g_play_read <= 3) return;   // (in play: a tutorial showing the same label, not the screen)
+    g_ctl_ms = GetTickCount64();
+}
 
 bool photo_active() { return g_photo != kOff; }
 
@@ -353,7 +367,7 @@ bool gameplay(float m[16], float* fov, const float* focus, float weight) {
     }
     // the nudge: an orbit about the point (about the camera itself when there is none), springing back
     const float dt = g_nudge.clock.step();
-    const bool nudge = st::get(st::kCameraNudge) != 0 || st::get(st::kStickLayout) != 0;
+    const bool nudge = st::get(st::kStickLayout) != 0;   // (the Modern right stick)
     if (nudge || g_nudge.yaw != 0.0f || g_nudge.pitch != 0.0f) {
         if (!nudge) g_nudge.tyaw = g_nudge.tpitch = 0.0f;
         const float k = 1.0f - std::exp(-dt * 10.0f);
@@ -419,10 +433,53 @@ void photo_abort() {
 // ---------------------------------------------------------------------------------------------------------
 // the overlay
 
-bool overlay_wanted() { return g_photo == kFlying && g_help; }
+namespace {
+bool ctl_screen_up() { return GetTickCount64() - g_ctl_ms.load() < 150; }
+
+// the Controller Display's hint row, under the diagram (above the screen's own Back hint)
+void draw_ctl_row(ui::Canvas& c) {
+    using namespace ui;
+    namespace bd = bindings;
+    const float k = float(c.h) / 720.0f;
+    const int set = bd::icon_set();
+    const float ih = 30 * k, tpx = 19 * k, gap = 8 * k, between = 48 * k, y = 606 * k;
+    const bool modern = st::get(st::kStickLayout) != 0, photo = st::get(st::kPhotoMode) != 0;
+    struct Item { int icons[2]; const char* label; const char* value; };
+    const Item items[2] = {
+        {{bd::kLeft, bd::kRight}, "Right stick:", modern ? "Modern" : "Classic"},
+        {{bd::kSquare, -100}, "Photo mode:", photo ? "On" : "Off"},
+    };
+    auto pass = [&](bool draw_it, float x) {
+        for (const Item& it : items) {
+            for (int a : it.icons) {
+                if (a == -100) continue;
+                const float w = action_icon_width(a, set, ih, true);
+                if (draw_it) action_icon(c, x + w * 0.5f, y, ih, a, set, 1.0f, true);
+                x += w + gap;
+            }
+            x += (draw_it ? text(c, x, y, it.label, tpx, kSelected, 0) : text_width(it.label, tpx)) + gap;
+            x += (draw_it ? text(c, x, y, it.value, tpx, kGold, 0) : text_width(it.value, tpx)) + between;
+        }
+        return x - between;
+    };
+    const float w = pass(false, 0.0f);
+    pass(true, (float(c.w) - w) * 0.5f);
+    // what Modern does, small under it
+    if (modern) {
+        const char* note = "Right stick moves the camera. Hold L1 and tilt the left stick to roll.";
+        text(c, float(c.w) * 0.5f, y + 26 * k, note, 13 * k, kDim, 1);
+    }
+}
+}  // namespace
+
+bool overlay_wanted() { return (g_photo == kFlying && g_help) || ctl_screen_up(); }
 
 void draw(ui::Canvas& c) {
     if (!overlay_wanted()) return;
+    if (ctl_screen_up() && g_photo == kOff) {
+        draw_ctl_row(c);
+        return;
+    }
     using namespace ui;
     namespace bd = bindings;
     const float k = float(c.h) / 720.0f;

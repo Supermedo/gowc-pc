@@ -4,8 +4,12 @@
 #include <cstring>
 #include <initializer_list>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
+#include "gowc/arena.h"
+#include "platform/pc_camera.h"
+#include "platform/settings.h"
 #include "gow1/engine/flash_movie.h"
 #include "gow1/engine/flash_player.h"
 
@@ -728,6 +732,97 @@ const PcControlsList kHudControls = {"PauseMenu", "PauseOptions_State", "PressUp
 // the ten rows from the top; the new one is "PCControls"
 const char* const kPcRows[10] = {"WideScreen", "ProgressiveScan", "Deflicker", "MusicVolume", "SFXVolume", "SoundMode",
                                  "Controller", "PCControls", "Vibration", "Return"};
+
+// ---------------------------------------------------------------- PC: the Controller Display follows the right stick
+// (PC code, no PS3 counterpart; PC feature, platform/pc_camera.h.) The controller diagram in the Options lists labels
+// the right stick "Roll/Evade" ("Roll / Evade" in the main menu's) and L1 "Block". With the Modern right stick
+// (settings.ini StickLayout) they read "Camera" and "Block / Roll". A static text is recognised by its letters the
+// first time it is drawn (whichever copy of the movie draws it); for those two its Modern text is made then (flp_bind
+// on its own record, the movie's text put back) and each draw picks one (pc_stick_label_drawn, from
+// flash_text_update), which also tells pc_camera the screen is up (its toggles: d-pad and Square).
+namespace {
+struct PcStickLabel {
+    u8* classic = nullptr;          // the movie's own text and length
+    u32 classic_len = 0;
+    u8* modern = nullptr;           // the Modern one (null: the text is not one of the labels)
+    u32 modern_len = 0;
+    bool stick = false;             // the right stick's (the screen's sign of being up)
+};
+std::unordered_map<const u8*, PcStickLabel> g_pc_stick_labels;   // by the text's p3 record
+
+// a text record's letters (each glyph back to its character through its font's table; the runs joined by '|')
+std::string text_letters(FlpMovie* flp, const u8* c, u32 len) {
+    std::string out;
+    const u8* end = c + len;
+    u8* table = nullptr;
+    while (c < end && *c) {
+        const u8 f = *c++;
+        if (f & 8) {
+            const u16 idx = u16(c[0]) | u16(c[1]) << 8;
+            table = rp(flp->p2.get() + u32(ru16(flp->p0.get() + u32(idx) * 4 + 2)) * 0x24 + 0x1c);
+            c += 4;
+        }
+        if (f & 4) c += 4;
+        if (f & 2) c += 2;
+        if (f & 1) c += 2;
+        if (c >= end) break;
+        const u32 n = *c++;
+        for (u32 g = 0; g < n && c + 4 <= end; ++g, c += 4) {
+            const u16 want = u16(c[0]) | u16(c[1]) << 8;
+            char ch = '?';
+            for (u32 k = 0; table && k < 256; ++k)
+                if (ru16(table + k * 2) == want) ch = char(k);
+            out += ch;
+        }
+        if (!out.empty() && out.size() < 64) out += '|';
+    }
+    return out;
+}
+}  // namespace
+}  // namespace (called from flash_text.cpp)
+
+// (each static text's draw, before it reads its text) the right stick's labels show the layout's text
+void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
+    if (!flp || !flp->p3.get()) return;
+    u8* e = const_cast<u8*>(entry);
+    u8* cur = rp(e + 0x18);
+    auto it = g_pc_stick_labels.find(entry);
+    if (it == g_pc_stick_labels.end() || (cur != it->second.classic && cur != it->second.modern)) {
+        // (first seen, or the memory now holds another movie's text)
+        PcStickLabel l;
+        l.classic = cur;
+        l.classic_len = ru32(e + 0x14);
+        const u32 off = u32(e - flp->p3.get());
+        if (cur && off % 0x24 == 0 && off / 0x24 < u32(flp->n3)) {
+            const std::string t = text_letters(flp, cur, l.classic_len);
+            const bool stick = t == "Roll/Evade|" || t == "Roll / Evade|";
+            if (stick || t == "Block|") {
+                // (a lasting block in the 32-bit space: the movie keeps a 32-bit pointer to the text; zeroed, then
+                // filled; one per label the movies ever show)
+                auto* b = static_cast<FlpBind*>(arena::alloc_block(sizeof(FlpBind), 16));
+                b->index = u16(off / 0x24);
+                b->name1 = stick ? "Camera" : "Block / Roll";
+                // (L1's label sits left of the controller and ends at its line: the longer text keeps that end)
+                if (stick) flp_bind(b, flp);
+                else flp_bind_right(b, flp);
+                l.modern = rp(e + 0x18);
+                l.modern_len = ru32(e + 0x14);
+                l.stick = stick;
+                wp(e + 0x18, l.classic);
+                *reinterpret_cast<be<u32>*>(e + 0x14) = l.classic_len;
+            }
+        }
+        it = g_pc_stick_labels.insert_or_assign(entry, l).first;
+    }
+    const PcStickLabel& l = it->second;
+    if (!l.modern) return;
+    if (l.stick) platform::pc_camera::note_controller_screen();
+    const bool modern = platform::settings::get(platform::settings::kStickLayout) != 0;
+    wp(e + 0x18, modern ? l.modern : l.classic);
+    *reinterpret_cast<be<u32>*>(e + 0x14) = modern ? l.modern_len : l.classic_len;
+}
+
+namespace {
 
 FlpBind g_shell_controls_bind = {0, 0, "Controls", nullptr, nullptr, {0, 0}, {0, 0}, {0, 0}, {}};
 FlpBind g_hud_controls_bind = {0, 0, "Controls", nullptr, nullptr, {0, 0}, {0, 0}, {0, 0}, {}};

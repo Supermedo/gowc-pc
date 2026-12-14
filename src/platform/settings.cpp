@@ -37,7 +37,6 @@ constexpr Def kDefs[kKeyCount] = {
     {"Sharpness", 3, 0, 10},
     {"CameraFov", 100, 75, 150},
     {"CameraDistance", 100, 80, 130},
-    {"CameraNudge", 0, 0, 1},
     {"PhotoMode", 0, 0, 1},
     {"StickLayout", 0, 0, 1},
 };

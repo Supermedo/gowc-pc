@@ -29,7 +29,6 @@ enum Key {
     // PC feature: the camera (platform/pc_camera.h). All at the game's own by default.
     kCameraFov,       // the gameplay camera's field of view in percent (its half angle's tangent scaled): 100 the game's
     kCameraDistance,  // the gameplay camera's distance from the point it looks at, percent: 100 the game's (80..130)
-    kCameraNudge,     // 1: holding R3 lets the right stick move the gameplay camera a little (springs back), 0 off
     kPhotoMode,       // 1: an R3 tap (or F2) in play stops the world for a free camera with the HUD hidden, 0 off
     kStickLayout,     // the right stick: 0 Classic (the PS3's: it rolls), 1 Modern (it moves the camera a little; hold L1
                       // and tilt the left stick to roll). In the file by name: StickLayout=Classic|Modern

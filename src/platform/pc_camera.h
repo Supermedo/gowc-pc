@@ -5,15 +5,13 @@
 //   - Camera distance (CameraDistance, percent; 100 = the game's own): the gameplay camera moves along the line to
 //     the point it looks at (that point stays where it was on screen). A small range: the levels are built for
 //     the designers' angles.
-//   - Camera nudge (CameraNudge, 0 off): holding R3 turns the right stick into a small look-around (the camera
-//     orbits its point by a few degrees and springs back when let go). While R3 is held the game does not see the
-//     right stick.
+//   - Right stick (StickLayout, 0 Classic): Classic is the PS3's, the stick rolls. Modern makes the right stick a
+//     small look-around (the camera orbits its point by a few degrees and springs back when let go) and rolls with
+//     L1 held and the left stick tilted after it (sent to the game as the right stick).
 //   - Photo mode (PhotoMode, 0 off): an R3 tap (or F2) in play: the world stops, the HUD is hidden and the camera
-//     flies freely; the same again (or Circle) gives the game back as it was.
-//   - Right stick (StickLayout, 0 Classic): Modern makes the right stick the nudge (no R3 needed) and rolls with L1
-//     held and the left stick tilted (sent to the game as the right stick). Classic is the PS3's: the stick rolls.
-//   With either on, R3 is the camera's and never reaches the game (both games use it only for port debug aids;
-//   L3 + R3 is Rage, so it is left alone).
+//     flies freely; the same again (or Circle) gives the game back as it was. While it is on, R3 is the camera's and
+//     never reaches the game (both games use it only for port debug aids; L3 + R3 is Rage, so it is left alone).
+//   Both are set on the games' own Controller Display screen (the controller diagram in Options).
 //   - The debug free camera (GOWC_FREECAM=1, or 2 for always on; never in the player's menu): the photo
 //     camera without stopping the world or hiding the HUD.
 //
@@ -41,6 +39,9 @@ void note_play_frame();
 bool photo_active();
 // the HUD is not drawn (photo mode)
 bool hud_hidden();
+// (the games' Controller Display, each frame it is drawn) the screen is up: while it is, d-pad left / right switch the
+// right stick's layout and Square photo mode (kept from the game), and a hint row under the diagram shows both
+void note_controller_screen();
 // the gameplay camera's final matrix and fov (radians, the game's full angle) for this frame, `focus` the point it
 // looks at (null: none; the distance and nudge are then not applied). Applies the field of view, the distance,
 // the nudge and the debug free camera. `weight` (0..1): how much of the field of view / distance / nudge applies
@@ -54,7 +55,7 @@ bool photo_frame(float m[16], float* fov);
 void photo_abort();
 
 // ---- the overlay (RSX thread)
-// true: the photo mode's help is up (draw it)
+// true: the photo mode's help or the Controller Display's hint row is up (draw it)
 bool overlay_wanted();
 void draw(ui::Canvas& c);
 
