@@ -71,8 +71,8 @@ void gs_draw_projection(const u8* cam, u32 use_4_3, Mat4* out) {
     out->m[14] = (near_n * z) / denom;
     out->m[10] = z / denom;
     out->m[0] = n2 / (s + s);
-    if (use_4_3 == 1 && rsx::is_ultrawide(dev_aspect)) {
-        out->m[0] = f32(out->m[0]) * (rsx::kAspect16x9 / dev_aspect);
+    if (use_4_3 == 1 && rsx::hud_is_cropped()) {
+        out->m[0] = f32(out->m[0]) * rsx::game_hud_scale_x();
     }
     s = s / aspect;
     out->m[5] = n2 / (s + s);

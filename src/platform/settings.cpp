@@ -37,31 +37,45 @@ constexpr Def kDefs[kKeyCount] = {
     {"Upscaler", 0, 0, 2},
     {"UpscaleMode", 1, 0, 4},
     {"Sharpness", 3, 0, 10},
-    {"AspectRatio", 0, 0, 3},
+    {"AspectRatio", 0, 0, 5},
+    {"HudAspect", 0, 0, 2},
+    {"CutsceneAspect", 0, 0, 4},
 };
 
 // values written by name
 const char* const kUpscalerNames[] = {"Off", "DLSS", "FSR"};
 const char* const kUpscaleModeNames[] = {"Native", "Quality", "Balanced", "Performance", "UltraPerformance"};
-const char* const kAspectRatioNames[] = {"Auto", "16:9", "21:9", "32:9"};
+const char* const kAspectRatioNames[] = {"Auto", "4:3", "16:10", "16:9", "21:9", "32:9"};
+const char* const kHudAspectNames[] = {"16:9", "4:3", "Match"};
+const char* const kCutsceneAspectNames[] = {"Auto", "4:3", "16:9", "Fill", "Stretch"};
 int value_count(Key k, const char* const** names) {
     if (k == kUpscaler) { *names = kUpscalerNames; return 3; }
     if (k == kUpscaleMode) { *names = kUpscaleModeNames; return 5; }
-    if (k == kAspectRatio) { *names = kAspectRatioNames; return 4; }
+    if (k == kAspectRatio) { *names = kAspectRatioNames; return 6; }
+    if (k == kHudAspect) { *names = kHudAspectNames; return 3; }
+    if (k == kCutsceneAspect) { *names = kCutsceneAspectNames; return 5; }
     return 0;
 }
-// a value as written: a name (any case; DLAA / NativeAA also stand for Native) or a number
+// a value as written: a name (any case; DLAA / NativeAA -> Native, PS2 / Original PS2 -> 4:3) or a number
 int parse_value(Key k, const char* text) {
     while (*text == ' ' || *text == '\t') ++text;
     char v[32];
     size_t n = 0;
-    while (text[n] && text[n] != '\r' && text[n] != '\n' && text[n] != ' ' && text[n] != ';' && n + 1 < sizeof v) v[n] = text[n], ++n;
+    while (text[n] && text[n] != '\r' && text[n] != '\n' && text[n] != ';' && n + 1 < sizeof v) v[n] = text[n], ++n;
+    while (n > 0 && (v[n - 1] == ' ' || v[n - 1] == '\t')) --n;
     v[n] = 0;
     const char* const* names = nullptr;
     const int count = value_count(k, &names);
     for (int i = 0; i < count; ++i)
         if (_stricmp(v, names[i]) == 0) return i;
     if (k == kUpscaleMode && (_stricmp(v, "DLAA") == 0 || _stricmp(v, "NativeAA") == 0)) return 0;
+    if ((k == kAspectRatio || k == kHudAspect || k == kCutsceneAspect) &&
+        (_stricmp(v, "PS2") == 0 || _stricmp(v, "Original PS2") == 0 || _stricmp(v, "Original PS2 (4:3)") == 0))
+        return 1;
+    if (k == kHudAspect && (_stricmp(v, "Match Gameplay") == 0 || _stricmp(v, "Full") == 0 || _stricmp(v, "Stretch") == 0))
+        return 2;
+    if (k == kCutsceneAspect && (_stricmp(v, "Fill (Zoom)") == 0 || _stricmp(v, "Zoom") == 0))
+        return 3;
     return std::atoi(v);
 }
 
@@ -150,9 +164,17 @@ void set(Key k, int v) {
     if (k == kRenderScale) {
         uint32_t cw = 0, ch = 0;
         if (window::exists()) window::client_size(cw, ch);
+        const int ar = g_val[kAspectRatio].load();
         const double wa = (cw > 0 && ch > 0) ? (double(cw) / double(ch)) : (16.0 / 9.0);
-        // Preserve ultrawide client window ratio (snapping near-16:9 to 16:9, clamped to 4.0) without coupling to RSX.
-        const uint32_t w = wa > (16.0 / 9.0) * 1.01 ? uint32_t(std::lround(720.0 * v * std::min(wa, 4.0))) : uint32_t(1280 * v);
+        uint32_t w = uint32_t(1280 * v);
+        if (ar == 1) {
+            w = uint32_t(960 * v);
+        } else if (ar == 2) {
+            w = uint32_t(1152 * v);
+        } else if (ar != 3 && wa > (16.0 / 9.0) * 1.01) {
+            // Preserve ultrawide client window ratio (snapping near-16:9 to 16:9, clamped to 4.0) without coupling to RSX.
+            w = uint32_t(std::lround(720.0 * v * std::min(wa, 4.0)));
+        }
         window::set_window_size(w, uint32_t(720 * v));   // fitted to the screen
     }
     save();

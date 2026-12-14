@@ -86,6 +86,7 @@ void legal_frame_draw(s32 /*gfx*/, s32 /*pal*/) {
     for (int i = 0; i < 16; ++i) q.matrix[i] = (i % 5 == 0) ? 1.0f : 0.0f;
     const f32 aspect = render::gfx_aspect(render::g_gfx);
     if (rsx::is_ultrawide(aspect)) q.matrix[0] = rsx::kAspect16x9 / aspect;
+    else if (aspect > 0.0f && aspect < rsx::kAspect16x9 - 1e-3f) q.matrix[5] = aspect / rsx::kAspect16x9;
     q.shader._98 = 0;
     q.shader._99 = 0;
     render::gfx_set_matrix(render::g_gfx, q.matrix);

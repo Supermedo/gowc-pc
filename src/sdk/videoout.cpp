@@ -50,9 +50,11 @@ float compute_display_aspect(uint32_t win_w, uint32_t win_h) {
     const float base = g.base_aspect.load(std::memory_order_relaxed);
     if (!g.video_configured.load(std::memory_order_relaxed)) return base;
     const int mode = platform::settings::get(platform::settings::kAspectRatio);
-    if (mode == 1) return base;
-    if (mode == 2) return 21.0f / 9.0f;
-    if (mode == 3) return 32.0f / 9.0f;
+    if (mode == 1) return kAspect4x3;
+    if (mode == 2) return kAspect16x10;
+    if (mode == 3) return base;
+    if (mode == 4) return 21.0f / 9.0f;
+    if (mode == 5) return 32.0f / 9.0f;
     if (win_w > 0 && win_h > 0) {
         const float wa = float(win_w) / float(win_h);
         // Snap near-16:9 resolutions (e.g. 1366x768 = 1.7786) to base_aspect so they stay on the exact 16:9 path.
@@ -60,6 +62,20 @@ float compute_display_aspect(uint32_t win_w, uint32_t win_h) {
         return std::clamp(wa, base, 4.0f);
     }
     return base;
+}
+
+float compute_hud_scale_x(float aspect) {
+    if (!g.video_configured.load(std::memory_order_relaxed) || !(aspect > 0.0f)) return 1.0f;
+    const int hud_mode = platform::settings::get(platform::settings::kHudAspect);
+    if (hud_mode == 2) return 1.0f;   // Match Gameplay
+    const float target = hud_mode == 1 ? kAspect4x3 : kAspect16x9;
+    return aspect > target + 1e-3f ? (target / aspect) : 1.0f;
+}
+
+void latch_game_aspect() {
+    const float a = g.display_aspect.load(std::memory_order_relaxed);
+    g.game_aspect.store(a, std::memory_order_relaxed);
+    g.game_hud_scale_x.store(compute_hud_scale_x(a), std::memory_order_relaxed);
 }
 
 }  // namespace gowc::rsx
@@ -114,7 +130,7 @@ s32 cellVideoOutConfigure(u32 videoOut, CellVideoOutConfiguration* config, const
     if (gowc::platform::window::exists()) gowc::platform::window::client_size(ww, wh);
     const float eff = gowc::rsx::compute_display_aspect(ww, wh);
     gowc::rsx::g.display_aspect.store(eff, std::memory_order_relaxed);
-    gowc::rsx::g.game_aspect.store(eff, std::memory_order_relaxed);
+    gowc::rsx::latch_game_aspect();
     gowc::log("[videoout] configured: resolution %u, format %u, aspect %u, pitch %u (display aspect %.4f)\n", config->resolutionId,
               config->format, config->aspect, u32(config->pitch), eff);
     return 0;

@@ -130,11 +130,8 @@ f32 display_aspect() {
     const f32 a = rsx::game_aspect();
     return a > 0.0f ? a : rsx::kAspect16x9;
 }
-// horizontal scale compressing centered 16:9 Flash UI into an ultrawide frame (1.0 at <= 16:9)
-f32 uw_scale() {
-    const f32 a = display_aspect();
-    return rsx::is_ultrawide(a) ? (rsx::kAspect16x9 / a) : 1.0f;
-}
+// horizontal scale compressing centered Flash UI into the configured HUD box (1.0 when matching gameplay)
+f32 uw_scale() { return rsx::game_hud_scale_x(); }
 
 // a box `2 hw` wide (of the picture's width) and as high in pixels, centred on (x, y)
 SBox square(f32 x, f32 y, f32 hw) {

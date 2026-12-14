@@ -93,20 +93,24 @@ struct State {
     std::atomic<bool> started{false};
     std::atomic<bool> video_configured{false};         // cellVideoOutConfigure was called (false in gamesel.exe: stays 16:9)
     std::atomic<float> base_aspect{16.0f / 9.0f};      // the video output's native aspect (cellVideoOutConfigure: 16:9 or 4:3)
-    std::atomic<float> display_aspect{16.0f / 9.0f};   // the effective display aspect (base_aspect or ultrawide): what flips are scaled to
+    std::atomic<float> display_aspect{16.0f / 9.0f};   // the effective display aspect (4:3, 16:10, base_aspect, or ultrawide): what flips are scaled to
     std::atomic<float> game_aspect{16.0f / 9.0f};      // frame-latched display_aspect for game-thread projections/UI/crops
+    std::atomic<float> game_hud_scale_x{1.0f};         // frame-latched horizontal scale for centered HUD/menu box (<= 1.0)
     std::mutex io_mx;
 };
 extern State g;
 
+inline constexpr float kAspect4x3 = 4.0f / 3.0f;
+inline constexpr float kAspect16x10 = 16.0f / 10.0f;
 inline constexpr float kAspect16x9 = 16.0f / 9.0f;
 // Single shared threshold for ultrawide mode (Auto snaps within 1% of 16:9 to base_aspect).
 inline bool is_ultrawide(float aspect) { return aspect > kAspect16x9 + 1e-3f; }
 inline float game_aspect() { return g.game_aspect.load(std::memory_order_relaxed); }
-inline void latch_game_aspect() {
-    g.game_aspect.store(g.display_aspect.load(std::memory_order_relaxed), std::memory_order_relaxed);
-}
-float compute_display_aspect(uint32_t win_w, uint32_t win_h);   // effective display aspect (settings AspectRatio + window size)
+inline float game_hud_scale_x() { return g.game_hud_scale_x.load(std::memory_order_relaxed); }
+inline bool hud_is_cropped() { return game_hud_scale_x() < 1.0f - 1e-3f; }
+float compute_display_aspect(uint32_t win_w, uint32_t win_h);   // effective gameplay/display aspect
+float compute_hud_scale_x(float aspect);                        // horizontal scale for HUD/menu box inside `aspect`
+void latch_game_aspect();                                       // latch display_aspect + hud_scale_x for the next game frame
 
 // io offset -> PS3 address (0 if unmapped)
 inline u32 io_to_ea(u32 io) {

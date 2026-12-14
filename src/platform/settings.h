@@ -26,7 +26,9 @@ enum Key {
     kUpscaler,        // 0 off, 1 NVIDIA DLSS, 2 AMD FSR
     kUpscaleMode,     // 0 native, 1 quality, 2 balanced, 3 performance, 4 ultra performance
     kSharpness,       // 0..10
-    kAspectRatio,     // 0 Auto (window aspect when >16:9, clamped to 4:1), 1 16:9, 2 21:9, 3 32:9 (settings.ini by name)
+    kAspectRatio,     // 0 Auto, 1 Original PS2 (4:3), 2 16:10, 3 16:9, 4 21:9, 5 32:9 (settings.ini by name)
+    kHudAspect,       // 0 16:9 (centered), 1 Original PS2 (4:3, centered), 2 Match Gameplay (settings.ini by name)
+    kCutsceneAspect,  // 0 Auto (MPEG-2/native), 1 Original PS2 (4:3), 2 16:9, 3 Fill (Zoom), 4 Stretch (settings.ini by name)
     kKeyCount
 };
 

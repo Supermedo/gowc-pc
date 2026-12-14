@@ -82,8 +82,8 @@ f32 gfx_aspect_now() { return gfx_aspect(g_gfx.get()); }
 
 // @gow2 00299040  GS perspective from the packet's camera blob (after +0x30: x, unused, near, far); the aspect
 // is the packet's view's (+0xe8 -> +0x3b0) when above 0, else the device's (GOW1 0x1a20d0 takes a 4:3 flag).
-// (PC ultrawide: fixed-aspect shell/HUD views — 3D screen objects, blood/bubbles, particles, icons — are centred
-// in the 16:9 box unless use_4_3 == 2, which flash_draw2 uses to test full-stage veils before centring non-veils.)
+// (PC aspect ratio: fixed-aspect shell/HUD views (3D screen objects, blood/bubbles, particles, icons) are centred
+// in the configured HUD box unless use_4_3 == 2, which flash_draw2 uses to test full-stage veils before centring non-veils.)
 void gs_draw_projection(const u8* cam, u32 use_4_3, engine::Mat4* out) {
     const u8* view = ptr<u8>(*reinterpret_cast<const be<u32>*>(cam + 0xe8));
     const u8* c = cam + 0x30;
@@ -101,8 +101,8 @@ void gs_draw_projection(const u8* cam, u32 use_4_3, engine::Mat4* out) {
     const f32 n2 = near_n + near_n;
     const f32 denom = near_n - z;
     out->m[0] = n2 / (s + s);
-    if ((view_aspect > 0.0f || use_4_3 == 1) && use_4_3 != 2 && rsx::is_ultrawide(dev_aspect)) {
-        out->m[0] = f32(out->m[0]) * (rsx::kAspect16x9 / dev_aspect);
+    if ((view_aspect > 0.0f || use_4_3 == 1) && use_4_3 != 2 && rsx::hud_is_cropped()) {
+        out->m[0] = f32(out->m[0]) * rsx::game_hud_scale_x();
     }
     const f32 sa = s / aspect;
     out->m[10] = z / denom;

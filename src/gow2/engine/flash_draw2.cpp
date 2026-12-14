@@ -167,9 +167,8 @@ void flash_slot_draw2(u8* entry, s32 list) {
     render::gs_draw_projection(ptr<u8>(w32(w32(e + 8) + 0xc68)), 2, reinterpret_cast<Mat4*>(mesh->matrix));
 
     const u32 parts = w32(shape);
-    const f32 aspect = render::gfx_aspect(render::g_gfx.get());
-    if (rsx::is_ultrawide(aspect) && !is_full_stage_veil2(node, parts, mesh->mesh.get(), m, mesh->matrix)) {
-        mesh->matrix[0] = f32(mesh->matrix[0]) * (rsx::kAspect16x9 / aspect);
+    if (rsx::hud_is_cropped() && !is_full_stage_veil2(node, parts, mesh->mesh.get(), m, mesh->matrix)) {
+        mesh->matrix[0] = f32(mesh->matrix[0]) * rsx::game_hud_scale_x();
         for (render::RenderNode* s = node; s; s = s->next.get()) render::uw_crop_mark(addr_of(s));
     }
     render::ModelDrawLayer layer;

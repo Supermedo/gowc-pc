@@ -54,7 +54,7 @@ void uw_crop_set_pass_scissor(u16 x, u16 y, u16 w, u16 h) {
 
 void uw_crop_mark(u32 node_addr) {
     if (!node_addr) return;
-    if (rsx::is_ultrawide(gfx_aspect(g_gfx.get()))) g_uw_crop_nodes.insert(node_addr);
+    if (rsx::hud_is_cropped()) g_uw_crop_nodes.insert(node_addr);
 }
 
 bool uw_crop_marked(u32 node_addr) {
@@ -69,14 +69,14 @@ void uw_crop_apply(bool crop) {
     const s32 pw = g_uw_pass_scissor[2];
     const s32 ph = g_uw_pass_scissor[3];
     if (crop) {
-        const f32 aspect = gfx_aspect(g_gfx.get());
-        if (rsx::is_ultrawide(aspect) && g_gfx) {
+        const f32 sx = rsx::game_hud_scale_x();
+        if (sx < 1.0f - 1e-3f && g_gfx) {
             const s32 sw = s32(g_gfx->surface_width);
             const s32 sh = s32(g_gfx->surface_height);
             if (sw > 0 && sh > 0) {
-                const s32 cw = std::clamp(s32(std::lround(f32(sw) * (rsx::kAspect16x9 / aspect))), 1, sw);
+                const s32 cw = std::clamp(s32(std::lround(f32(sw) * sx)), 1, sw);
                 const s32 cx = (sw - cw) / 2;
-                // Intersect the centred 16:9 box with the active pass scissor so inset scissors are preserved.
+                // Intersect the centred HUD box with the active pass scissor so inset scissors are preserved.
                 const s32 x0 = std::max(cx, px);
                 const s32 y0 = std::max(0, py);
                 const s32 x1 = std::min(cx + cw, px + pw);

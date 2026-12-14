@@ -58,7 +58,7 @@ void loading_frame() {
     targets.zmax = 1.0f;
     targets.viewport_mode = 1;
     render::gfx_set_targets(render::g_gfx, &targets);
-    // (PC ultrawide: clear black instead of PS3 magenta 0xffff00ff so pillarbox bars beside the 16:9 legal screen are black)
+    // (PC: clear black instead of PS3 magenta 0xffff00ff so pillarbox/letterbox bars around the 16:9 legal screen are black)
     render::gfx_clear(render::g_gfx, 1, 0xff000000, 1.0f, 0, 0);
 
     ScreenQuad q;
@@ -73,6 +73,7 @@ void loading_frame() {
     for (int i = 0; i < 16; ++i) q.matrix[i] = (i % 5 == 0) ? 1.0f : 0.0f;
     const f32 aspect = render::gfx_aspect(render::g_gfx);
     if (rsx::is_ultrawide(aspect)) q.matrix[0] = rsx::kAspect16x9 / aspect;
+    else if (aspect > 0.0f && aspect < rsx::kAspect16x9 - 1e-3f) q.matrix[5] = aspect / rsx::kAspect16x9;
     q.shader._98 = 0;
     q.shader._99 = 0;
     render::gfx_set_matrix(render::g_gfx, q.matrix);

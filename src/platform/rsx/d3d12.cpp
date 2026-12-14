@@ -550,7 +550,7 @@ private:
             ups::init(dev.Get(), [](void* c) { static_cast<D3D12Backend*>(c)->wait_gpu(); }, this, tf);
             const float eff_aspect = compute_display_aspect(win_w, win_h);
             g.display_aspect.store(eff_aspect, std::memory_order_relaxed);
-            g.game_aspect.store(eff_aspect, std::memory_order_relaxed);
+            latch_game_aspect();
             ups::set_initial_aspect(eff_aspect);
         }
         make_blit();
@@ -1921,6 +1921,14 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         }
         memcpy(cb.attr_default, attr_default, sizeof attr_default);
         for (int k = 0; k < 4; k++) { cb.vp_scale[k] = regf(M_VIEWPORT_SCALE + 4 * k); cb.vp_offset[k] = regf(M_VIEWPORT_OFFSET + 4 * k); }
+        // The game adds +0.5 logical px to vp_offset (render_target.cpp) so [-1, 1] quads cover [0.5, w + 0.5].
+        // When the D3D12 target is larger than the logical target (RenderScale > 1, ultrawide, or MSAA), that
+        // +0.5 scales to >0.5 physical px and leaves column 0 / row 0 unrasterized under D3D12's top-left rule.
+        // Keep the half-pixel bias in physical pixels (0.499 avoids float rounding past 0.5).
+        if (bound_w > bound_lw && std::fabs((cb.vp_offset[0] - std::fabs(cb.vp_scale[0])) - 0.5f) < 1e-3f)
+            cb.vp_offset[0] -= 0.5f - 0.499f * (float(bound_lw) / float(bound_w));
+        if (bound_h > bound_lh && std::fabs((cb.vp_offset[1] - std::fabs(cb.vp_scale[1])) - 0.5f) < 1e-3f)
+            cb.vp_offset[1] -= 0.5f - 0.499f * (float(bound_lh) / float(bound_h));
         // (the vertex program's window position is in pixels: 1 / the clip size; the fragment position is the
         // sample's: the targets' height for the origin flip)
         cb.surf[0] = float(bound_w); cb.surf[1] = float(bound_h); cb.surf[2] = 1.0f / bound_lw; cb.surf[3] = 1.0f / bound_lh;
@@ -2756,13 +2764,16 @@ float4 ps(V v) : SV_Target {
         if (!icon_pso) make_icon_pso();
         rec_valid = false; cl->SetGraphicsRootSignature(icon_root.Get());
         cl->SetPipelineState(icon_pso.Get());
+        // the picture's top left on whole pixels of the window
+        const float ox = std::floor((float(ww) - float(pw)) * 0.5f + 0.5f), oy = std::floor((float(wh) - float(ph)) * 0.5f + 0.5f);
         D3D12_VIEWPORT vp{0, 0, float(ww), float(wh), 0, 1};
-        D3D12_RECT sc{0, 0, LONG(ww), LONG(wh)};
+        D3D12_RECT sc{std::clamp(LONG(ox), LONG(0), LONG(ww)),
+                      std::clamp(LONG(oy), LONG(0), LONG(wh)),
+                      std::clamp(LONG(ox) + LONG(pw), LONG(0), LONG(ww)),
+                      std::clamp(LONG(oy) + LONG(ph), LONG(0), LONG(wh))};
         cl->RSSetViewports(1, &vp);
         cl->RSSetScissorRects(1, &sc);
         cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        // the picture's top left on whole pixels of the window
-        const float ox = std::floor((float(ww) - float(pw)) * 0.5f + 0.5f), oy = std::floor((float(wh) - float(ph)) * 0.5f + 0.5f);
         int bound = -1;
         for (int i = 0; i < n; i++) {
             const platform::overlay::Quad& k = q[i];
@@ -2832,6 +2843,12 @@ float4 ps(V v) : SV_Target {
         cl->SetGraphicsRootDescriptorTable(1, srv_gpu_gpu(t));
         D3D12_VIEWPORT vp{0, 0, float(ww), float(wh), 0, 1};
         D3D12_RECT sc{0, 0, LONG(ww), LONG(wh)};
+        if (w < 2.0f || h < 2.0f) {
+            sc = {LONG(std::lround((1.0f - w * 0.5f) * 0.5f * float(ww))),
+                  LONG(std::lround((1.0f - h * 0.5f) * 0.5f * float(wh))),
+                  LONG(std::lround((1.0f + w * 0.5f) * 0.5f * float(ww))),
+                  LONG(std::lround((1.0f + h * 0.5f) * 0.5f * float(wh)))};
+        }
         cl->RSSetViewports(1, &vp);
         cl->RSSetScissorRects(1, &sc);
         cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
