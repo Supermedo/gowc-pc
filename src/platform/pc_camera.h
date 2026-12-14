@@ -5,13 +5,18 @@
 //   - Camera distance (CameraDistance, percent; 100 = the game's own): the gameplay camera moves along the line to
 //     the point it looks at (that point stays where it was on screen). A small range: the levels are built for
 //     the designers' angles.
-//   - Right stick (StickLayout, 0 Classic): Classic is the PS3's, the stick rolls. Modern makes the right stick a
-//     small look-around (the camera orbits its point by a few degrees and springs back when let go) and rolls with
-//     L1 held and the left stick tilted after it (sent to the game as the right stick).
-//   - Photo mode (PhotoMode, 0 off): an R3 tap (or F2) in play: the world stops, the HUD is hidden and the camera
-//     flies freely; the same again (or Circle) gives the game back as it was. While it is on, R3 is the camera's and
-//     never reaches the game (both games use it only for port debug aids; L3 + R3 is Rage, so it is left alone).
-//   Both are set on the games' own Controller Display screen (the controller diagram in Options).
+//   - Controller presets (ControlPreset, 0 Classic), set on the games' own Controller Display screen (the controller
+//     diagram in Options), whose labels and hints follow the preset:
+//       Classic      the PS3's.
+//       Classic+     the PS3's sticks and buttons in play; Circle goes back in menus (Triangle still does) and Start
+//                    pauses (Select opens the menus) in the game and its menus.
+//       Modern       Classic+, and: the right stick looks around (the camera orbits its point by a few degrees and
+//                    springs back), L1 held then the left stick tilted rolls (sent to the game as the right stick),
+//                    R3 alone is Rage (sent as L3 + R3), L3 + R3 together is photo mode.
+//       Southpaw     Modern with the sticks swapped in play.
+//   - Photo mode (PhotoMode, 0 off; also on the Controller Display): in play an R3 tap (Classic, Classic+) or L3 + R3
+//     (Modern, Southpaw), or F2: the world stops, the HUD is hidden and the camera flies freely; the same again (or
+//     Circle) gives the game back as it was. (Classic's L3 + R3 is Rage, so it is left to the game.)
 //   - The debug free camera (GOWC_FREECAM=1, or 2 for always on; never in the player's menu): the photo
 //     camera without stopping the world or hiding the HUD.
 //
@@ -28,19 +33,32 @@
 namespace gowc::platform::pc_camera {
 
 // ---- the game thread: the pad (src/sdk/pad.cpp, every read of port 0, with the PS3 view of the read: mapped
-// keyboard / controller and the pad scripts together). The camera's controls are taken out of it: while the
-// photo / free camera flies the game sees an idle pad; while the nudge is held, no R3 and a centred right stick.
+// keyboard / controller and the pad scripts together). The presets' changes are made here, and the camera's controls
+// taken out of it: while the photo / free camera flies the game sees an idle pad.
 void filter_pad(bindings::Ps3Pad& p, bool focused);
 
 // ---- the game thread: the games' hooks
 // (each game's playing frame) the game is in play this frame: photo mode may start
 void note_play_frame();
+// (each game's flow frame) whether the game is in play or in a menu over it (pause, Power Up, ...): the presets'
+// Start / Select swap applies there only (not on the front end's "press Start")
+void note_flow(bool in_game);
+
+// the controller presets
+enum Preset { kClassic, kClassicPlus, kModern, kSouthpaw };
+int preset();
+// (the overlay's icons) a Triangle icon shows Circle: the preset's Circle is Back and the game is not in play
+bool back_is_circle();
+// the Controller Display's labels the preset changes: the text to show instead of the game's (null: the game's own).
+// `compact`: GOW2's spacing ("Block/Roll"). The labels other than the right stick's change only while the screen is up.
+enum Label { kLabelRightStick, kLabelLeftStick, kLabelL1, kLabelSelect, kLabelStart };
+const char* diagram_label(Label which, bool compact);
 // photo mode is on: the world must stay stopped (the game holds its pause without a menu) and the HUD hidden
 bool photo_active();
 // the HUD is not drawn (photo mode)
 bool hud_hidden();
 // (the games' Controller Display, each frame it is drawn) the screen is up: while it is, d-pad left / right switch the
-// right stick's layout and Square photo mode (kept from the game), and a hint row under the diagram shows both
+// preset and Square photo mode (kept from the game), and a hint row under the diagram shows both
 void note_controller_screen();
 // the gameplay camera's final matrix and fov (radians, the game's full angle) for this frame, `focus` the point it
 // looks at (null: none; the distance and nudge are then not applied). Applies the field of view, the distance,

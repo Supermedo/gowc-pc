@@ -111,6 +111,8 @@ std::atomic<int> g_free{kOff};    // the debug free camera's state (kOff / kStar
 std::atomic<bool> g_help{true};   // photo mode's help shown
 uint64_t g_reads = 0, g_play_read = ~0ull >> 1;
 std::atomic<uint64_t> g_ctl_ms{0};   // (the overlay) when the Controller Display was last drawn (GetTickCount64)
+std::atomic<uint64_t> g_game_ms{0};  // when the game was last in play or a menu over it (note_flow)
+std::atomic<bool> g_flow_seen{false};   // a game's flow runs (not the launcher, gamesel.exe, whose Back is Circle)
 bool g_guard = false;             // after a toggle: the pad stays idle until everything is let go
 bool g_f2_was = false, g_f3_was = false;
 
@@ -204,46 +206,95 @@ bool key_edge(int vk, bool focused, bool& was) {
 
 void filter_pad(bindings::Ps3Pad& p, bool focused) {
     ++g_reads;
-    // the games' Controller Display is up (and the game is not in play): d-pad left / right switch the right stick's
-    // layout, Square photo mode (the screen itself has only Back). Those buttons are kept from the game while it is up.
+    const ULONGLONG now_ms = GetTickCount64();
+    const bool in_play = g_reads - g_play_read <= 3;
+    // the games' Controller Display is up (and the game is not in play): d-pad left / right step through the presets,
+    // Square switches photo mode (the screen itself has only Back). Those buttons are kept from the game while it is up.
     // (by time: the front end reads the pad more than once a frame)
-    if (GetTickCount64() - g_ctl_ms.load() < 150 && g_reads - g_play_read > 3) {
+    if (now_ms - g_ctl_ms.load() < 150 && !in_play) {
         static uint32_t was1 = 0, was2 = 0;
         const uint32_t e1 = p.d1 & ~was1, e2 = p.d2 & ~was2;
         was1 = p.d1, was2 = p.d2;
-        if (e1 & (kD1Left | kD1Right)) st::set(st::kStickLayout, st::get(st::kStickLayout) ? 0 : 1);
+        if (e1 & kD1Right) st::set(st::kControlPreset, (preset() + 1) % 4);
+        if (e1 & kD1Left) st::set(st::kControlPreset, (preset() + 3) % 4);
         if (e2 & kD2Square) st::set(st::kPhotoMode, st::get(st::kPhotoMode) ? 0 : 1);
         p.d1 &= ~(kD1Left | kD1Right);
         p.d2 &= ~kD2Square;
         p.press[0] = p.press[1] = p.press[7] = 0;   // (right, left, square pressures)
+        // (the screen's Back: the preset's Circle too)
+        if (preset() != kClassic && (p.d2 & kD2Circle)) {
+            p.d2 = (p.d2 & ~kD2Circle) | kD2Triangle;
+            p.press[4] = std::max(p.press[4], p.press[5]);
+            p.press[5] = 0;
+        }
         return;
     }
+    const int pre = preset();
+    const bool modern = pre == kModern || pre == kSouthpaw;   // (the right stick, R3 Rage, L3 + R3 photo mode)
+    const bool menus_modern = pre != kClassic;                  // (Circle Back, Start pause)
     const bool photo_on = st::get(st::kPhotoMode) != 0;
     const int free_var = free_cam_var();
-    const bool modern = st::get(st::kStickLayout) != 0;
     // (all off: the pad is left as it is)
-    if (!photo_on && !free_var && !modern && g_photo == kOff && g_free == kOff && !g_guard) {
+    if (!photo_on && !free_var && pre == kClassic && g_photo == kOff && g_free == kOff && !g_guard) {
         g_f2_was = g_f3_was = false;
         return;
     }
-    const bool in_play = g_reads - g_play_read <= 3;
-    // R3 is ours while photo mode (or the free camera) is on (the games use it only for port debug aids): a tap (let go
-    // within 0.35 s, the right stick left alone) toggles the photo / free camera
-    bool tap = false, rage = false;
-    {
+    const bool in_game = now_ms - g_game_ms.load() < 250;   // in play or a menu over it (note_flow)
+
+    // Classic+ and up: Start pauses and Select opens the menus, in the game and its menus (the games have them the
+    // other way round: Select pauses, Start opens Power Up / the move list)
+    if (menus_modern && in_game) {
+        const uint32_t sel = p.d1 & kD1Select, sta = p.d1 & kD1Start;
+        p.d1 = (p.d1 & ~(kD1Select | kD1Start)) | (sel ? kD1Start : 0) | (sta ? kD1Select : 0);
+    }
+    // Southpaw: the sticks swapped in play
+    if (pre == kSouthpaw && in_play) {
+        std::swap(p.lx, p.rx);
+        std::swap(p.ly, p.ry);
+    }
+
+    // R3 / L3 + R3: photo mode's button (Classic, Classic+: an R3 tap; Modern, Southpaw: L3 + R3 together) and Modern's
+    // Rage on R3 alone (sent to the game as L3 + R3)
+    bool photo_button = false;
+    bool rage_now = false;     // (Classic) L3 + R3 held: the game's Rage, R3 left to it
+    bool l3r3_ours = false;    // (Modern) L3 / R3 kept from the game this read
+    if (!modern) {
         static ULONGLONG down_at = 0;
         static bool r3_was = false, moved = false;
-        // (with L3 held, R3 is the game's: L3 + R3 is Rage)
-        rage = (p.d1 & kD1L3) != 0;
-        const bool r3 = (p.d1 & kD1R3) != 0 && !rage;
-        const ULONGLONG now = GetTickCount64();
-        if (r3 && !r3_was) down_at = now, moved = false;
-        if (rage) moved = true;
+        rage_now = (p.d1 & kD1L3) != 0;
+        const bool r3 = (p.d1 & kD1R3) != 0 && !rage_now;
+        if (r3 && !r3_was) down_at = now_ms, moved = false;
+        if (rage_now) moved = true;
         if (r3 && (stick(p.rx, false) != 0.0f || stick(p.ry, true) != 0.0f)) moved = true;
-        if (!r3 && r3_was && !moved && now - down_at < 350) tap = true;
+        if (!r3 && r3_was && !moved && now_ms - down_at < 350) photo_button = true;
         r3_was = r3;
+    } else {
+        // a lone R3 waits a moment for L3 (the two never land on the same read): L3 joins within kJoin ms (and 2 reads),
+        // photo mode; else Rage, held for the game kRageHold ms and at least 4 reads (the game looks for L3 + R3 with
+        // one of them new; by time and by reads, so it holds at any frame rate and when stepped)
+        constexpr ULONGLONG kJoin = 120, kRageHold = 120;
+        static ULONGLONG r3_at = 0, rage_until = 0;
+        static uint64_t r3_read = 0, rage_read = 0;
+        static bool r3_was = false, pending = false, combo = false;
+        const bool l3 = (p.d1 & kD1L3) != 0, r3 = (p.d1 & kD1R3) != 0;
+        if (r3 && !r3_was && !combo) pending = !l3, r3_at = now_ms, r3_read = g_reads;
+        if (l3 && r3 && !combo && (pending || !r3_was)) {   // (R3 still waiting, or pressed onto a held L3)
+            combo = true;
+            pending = false;
+            photo_button = true;
+        }
+        if (combo && !l3 && !r3) combo = false;
+        if (pending && ((now_ms - r3_at >= kJoin && g_reads - r3_read >= 2) || !r3)) {
+            pending = false;
+            rage_until = now_ms + kRageHold;
+            rage_read = g_reads;
+        }
+        r3_was = r3;
+        l3r3_ours = true;
+        p.d1 &= ~kD1R3;
+        if (combo) p.d1 &= ~kD1L3;
+        if (rage_read && (now_ms < rage_until || g_reads - rage_read < 4)) p.d1 |= kD1L3 | kD1R3;
     }
-    const bool combo_edge = tap;
     const bool f2 = key_edge(VK_F2, focused, g_f2_was);
     const bool f3 = key_edge(VK_F3, focused, g_f3_was);
 
@@ -264,15 +315,15 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
         last = now;
     }
 
-    // photo mode: on with an R3 tap / F2 in play; off with the same or Circle
+    // photo mode: on with its button / F2 in play; off with the same or Circle
     if (g_photo == kStarting || g_photo == kFlying) {
-        if (combo_edge || f2 || (in.e2 & kD2Circle)) {
+        if (photo_button || f2 || (in.e2 & kD2Circle)) {
             g_photo = kLanding;
             g_guard = true;
         } else if (in.e2 & kD2Square) {
             g_help = !g_help;
         }
-    } else if (photo_on && in_play && g_free == kOff && g_photo == kOff && (combo_edge || f2)) {
+    } else if (photo_on && in_play && g_free == kOff && g_photo == kOff && (photo_button || f2)) {
         g_photo = kStarting;
         g_help = true;
         g_guard = true;
@@ -281,7 +332,7 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
     const bool photo_busy = g_photo != kOff;
     if (free_var >= 2 && g_free == kOff && !photo_busy) g_free = kStarting;
     else if (!free_var && g_free != kOff) g_free = kOff;
-    else if (free_var == 1 && !photo_busy && (f3 || (combo_edge && !photo_on)) && (g_free != kOff || in_play))
+    else if (free_var == 1 && !photo_busy && (f3 || (photo_button && !photo_on)) && (g_free != kOff || in_play))
         g_free = g_free == kOff ? kStarting : kOff, g_guard = true;
 
     g_in = in;
@@ -301,12 +352,17 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
         p.lx = p.ly = p.rx = p.ry = 0x80;
         return;
     }
-    if (rage) return;
-    if (modern) {
-        // the Modern stick layout: the right stick looks around (the nudge, no R3 needed); L1 held, then the left
-        // stick tilted, rolls: the game gets it as the right stick (L1 stays held, so Kratos rolls out of his block,
-        // which both games allow). Left to the game: L1 + R1 (its own combinations, e.g. GOW2's under water) and a
-        // left stick already tilted when L1 went down (running into a block stays a block).
+    // Classic+ and up: Circle goes back in menus (as Triangle, which still does too)
+    if (menus_modern && g_flow_seen && !in_play && (p.d2 & kD2Circle)) {
+        p.d2 = (p.d2 & ~kD2Circle) | kD2Triangle;
+        p.press[4] = std::max(p.press[4], p.press[5]);   // (triangle, circle pressures)
+        p.press[5] = 0;
+    }
+    if (modern && in_play) {
+        // the right stick looks around (the nudge); L1 held, then the left stick tilted, rolls: the game gets it as
+        // the right stick (L1 stays held, so Kratos rolls out of his block, which both games allow). Left to the game:
+        // L1 + R1 (its own combinations, e.g. GOW2's under water) and a left stick already tilted when L1 went down
+        // (running into a block stays a block).
         static bool armed = false;
         const bool l1 = (p.d2 & kD2L1) != 0 && (p.d2 & kD2R1) == 0;
         const bool ls_centred = in.lx == 0.0f && in.ly == 0.0f;
@@ -322,13 +378,40 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
     } else {
         g_nudge.tyaw = g_nudge.tpitch = 0.0f;
     }
-    if (photo_on || free_var) p.d1 &= ~kD1R3;   // (the R3 taps above are not the game's)
+    // (Classic, Classic+: the R3 taps above are not the game's while photo mode or the free camera is on; L3 + R3 held
+    // stays the game's Rage)
+    if (!l3r3_ours && !rage_now && (photo_on || free_var)) p.d1 &= ~kD1R3;
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // the games' hooks
 
 void note_play_frame() { g_play_read = g_reads; }
+
+void note_flow(bool in_game) {
+    g_flow_seen = true;
+    g_game_ms = in_game ? GetTickCount64() : 0;
+}
+
+int preset() { return std::clamp(st::get(st::kControlPreset), 0, 3); }
+
+bool back_is_circle() { return g_flow_seen && preset() != kClassic && g_reads - g_play_read > 3; }
+
+const char* diagram_label(Label which, bool compact) {
+    const int pre = preset();
+    if (pre == kClassic) return nullptr;
+    // (the labels other than the right stick's are common words: changed only while the screen is up)
+    if (which != kLabelRightStick && GetTickCount64() - g_ctl_ms.load() >= 150) return nullptr;
+    const bool modern = pre == kModern || pre == kSouthpaw;
+    switch (which) {
+    case kLabelRightStick: return pre == kSouthpaw ? "Walk / Run" : modern ? "Camera" : nullptr;
+    case kLabelLeftStick: return pre == kSouthpaw ? "Camera" : nullptr;
+    case kLabelL1: return modern ? (compact ? "Block/Roll" : "Block / Roll") : nullptr;
+    case kLabelSelect: return "Menus";   // (Classic+ and up: Start pauses)
+    case kLabelStart: return "Pause";
+    }
+    return nullptr;
+}
 
 void note_controller_screen() {
     if (g_reads - g_play_read <= 3) return;   // (in play: a tutorial showing the same label, not the screen)
@@ -367,7 +450,7 @@ bool gameplay(float m[16], float* fov, const float* focus, float weight) {
     }
     // the nudge: an orbit about the point (about the camera itself when there is none), springing back
     const float dt = g_nudge.clock.step();
-    const bool nudge = st::get(st::kStickLayout) != 0;   // (the Modern right stick)
+    const bool nudge = preset() == kModern || preset() == kSouthpaw;   // (the Modern right stick)
     if (nudge || g_nudge.yaw != 0.0f || g_nudge.pitch != 0.0f) {
         if (!nudge) g_nudge.tyaw = g_nudge.tpitch = 0.0f;
         const float k = 1.0f - std::exp(-dt * 10.0f);
@@ -436,17 +519,28 @@ void photo_abort() {
 namespace {
 bool ctl_screen_up() { return GetTickCount64() - g_ctl_ms.load() < 150; }
 
-// the Controller Display's hint row, under the diagram (above the screen's own Back hint)
+// the Controller Display's hint row, under the diagram (above the screen's own Back hint): the preset and photo mode,
+// and what the preset changes
 void draw_ctl_row(ui::Canvas& c) {
     using namespace ui;
     namespace bd = bindings;
     const float k = float(c.h) / 720.0f;
     const int set = bd::icon_set();
-    const float ih = 30 * k, tpx = 19 * k, gap = 8 * k, between = 48 * k, y = 606 * k;
-    const bool modern = st::get(st::kStickLayout) != 0, photo = st::get(st::kPhotoMode) != 0;
+    const float ih = 30 * k, tpx = 19 * k, gap = 8 * k, between = 48 * k, y = 588 * k;
+    static const char* const kNames[4] = {"Classic", "Classic+", "Modern", "Southpaw"};
+    static const char* const kNotes[4][2] = {
+        {"The original PS3 controls.", ""},
+        {"Original controls. Circle goes back in menus, Start pauses.", ""},
+        {"Right stick: camera. Hold L1 and tilt the left stick to roll. R3: Rage.",
+         "L3 + R3: photo mode. Circle goes back in menus, Start pauses."},
+        {"Modern with the sticks swapped: the right stick moves, the left one looks.",
+         "Hold L1 and tilt the right stick to roll. R3: Rage. L3 + R3: photo mode."},
+    };
+    const int pre = preset();
+    const bool photo = st::get(st::kPhotoMode) != 0;
     struct Item { int icons[2]; const char* label; const char* value; };
     const Item items[2] = {
-        {{bd::kLeft, bd::kRight}, "Right stick:", modern ? "Modern" : "Classic"},
+        {{bd::kLeft, bd::kRight}, "Controls:", kNames[pre]},
         {{bd::kSquare, -100}, "Photo mode:", photo ? "On" : "Off"},
     };
     auto pass = [&](bool draw_it, float x) {
@@ -464,11 +558,8 @@ void draw_ctl_row(ui::Canvas& c) {
     };
     const float w = pass(false, 0.0f);
     pass(true, (float(c.w) - w) * 0.5f);
-    // what Modern does, small under it
-    if (modern) {
-        const char* note = "Right stick moves the camera. Hold L1 and tilt the left stick to roll.";
-        text(c, float(c.w) * 0.5f, y + 26 * k, note, 13 * k, kDim, 1);
-    }
+    for (int l = 0; l < 2; ++l)
+        if (*kNotes[pre][l]) text(c, float(c.w) * 0.5f, y + (24 + 17 * l) * k, kNotes[pre][l], 13 * k, kDim, 1);
 }
 }  // namespace
 

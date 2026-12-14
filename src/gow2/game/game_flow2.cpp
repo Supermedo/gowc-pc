@@ -1685,6 +1685,9 @@ void game_flow_frame2() {
             if ((pad | disc_removed_frame2()) != 0) return;
         }
     }
+    // PC feature: in play or a menu over it (paused 0xc, 0xd): the controller presets' Start / Select swap applies there
+    // (platform/pc_camera.h)
+    platform::pc_camera::note_flow(s32(g_00577de8) >= 0xb && s32(g_00577de8) <= 0xd);
     if (s32(g_00577de8) == 0xc) {
         game_flow_paused_frame2();
         return;

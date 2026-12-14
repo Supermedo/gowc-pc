@@ -5,12 +5,10 @@
 //   Sound Mode       -> "Resolution:"     720p / 1440p / 4K (the render resolution)
 //   Vibration        -> "Unlock FPS:"     On / Off
 //   (new row)        -> "Controls"        opens the PC controls screen
-// and the Controller Display's right-stick labels with the Modern right stick (settings.ini StickLayout, PC feature,
-// platform/pc_camera.h): "Roll/Evade" -> "Camera", "Block" -> "Block/Roll" (the screen's own spacing); the screen asks for them every frame it
-// is up, which tells pc_camera so (its toggles: d-pad and Square)
+// and the Controller Display's labels the controller presets change (settings.ini ControlPreset, PC feature,
+// platform/pc_camera.h: "Camera", "Block/Roll" in the screen's own spacing, "Pause" / "Menus" swapped, ...)
 #include "gowc/types.h"
 #include "platform/pc_camera.h"
-#include "platform/settings.h"
 
 namespace gowc::game {
 
@@ -26,11 +24,15 @@ const char* pc_option_text2(s32 id, s32 idx) {
     case 4153: return "4K";
     case 4160: return "Unlock FPS:";
     case 49001: return "Controls";   // PC: the Controls row's label, not a game message (flp_load2.cpp)
-    case 4203:   // the Controller Display: "Roll/Evade" (the right stick)
+    // the Controller Display's labels the controller presets change (platform/pc_camera.h); "Roll/Evade" (the right
+    // stick) is asked for every frame the screen is up, which tells pc_camera so
+    case 4203:
         platform::pc_camera::note_controller_screen();
-        return platform::settings::get(platform::settings::kStickLayout) ? "Camera" : nullptr;
-    case 4201:   // "Block" (L1)
-        return platform::settings::get(platform::settings::kStickLayout) ? "Block/Roll" : nullptr;
+        return platform::pc_camera::diagram_label(platform::pc_camera::kLabelRightStick, true);
+    case 4209: return platform::pc_camera::diagram_label(platform::pc_camera::kLabelLeftStick, true);   // "Walk / Run"
+    case 4201: return platform::pc_camera::diagram_label(platform::pc_camera::kLabelL1, true);          // "Block"
+    case 4005: return platform::pc_camera::diagram_label(platform::pc_camera::kLabelSelect, true);      // "Pause"
+    case 4202: return platform::pc_camera::diagram_label(platform::pc_camera::kLabelStart, true);       // "Menus"
     default: return nullptr;
     }
 }

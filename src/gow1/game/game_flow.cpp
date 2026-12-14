@@ -859,6 +859,9 @@ void game_flow_frame() {
         if (disc_removed_frame() != 0) return;
     }
     const u32 state = u32(flow_state());
+    // PC feature: in play or a menu over it (pause 12, the menus over the game 13): the controller presets' Start / Select
+    // swap applies there (platform/pc_camera.h)
+    platform::pc_camera::note_flow(state >= 11 && state <= 13);
     if (state > 18) return;
     if (void (*f)() = kStateFrame[state]) f();
 }

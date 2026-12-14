@@ -51,6 +51,8 @@ void take_shown() {
 void add_icon(int action, float x0, float y0, float x1, float y1, float alpha, bool solid, float r, float g, float b) {
     if (alpha <= 0.004f || x1 <= x0 || y1 <= y0) return;
     if (x1 < 0 || y1 < 0 || x0 > 1 || y0 > 1) return;
+    // PC feature: a controller preset makes Circle the menus' Back (platform/pc_camera.h): the Back hints show it
+    if (action == bindings::kTriangle && pc_camera::back_is_circle()) action = bindings::kCircle;
     std::lock_guard lk(g_lock);
     if (g_nbuilding < kMax) g_building[g_nbuilding++] = {action, x0, y0, x1, y1, alpha, solid, {r, g, b}, {}};
 }
