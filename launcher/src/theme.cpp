@@ -1773,23 +1773,164 @@ float draw_wrapped_text(
     return float(lines.size()) * step;
 }
 
+float sd_action_icon(ActionIcon icon, float u, float v) {
+    switch (icon) {
+        case ActionIcon::Folder: {
+            float body = sd_rbox(u, v - 0.14f, 0.84f, 0.52f, 0.12f);
+            float tab = sd_rbox(u + 0.38f, v + 0.44f, 0.42f, 0.22f, 0.09f);
+            float seam = sd_rbox(u, v + 0.21f, 0.66f, 0.075f, 0.03f);
+            return std::max(std::min(body, tab), -seam);
+        }
+        case ActionIcon::Disc: {
+            float r = std::hypot(u, v);
+            float disc = std::max(r - 0.86f, 0.22f - r);
+            float hub_groove = std::abs(r - 0.40f) - 0.065f;
+            return std::max(disc, -hub_groove);
+        }
+        case ActionIcon::Refresh:
+        case ActionIcon::Reset: {
+            float mu = (icon == ActionIcon::Reset) ? -u : u;
+            float r = std::hypot(mu, v);
+            float a = std::atan2(v, mu);
+            const float gap_a = 0.52f;
+            float d_arc = 1e6f;
+            if (a >= -gap_a && a <= gap_a) {
+                float ex = std::cos(gap_a) * 0.64f;
+                float ey = std::sin(gap_a) * 0.64f;
+                float d1 = std::hypot(mu - ex, v - ey) - 0.145f;
+                float d2 = std::hypot(mu - ex, v + ey) - 0.145f;
+                d_arc = std::min(d1, d2);
+            } else {
+                d_arc = std::abs(r - 0.64f) - 0.145f;
+            }
+            float d_head = sd_triangle(mu, v, 0.86f, -0.58f, 0.26f, -0.32f, 0.78f, -0.02f);
+            return std::min(d_arc, d_head);
+        }
+        case ActionIcon::Steam: {
+            float r = std::hypot(u, v);
+            float outer_ring = std::abs(r - 0.78f) - 0.105f;
+            float d_hi = std::hypot(u - 0.24f, v + 0.18f);
+            float d_lo = std::hypot(u + 0.16f, v - 0.34f);
+            float joint_hi = d_hi - 0.29f;
+            float joint_lo = d_lo - 0.22f;
+            float rod = sd_segment(u, v, 0.24f, -0.18f, -0.16f, 0.34f) - 0.115f;
+            float entry_arm = sd_segment(u, v, -0.78f, 0.10f, -0.16f, 0.34f) - 0.095f;
+            float solid = std::min({outer_ring, joint_hi, joint_lo, rod, entry_arm});
+            float hole_hi = 0.125f - d_hi;
+            float hole_lo = 0.085f - d_lo;
+            return std::max({solid, hole_hi, hole_lo});
+        }
+        case ActionIcon::Launch: {
+            float sw = 0.105f;
+            float b_bot = sd_segment(u, v, -0.70f, 0.70f, 0.46f, 0.70f) - sw;
+            float b_left = sd_segment(u, v, -0.70f, -0.46f, -0.70f, 0.70f) - sw;
+            float b_top = sd_segment(u, v, -0.70f, -0.46f, -0.08f, -0.46f) - sw;
+            float b_right = sd_segment(u, v, 0.46f, 0.08f, 0.46f, 0.70f) - sw;
+            float shaft = sd_segment(u, v, -0.10f, 0.10f, 0.70f, -0.70f) - sw;
+            float tip_h = sd_segment(u, v, 0.18f, -0.72f, 0.72f, -0.72f) - sw;
+            float tip_v = sd_segment(u, v, 0.72f, -0.72f, 0.72f, -0.18f) - sw;
+            return std::min({b_bot, b_left, b_top, b_right, shaft, tip_h, tip_v});
+        }
+        case ActionIcon::Settings: {
+            float r = std::hypot(u, v);
+            float a = std::atan2(v, u);
+            const float sector = kPi * 0.25f;  // 8 teeth
+            float a_fold = std::fmod(a + 2.0f * kPi + sector * 0.5f, sector) - sector * 0.5f;
+            float ru = r * std::cos(a_fold);
+            float rv = r * std::sin(a_fold);
+            float teeth = sd_rbox(ru - 0.66f, rv, 0.20f, 0.135f, 0.05f);
+            float body = r - 0.58f;
+            float hole = 0.26f - r;
+            return std::max(std::min(body, teeth), hole);
+        }
+        case ActionIcon::None:
+        default:
+            return 1e6f;
+    }
+}
+
+void draw_action_icon(
+    CanvasView dst, float cx, float cy, float size,
+    ActionIcon icon, const TextPalette& palette, float alpha, float glow_boost) {
+    if (!dst.valid() || icon == ActionIcon::None || size <= 2.0f || alpha <= 0.0f) return;
+    const float half = size * 0.5f;
+    const float inv_half = 1.0f / half;
+    const float aa = 1.15f * inv_half;
+    const int pad = (palette.has_glow && glow_boost > 0.0f) ? 4 : 2;
+    const int ix0 = std::max(0, int(std::floor(cx - half - float(pad))));
+    const int iy0 = std::max(0, int(std::floor(cy - half - float(pad))));
+    const int ix1 = std::min(dst.w, int(std::ceil(cx + half + float(pad) + 1.0f)));
+    const int iy1 = std::min(dst.h, int(std::ceil(cy + half + float(pad) + 1.5f)));
+    if (ix0 >= ix1 || iy0 >= iy1) return;
+
+    const float sh_off = std::max(1.0f, size * 0.07f);
+    const uint32_t shr = f_to_u8(palette.edge.r);
+    const uint32_t shg = f_to_u8(palette.edge.g);
+    const uint32_t shb = f_to_u8(palette.edge.b);
+    const float sh_a = 0.78f * palette.edge.a * alpha;
+
+    const bool do_glow = palette.has_glow && glow_boost > 0.0f;
+    const uint32_t glr = f_to_u8(palette.glow.r);
+    const uint32_t glg = f_to_u8(palette.glow.g);
+    const uint32_t glb = f_to_u8(palette.glow.b);
+    const float gl_a = palette.glow.a * std::min(1.0f, glow_boost * 0.72f) * alpha;
+
+    for (int py = iy0; py < iy1; ++py) {
+        const float fy = float(py) + 0.5f;
+        const float v = (fy - cy) * inv_half;
+        const float v_sh = (fy - sh_off - cy) * inv_half;
+        const float t = clamp01((v + 0.88f) / 1.76f);
+        Rgba col = (t < 0.5f) ? mix(palette.top, palette.mid, t * 2.0f)
+                              : mix(palette.mid, palette.bottom, (t - 0.5f) * 2.0f);
+        const uint32_t fr = f_to_u8(col.r);
+        const uint32_t fg = f_to_u8(col.g);
+        const uint32_t fb = f_to_u8(col.b);
+        uint32_t* row = dst.row(py);
+        for (int px = ix0; px < ix1; ++px) {
+            const float fx = float(px) + 0.5f;
+            const float u = (fx - cx) * inv_half;
+            const float d = sd_action_icon(icon, u, v);
+            if (do_glow && d < 0.45f) {
+                float gcov = clamp01(1.0f - std::max(0.0f, d) / 0.45f);
+                gcov *= gcov;
+                if (gcov > 0.01f) blend_px_u8(row[px], glr, glg, glb, f_to_u8(gl_a * gcov));
+            }
+            const float d_sh = sd_action_icon(icon, (fx - sh_off * 0.75f - cx) * inv_half, v_sh);
+            const float sh_cov = clamp01(0.5f - d_sh / aa);
+            if (sh_cov > 0.0f) {
+                blend_px_u8(row[px], shr, shg, shb, f_to_u8(sh_a * sh_cov));
+            }
+            const float cov = clamp01(0.5f - d / aa);
+            if (cov > 0.0f) {
+                blend_px_u8(row[px], fr, fg, fb, f_to_u8(alpha * cov));
+            }
+        }
+    }
+}
+
 RectF draw_engraved_action(
     CanvasView dst, FontCache& fonts, float x, float cy,
-    const std::string& label, float px, bool hovered, bool emphasized, bool enabled, TextAlign align) {
+    const std::string& label, float px, bool hovered, bool emphasized, bool enabled, TextAlign align,
+    ActionIcon icon) {
     const TextPalette& pal = !enabled ? kPaletteDisabled
                            : hovered  ? kPaletteSelected
                            : emphasized ? kPaletteGold
                                         : kPaletteAction;
 
     auto [tw, th] = measure_gow_text(fonts, label, px, true, true, 0.06f, false);
+    const bool has_icon = (icon != ActionIcon::None);
+    const float icon_sz = has_icon ? std::max(11.0f, px * 1.04f) : 0.0f;
+    const float icon_gap = has_icon ? std::max(5.0f, px * 0.44f) : 0.0f;
+    const float content_w = tw + (has_icon ? (icon_sz + icon_gap) : 0.0f);
+
     float tx = x;
-    if (align == TextAlign::Right) tx = x - tw;
-    else if (align == TextAlign::Center) tx = x - tw * 0.5f;
+    if (align == TextAlign::Right) tx = x - content_w;
+    else if (align == TextAlign::Center) tx = x - content_w * 0.5f;
 
     float pad_x = 8.0f, pad_y = 5.0f;
     float bx = tx - pad_x;
     float by = cy - th * 0.5f - pad_y;
-    float bw = tw + pad_x * 2.0f;
+    float bw = content_w + pad_x * 2.0f;
     float bh = th + pad_y * 2.0f;
 
     int ix0 = std::max(0, int(std::floor(bx)));
@@ -1819,9 +1960,16 @@ RectF draw_engraved_action(
         }
     }
 
-    draw_gow_text(dst, fonts, tx, cy, label, px, pal, TextAlign::Left,
-                  true, true, 0.06f, enabled ? 1.0f : 0.70f,
-                  hovered ? 1.15f : (emphasized ? 0.9f : 0.0f), false);
+    const float act_alpha = enabled ? 1.0f : 0.70f;
+    const float act_glow = hovered ? 1.15f : (emphasized ? 0.9f : 0.0f);
+    float text_x = tx;
+    if (has_icon) {
+        draw_action_icon(dst, tx + icon_sz * 0.5f, cy, icon_sz, icon, pal, act_alpha, act_glow);
+        text_x = tx + icon_sz + icon_gap;
+    }
+
+    draw_gow_text(dst, fonts, text_x, cy, label, px, pal, TextAlign::Left,
+                  true, true, 0.06f, act_alpha, act_glow, false);
 
     float uy = cy + th * 0.44f + 2.0f;
     Rgba uc = !enabled   ? Rgba{0.45f, 0.40f, 0.35f, 0.22f}

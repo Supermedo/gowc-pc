@@ -256,10 +256,26 @@ float draw_wrapped_text(
     CanvasView dst, FontCache& fonts, float x, float y, float max_width,
     const std::string& text, float px, const Rgba& color, bool bold = false, float line_spacing = 0.36f);
 
+enum class ActionIcon {
+    None,
+    Folder,
+    Disc,
+    Refresh,
+    Steam,
+    Launch,
+    Settings,
+    Reset,
+};
+
+void draw_action_icon(
+    CanvasView dst, float cx, float cy, float size,
+    ActionIcon icon, const TextPalette& palette, float alpha = 1.0f, float glow_boost = 0.0f);
+
 RectF draw_engraved_action(
     CanvasView dst, FontCache& fonts, float x, float cy,
     const std::string& label, float px = 12.5f, bool hovered = false,
-    bool emphasized = false, bool enabled = true, TextAlign align = TextAlign::Left);
+    bool emphasized = false, bool enabled = true, TextAlign align = TextAlign::Left,
+    ActionIcon icon = ActionIcon::None);
 
 float draw_stone_keycap(
     CanvasView dst, FontCache& fonts, float x, float cy,
