@@ -30,6 +30,7 @@ enum class Screen {
     Main,
     Onboarding,
     OnboardingProton,
+    NativeMigration,
     Options,
     GameSettings,
 };
@@ -119,6 +120,8 @@ private:
     void on_choose_iso();
     void on_refresh_runners();
     void on_open_protonplus();
+    void on_choose_native_migration(bool switch_to_native);
+    void apply_preferred_runtime();
     void on_add_to_steam();
     void on_open_game_folder();
     void on_open_game_settings();
@@ -137,6 +140,7 @@ private:
     void paint_main_menu(CanvasView dst, const LayoutMetrics& L);
     void paint_onboarding(CanvasView dst, const LayoutMetrics& L);
     void paint_onboarding_proton(CanvasView dst, const LayoutMetrics& L);
+    void paint_native_migration(CanvasView dst, const LayoutMetrics& L);
     void paint_options(CanvasView dst, const LayoutMetrics& L);
     void paint_game_settings(CanvasView dst, const LayoutMetrics& L);
     void paint_footer(CanvasView dst, const LayoutMetrics& L);
@@ -194,6 +198,7 @@ private:
     int disc_sub_focus_ = 0;               // 0 = Folder, 1 = ISO
 
     // Launcher state
+    LauncherPrefs prefs_;
     bool has_binaries_ = false;
     bool has_native_binaries_ = false;
     std::optional<std::filesystem::path> configured_disc_;

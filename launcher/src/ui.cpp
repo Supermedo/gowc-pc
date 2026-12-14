@@ -566,10 +566,45 @@ void LauncherUI::refresh_disc_state() {
     }
 }
 
+void LauncherUI::apply_preferred_runtime() {
+    if (runners_.empty()) {
+        runner_idx_ = 0;
+        return;
+    }
+    if (prefs_.preferred_runtime.empty()) {
+        runner_idx_ = std::clamp(runner_idx_, 0, int(runners_.size()) - 1);
+        return;
+    }
+    if (prefs_.preferred_runtime == "native") {
+        for (size_t i = 0; i < runners_.size(); ++i) {
+            if (runners_[i].kind == "native") {
+                runner_idx_ = int(i);
+                return;
+            }
+        }
+    } else if (prefs_.preferred_runtime == "proton") {
+        for (size_t i = 0; i < runners_.size(); ++i) {
+            if (runners_[i].kind != "native") {
+                runner_idx_ = int(i);
+                return;
+            }
+        }
+    } else {
+        for (size_t i = 0; i < runners_.size(); ++i) {
+            if (runners_[i].compat_tool_id == prefs_.preferred_runtime ||
+                runners_[i].name == prefs_.preferred_runtime) {
+                runner_idx_ = int(i);
+                return;
+            }
+        }
+    }
+    runner_idx_ = std::clamp(runner_idx_, 0, int(runners_.size()) - 1);
+}
+
 void LauncherUI::apply_discovery_result(AsyncDiscoveryResult&& res) {
     runners_ = std::move(res.runners);
     runners_loaded_ = true;
-    if (runner_idx_ >= int(runners_.size())) runner_idx_ = 0;
+    apply_preferred_runtime();
     protonplus_ = std::move(res.protonplus);
 
     steam_installs_ = std::move(res.steam_installs);
@@ -732,6 +767,9 @@ std::vector<std::string> LauncherUI::focusable_rows() const {
     if (screen_ == Screen::OnboardingProton) {
         return {"onb_open_protonplus", "onb_refresh_proton", "onb_continue_main"};
     }
+    if (screen_ == Screen::NativeMigration) {
+        return {"mig_switch_native", "mig_stay_proton"};
+    }
     if (screen_ == Screen::GameSettings) {
         std::vector<std::string> rows;
         rows.reserve(kGameSettingCount + 2);
@@ -815,6 +853,8 @@ void LauncherUI::handle_nav(const std::string& action, const std::string& mode) 
     if (action == "back") {
         if (screen_ == Screen::GameSettings) {
             set_screen(Screen::Options);
+        } else if (screen_ == Screen::NativeMigration) {
+            on_choose_native_migration(false);
         } else if (screen_ == Screen::Options || screen_ == Screen::OnboardingProton) {
             set_screen(Screen::Main);
         } else if (screen_ == Screen::Onboarding && disc_ready()) {
@@ -855,6 +895,9 @@ void LauncherUI::handle_nav(const std::string& action, const std::string& mode) 
             if (focus_id_ == "onb_open_protonplus") on_open_protonplus();
             else if (focus_id_ == "onb_refresh_proton") on_refresh_runners();
             else if (focus_id_ == "onb_continue_main") set_screen(Screen::Main);
+        } else if (screen_ == Screen::NativeMigration) {
+            if (focus_id_ == "mig_switch_native") on_choose_native_migration(true);
+            else if (focus_id_ == "mig_stay_proton") on_choose_native_migration(false);
         } else if (screen_ == Screen::Options) {
             if (focus_id_ == "opt_game_copy") {
                 if (disc_sub_focus_ == 0) on_choose_folder();
@@ -959,6 +1002,13 @@ void LauncherUI::handle_disc_pick(int status, const fs::path& path) {
         }
         refresh_state();
         if (screen_ == Screen::Onboarding) {
+#ifndef _WIN32
+            if (has_native_binaries_ && !prefs_.native_migration_prompted) {
+                prefs_.native_migration_prompted = true;
+                if (prefs_.preferred_runtime.empty()) prefs_.preferred_runtime = "native";
+                save_launcher_prefs(paths_.config_dir, prefs_);
+            }
+#endif
             set_screen((requires_compat_layer() && !runner_ready()) ? Screen::OnboardingProton : Screen::Main);
         }
     } else {
@@ -998,6 +1048,20 @@ void LauncherUI::on_open_protonplus() {
     join_async_discovery();
     consume_async_discovery();
     open_protonplus(protonplus_);
+}
+
+void LauncherUI::on_choose_native_migration(bool switch_to_native) {
+    prefs_.native_migration_prompted = true;
+    prefs_.preferred_runtime = switch_to_native ? "native" : "proton";
+    save_launcher_prefs(paths_.config_dir, prefs_);
+    apply_preferred_runtime();
+    if (switch_to_native) {
+        status_whisper_ = "Switched to Native Linux (Vulkan 1.3). Your saves and settings are preserved.";
+    } else {
+        status_whisper_ = "Keeping Proton runtime. You can switch anytime in Options -> Runtime.";
+    }
+    status_is_error_ = false;
+    set_screen(Screen::Main);
 }
 
 void LauncherUI::on_add_to_steam() {
@@ -1133,6 +1197,11 @@ void LauncherUI::on_reset_game_settings() {
 void LauncherUI::cycle_runner(int delta) {
     if (runners_.size() <= 1) return;
     runner_idx_ = (runner_idx_ + delta + int(runners_.size())) % int(runners_.size());
+    if (const auto* r = selected_runner()) {
+        prefs_.native_migration_prompted = true;
+        prefs_.preferred_runtime = (r->kind == "native") ? "native" : r->compat_tool_id;
+        save_launcher_prefs(paths_.config_dir, prefs_);
+    }
     dirty_ = true;
 }
 
@@ -1428,6 +1497,77 @@ void LauncherUI::paint_onboarding_proton(CanvasView dst, const LayoutMetrics& L)
                       is_f ? 1.2f : 0.45f, false);
         hitboxes_.push_back(HitBox{a.id, a.id, cursor_x - 8.0f * s, cur_y - a.px * 0.88f, right_edge - cursor_x, a.px * 1.76f, true, a.cb});
         cur_y += 52.0f * s;
+    }
+}
+
+void LauncherUI::paint_native_migration(CanvasView dst, const LayoutMetrics& L) {
+    const float s = L.s;
+    draw_content_scrim(dst, 0.46f);
+    draw_header(dst, L);
+
+    const float cursor_x = L.frame_x + 44.0f * s;
+    const float content_x = L.frame_x + 94.0f * s;
+    const float right_edge = L.frame_r - 36.0f * s;
+    const float max_body_w = std::min(700.0f * s, right_edge - content_x - 8.0f * s);
+
+    draw_gow_text(dst, fonts_, content_x, 148.0f * s, "Linux Native Version Available", 22.5f * s, kPaletteGold,
+                  TextAlign::Left, true, true, 0.07f, 1.0f, 0.95f, false);
+
+    const Rgba parchment{0.91f, 0.86f, 0.77f, 0.95f};
+    const Rgba subtle_gold{0.84f, 0.76f, 0.60f, 0.88f};
+    float cy = 180.0f * s;
+    cy += draw_wrapped_text(
+        dst, fonts_, content_x, cy, max_body_w,
+        "It seems you are on the Proton version. Introduced in version 0.1.5, would you like to switch "
+        "to the Linux native version? This can improve performance anywhere from 18-85% depending on the device.",
+        15.5f * s, parchment) + 12.0f * s;
+    cy += draw_wrapped_text(
+        dst, fonts_, content_x, cy, max_body_w,
+        "Your saves, settings, and game copy are preserved, and you can switch back anytime in Options.",
+        14.0f * s, subtle_gold);
+
+    float sep_y = std::min(std::max(cy + 24.0f * s, 296.0f * s), float(L.h) - 220.0f * s);
+    draw_diamond_rule(dst, content_x - 10.0f * s, std::min(right_edge, content_x + 660.0f * s), sep_y, false, true, 0.56f);
+
+    struct ActionItem {
+        std::string id, label, caption;
+        float px;
+        std::function<void()> cb;
+    };
+    std::vector<ActionItem> actions = {
+        {"mig_switch_native", "Yes, Switch to Linux Native", "Native Vulkan 1.3 (Recommended, 18-85% faster)", 21.5f * s, [this]() { on_choose_native_migration(true); }},
+        {"mig_stay_proton",   "No, Stay on Proton",          "Keep using Proton (switch anytime in Options)",  20.5f * s, [this]() { on_choose_native_migration(false); }},
+    };
+
+    float max_lw = 0.0f;
+    for (const auto& a : actions) {
+        max_lw = std::max(max_lw, measure_gow_text(fonts_, a.label, a.px, true, true, 0.05f, false).first);
+    }
+    float cap_x = content_x + max_lw + 24.0f * s;
+    float max_cap_w = std::max(0.0f, right_edge - cap_x);
+    float cur_y = sep_y + 46.0f * s;
+
+    for (const auto& a : actions) {
+        bool is_f = (focus_id_ == a.id);
+        bool is_h = (hover_hit_id_ == a.id);
+        bool act = is_f || is_h;
+        if (is_f) {
+            draw_active_row_aura(dst, cursor_x - 6.0f * s, std::min(right_edge + 6.0f * s, content_x + 680.0f * s), cur_y, a.px * 0.94f);
+            draw_omega_cursor(dst, cursor_x, cur_y + 1.5f * s, 21.0f * s, 1.0f);
+        }
+        draw_gow_text(dst, fonts_, content_x, cur_y, a.label, a.px,
+                      act ? kPaletteSelected : kPaletteGold, TextAlign::Left, true, true, 0.05f,
+                      1.0f, is_f ? 1.22f : (is_h ? 0.95f : 0.45f), false);
+        if (max_cap_w >= 130.0f * s) {
+            std::string cd = ellipsize_to_width(fonts_, a.caption, 13.0f * s, max_cap_w, false, false, 0.015f, true);
+            draw_gow_text(dst, fonts_, cap_x, cur_y + 1.0f * s, cd, 13.0f * s, kPaletteMuted,
+                          TextAlign::Left, false, false, 0.015f, act ? 0.92f : 0.72f, 0.0f, true);
+        }
+        hitboxes_.push_back(HitBox{
+            a.id, a.id, cursor_x - 8.0f * s, cur_y - a.px * 0.88f,
+            std::max(280.0f * s, right_edge - (cursor_x - 8.0f * s)), a.px * 1.76f, true, a.cb,
+        });
+        cur_y += 58.0f * s;
     }
 }
 
@@ -1761,6 +1901,11 @@ void LauncherUI::paint_footer(CanvasView dst, const LayoutMetrics& L) {
             {"footer_select", "ENTER", "confirm", "SELECT", [this]() { handle_nav("confirm", input_mode_); }},
             {"footer_back", "ESC", "back", "BACK", [this]() { handle_nav("back", input_mode_); }},
         };
+    } else if (screen_ == Screen::NativeMigration) {
+        prompts = {
+            {"footer_select", "ENTER", "confirm", "SELECT", [this]() { handle_nav("confirm", input_mode_); }},
+            {"footer_back", "ESC", "back", "STAY ON PROTON", [this]() { handle_nav("back", input_mode_); }},
+        };
     } else if (screen_ == Screen::Main) {
         prompts = {
             {"footer_select", "ENTER", "confirm", "SELECT", [this]() { handle_nav("confirm", input_mode_); }},
@@ -1812,6 +1957,7 @@ void LauncherUI::paint_scene(CanvasView dst, int w, int h) {
         case Screen::Main:             paint_main_menu(dst, L); break;
         case Screen::Onboarding:       paint_onboarding(dst, L); break;
         case Screen::OnboardingProton: paint_onboarding_proton(dst, L); break;
+        case Screen::NativeMigration:  paint_native_migration(dst, L); break;
         case Screen::Options:          paint_options(dst, L); break;
         case Screen::GameSettings:     paint_game_settings(dst, L); break;
     }
@@ -1880,12 +2026,15 @@ int LauncherUI::run() {
     // Fast local disc/binary check only (no slow Proton/Steam scans before frame 1!).
     if (!(opts_.smoke_test && opts_.demo_ready)) {
         refresh_disc_state();
+        prefs_ = load_launcher_prefs(paths_.config_dir);
     }
 
     if (opts_.initial_screen) {
         set_screen(*opts_.initial_screen);
     } else if (!disc_ready() && !opts_.demo_ready && !opts_.smoke_test) {
         set_screen(Screen::Onboarding);
+    } else if (!opts_.demo_ready && !opts_.smoke_test && should_prompt_native_migration(paths_, prefs_)) {
+        set_screen(Screen::NativeMigration);
     } else {
         set_screen(Screen::Main);
     }

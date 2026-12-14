@@ -700,6 +700,64 @@ bool has_native_binaries(const fs::path& game_dir) {
 #endif
 }
 
+LauncherPrefs load_launcher_prefs(const fs::path& config_dir) {
+    LauncherPrefs prefs;
+    std::string raw;
+    if (!read_file_to_string(config_dir / "launcher.ini", raw, 16384)) {
+        return prefs;
+    }
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        size_t nl = raw.find('\n', pos);
+        if (nl == std::string::npos) nl = raw.size();
+        std::string_view line = trim_sv(std::string_view(raw.data() + pos, nl - pos));
+        pos = (nl < raw.size()) ? (nl + 1) : raw.size();
+        if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+        size_t eq = line.find('=');
+        if (eq == std::string_view::npos) continue;
+        std::string_view k = trim_sv(line.substr(0, eq));
+        std::string_view v = trim_sv(line.substr(eq + 1));
+        if (iequals_ascii(k, "native_migration_prompted")) {
+            prefs.native_migration_prompted = (v == "1" || iequals_ascii(v, "true") || iequals_ascii(v, "yes"));
+        } else if (iequals_ascii(k, "preferred_runtime")) {
+            prefs.preferred_runtime = std::string(v);
+        }
+    }
+    return prefs;
+}
+
+bool save_launcher_prefs(const fs::path& config_dir, const LauncherPrefs& prefs) {
+    std::string out;
+    out.reserve(128);
+    out += "; God of War Collection Launcher preferences\n";
+    out += "native_migration_prompted=";
+    out += prefs.native_migration_prompted ? "1\n" : "0\n";
+    if (!prefs.preferred_runtime.empty()) {
+        out += "preferred_runtime=";
+        out += prefs.preferred_runtime;
+        out += "\n";
+    }
+    return atomic_write_bytes(config_dir / "launcher.ini", out.data(), out.size());
+}
+
+bool should_prompt_native_migration(const AppPaths& paths, const LauncherPrefs& prefs) {
+#ifdef _WIN32
+    (void)paths;
+    (void)prefs;
+    return false;
+#else
+    if (prefs.native_migration_prompted) return false;
+    if (!has_native_binaries(paths.game_dir)) return false;
+    if (!has_windows_binaries(paths.game_dir)) return false;
+
+    const bool had_disc_ini = path_is_file(paths.game_dir / "gowc.ini");
+    const bool had_proton_prefix = path_is_dir(paths.prefix_dir / "pfx") ||
+                                   path_is_dir(paths.prefix_dir / "drive_c");
+    const bool had_userdata = path_is_dir(paths.game_dir / "userdata");
+    return had_disc_ini || had_proton_prefix || had_userdata;
+#endif
+}
+
 std::optional<fs::path> get_icon_path(const std::string& name, const AppPaths& paths) {
     const char* filename = nullptr;
     if (name == "gamesel") filename = "gamesel_256.png";

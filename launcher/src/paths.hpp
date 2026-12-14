@@ -66,8 +66,16 @@ std::filesystem::path wine_to_linux_path(const std::string& raw);
 std::string format_disc_path_for_ini(const std::filesystem::path& p);
 std::filesystem::path parse_disc_path_from_ini(const std::string& raw, const std::filesystem::path& game_dir);
 
+struct LauncherPrefs {
+    bool native_migration_prompted = false;
+    std::string preferred_runtime;  // "", "native", "proton", or compat_tool_id
+};
+
 bool has_windows_binaries(const std::filesystem::path& game_dir);
 bool has_native_binaries(const std::filesystem::path& game_dir);
+LauncherPrefs load_launcher_prefs(const std::filesystem::path& config_dir);
+bool save_launcher_prefs(const std::filesystem::path& config_dir, const LauncherPrefs& prefs);
+bool should_prompt_native_migration(const AppPaths& paths, const LauncherPrefs& prefs);
 std::optional<std::filesystem::path> get_icon_path(const std::string& name, const AppPaths& paths);
 std::optional<std::filesystem::path> get_asset_path(const std::string& rel_path, const AppPaths& paths);
 std::string shorten_home_path(const std::filesystem::path& p);

@@ -48,7 +48,7 @@ void print_help() {
         "  --add-steam <mode>        Add Steam shortcuts (separate | launcher | appimage)\n"
         "  --smoke-test-gui          Render one GUI frame and exit 0\n"
         "  --screenshot <path>       Save rendered GUI frame to PNG\n"
-        "  --screen <name>           Start on screen (main | onboarding | options | settings)\n"
+        "  --screen <name>           Start on screen (main | onboarding | native-migration | options | settings)\n"
         "  --size <WxH>              Initial window size (e.g. 960x600 or 3440x1440)\n"
         "  --demo-ready              Render Main Menu with enabled launch items\n"
         "  -h, --help                Show this help text\n",
@@ -239,6 +239,7 @@ int main(int argc, char* argv[]) {
             if (s == "main") initial_screen = gowc::Screen::Main;
             else if (s == "onboarding") initial_screen = gowc::Screen::Onboarding;
             else if (s == "onboarding-proton") initial_screen = gowc::Screen::OnboardingProton;
+            else if (s == "native-migration") initial_screen = gowc::Screen::NativeMigration;
             else if (s == "options") initial_screen = gowc::Screen::Options;
             else if (s == "settings") initial_screen = gowc::Screen::GameSettings;
         } else if (a == "--launch") {
@@ -296,13 +297,19 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         const bool has_native = gowc::has_native_binaries(paths.game_dir);
+        const bool has_win = gowc::has_windows_binaries(paths.game_dir);
+        const auto prefs = gowc::load_launcher_prefs(paths.config_dir);
+        const bool prefer_proton = (!flag_native && !proton_req && has_win &&
+                                    !prefs.preferred_runtime.empty() && prefs.preferred_runtime != "native");
+
         std::string target = *launch_target;
-        if (!launch_target_explicit && (flag_native || (has_native && !proton_req && !gowc::has_windows_binaries(paths.game_dir)))) {
+        if (!launch_target_explicit &&
+            (flag_native || (has_native && !proton_req && !prefer_proton && !has_win))) {
             target = "gow1";
         }
 
         const bool target_supports_native = (target == "gow1" || target == "gow2");
-        const bool use_native = flag_native || (has_native && !proton_req && target_supports_native);
+        const bool use_native = flag_native || (has_native && !proton_req && !prefer_proton && target_supports_native);
 
         auto disc = gowc::get_configured_disc(paths.game_dir);
         if (use_native) {
@@ -331,7 +338,12 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         auto runners = gowc::detect_proton_runners();
-        auto runner = gowc::select_proton_runner(runners, proton_req.value_or(""));
+        std::string requested_proton = proton_req.value_or("");
+        if (requested_proton.empty() && !prefs.preferred_runtime.empty() &&
+            prefs.preferred_runtime != "native" && prefs.preferred_runtime != "proton") {
+            requested_proton = prefs.preferred_runtime;
+        }
+        auto runner = gowc::select_proton_runner(runners, requested_proton);
         if (!runner) {
             std::fprintf(stderr, "Error: No matching Proton runner found.\n");
             return 1;

@@ -945,6 +945,54 @@ void test_native_linux_runtime_launch_and_steam() {
 #endif
 }
 
+void test_native_migration_prompt_and_prefs() {
+#ifndef _WIN32
+    TempDir td("mig_prefs");
+    gowc::AppPaths p;
+    p.config_dir = td.path / "config";
+    p.game_dir = td.path / "game";
+    p.prefix_dir = td.path / "prefix";
+    fs::create_directories(p.game_dir);
+
+    // 1. Fresh install with native + Windows binaries but no gowc.ini / prefix -> do NOT prompt
+    write_bytes(p.game_dir / "gow1", {'#', '!', '/', 'b', 'i', 'n', '/', 's', 'h', '\n'});
+    write_bytes(p.game_dir / "gow2", {'#', '!', '/', 'b', 'i', 'n', '/', 's', 'h', '\n'});
+    ::chmod((p.game_dir / "gow1").c_str(), 0755);
+    ::chmod((p.game_dir / "gow2").c_str(), 0755);
+    write_bytes(p.game_dir / "gamesel.exe", {'M', 'Z'});
+    write_bytes(p.game_dir / "gow1.exe", {'M', 'Z'});
+    write_bytes(p.game_dir / "gow2.exe", {'M', 'Z'});
+
+    auto prefs0 = gowc::load_launcher_prefs(p.config_dir);
+    CHECK(!prefs0.native_migration_prompted);
+    CHECK(prefs0.preferred_runtime.empty());
+    CHECK(!gowc::should_prompt_native_migration(p, prefs0));
+
+    // 2. Existing Proton user (has gowc.ini or Proton prefix) -> MUST prompt
+    write_bytes(p.game_dir / "gowc.ini", {'d', 'i', 's', 'c', '=', 'Z', ':', '\\', 'g', 'a', 'm', 'e', '\n'});
+    CHECK(gowc::should_prompt_native_migration(p, prefs0));
+
+    // 3. After user answers (Yes -> native, or No -> proton), prefs round-trip and prompt never repeats
+    gowc::LauncherPrefs chosen_native{true, "native"};
+    CHECK(gowc::save_launcher_prefs(p.config_dir, chosen_native));
+    auto loaded_native = gowc::load_launcher_prefs(p.config_dir);
+    CHECK(loaded_native.native_migration_prompted);
+    CHECK(loaded_native.preferred_runtime == "native");
+    CHECK(!gowc::should_prompt_native_migration(p, loaded_native));
+
+    gowc::LauncherPrefs chosen_proton{true, "proton"};
+    CHECK(gowc::save_launcher_prefs(p.config_dir, chosen_proton));
+    auto loaded_proton = gowc::load_launcher_prefs(p.config_dir);
+    CHECK(loaded_proton.native_migration_prompted);
+    CHECK(loaded_proton.preferred_runtime == "proton");
+    CHECK(!gowc::should_prompt_native_migration(p, loaded_proton));
+
+    // 4. Native-only install (no Windows .exe files) -> never prompts even with gowc.ini
+    fs::remove(p.game_dir / "gow1.exe");
+    CHECK(!gowc::should_prompt_native_migration(p, prefs0));
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -965,6 +1013,7 @@ int main() {
     RUN_TEST(test_proton_posix_spawn_launch);
     RUN_TEST(test_native_linux_binaries_and_sync);
     RUN_TEST(test_native_linux_runtime_launch_and_steam);
+    RUN_TEST(test_native_migration_prompt_and_prefs);
 
     std::cout << "Summary: " << (g_tests_run - g_tests_failed) << "/" << g_tests_run << " passed.\n";
     return g_tests_failed == 0 ? 0 : 1;
