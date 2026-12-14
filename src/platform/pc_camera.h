@@ -14,6 +14,10 @@
 //                    springs back), L1 held then the left stick tilted rolls (sent to the game as the right stick),
 //                    R3 alone is Rage (sent as L3 + R3), L3 + R3 together is photo mode.
 //       Southpaw     Modern with the sticks swapped in play.
+//       Custom       the player's own (CustomButtons, CustomFlags): on the Controller Display, Cross opens its editor,
+//                    where the seven labelled actions (kRemap) are moved between their buttons (picking a button
+//                    swaps the two actions, so none is left without one) and the extras (the right stick, Rage on R3,
+//                    Circle back, Start pause) are chosen. The buttons move in play only (menus keep theirs).
 //   - Photo mode (PhotoMode, 0 off; also on the Controller Display): in play an R3 tap (Classic, Classic+, whose
 //     L3 + R3 is still Rage) or L3 + R3 (Modern, Southpaw), or F2: the world stops, the HUD is hidden and the camera
 //     flies freely; the same again (or Circle) gives the game back as it was.
@@ -45,23 +49,26 @@ void note_play_frame();
 void note_flow(bool in_game);
 
 // the controller presets
-enum Preset { kClassic, kClassicPlus, kModern, kSouthpaw };
+enum Preset { kClassic, kClassicPlus, kModern, kSouthpaw, kCustom };
+constexpr int kPresets = 5;
 int preset();
 // (the overlay's icons) a Triangle icon shows Circle: the preset's Circle is Back and the game is not in play
 bool back_is_circle();
 // the Controller Display's labels the preset changes: the text to show instead of the game's (null: the game's own).
 // `compact`: GOW2's spacing ("Block/Roll"). The labels other than the right stick's change only while the screen is up.
 // A changed label is drawn highlighted (GOW1: kHighlight's colour; GOW2: its texts' style 1, the same red).
-enum Label { kLabelRightStick, kLabelLeftStick, kLabelL1, kLabelSelect, kLabelStart };
+enum Label { kLabelRightStick, kLabelLeftStick, kLabelL1, kLabelSelect, kLabelStart,
+             kLabelTriangle, kLabelCircle, kLabelCross, kLabelSquare, kLabelR1, kLabelL2 };
 const char* diagram_label(Label which, bool compact);
 constexpr uint8_t kHighlight[3] = {0xd8, 0x5a, 0x30};   // r g b
 // photo mode is on: the world must stay stopped (the game holds its pause without a menu) and the HUD hidden
 bool photo_active();
 // the HUD is not drawn (photo mode)
 bool hud_hidden();
-// (the games' Controller Display, each frame it is drawn) the screen is up: while it is, d-pad left / right switch the
-// preset and Square photo mode (kept from the game), and a hint row under the diagram shows both
-void note_controller_screen();
+// (the games' Controller Display, each frame it is drawn; `game` 1 or 2) the screen is up: while it is, d-pad left /
+// right switch the preset, Square photo mode and (Custom) Cross opens its editor (kept from the game), and a hint row
+// under the diagram shows them
+void note_controller_screen(int game);
 // the gameplay camera's final matrix and fov (radians, the game's full angle) for this frame, `focus` the point it
 // looks at (null: none; the distance and nudge are then not applied). Applies the field of view, the distance,
 // the nudge and the debug free camera. `weight` (0..1): how much of the field of view / distance / nudge applies

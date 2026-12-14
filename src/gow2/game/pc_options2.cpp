@@ -41,12 +41,19 @@ const char* pc_option_text2(s32 id, s32 idx) {
     // the Controller Display's labels the controller presets change (platform/pc_camera.h); "Roll/Evade" (the right
     // stick) is asked for every frame the screen is up, which tells pc_camera so
     case 4203:
-        platform::pc_camera::note_controller_screen();
+        platform::pc_camera::note_controller_screen(2);
         return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelRightStick, true));
     case 4209: return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelLeftStick, true));   // "Walk / Run"
     case 4201: return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelL1, true));          // "Block"
     case 4005: return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelSelect, true));      // "Pause"
     case 4202: return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelStart, true));       // "Menus"
+    // (Custom: the button labels show the action now on each button)
+    case 4204: return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelTriangle, true));    // "Heavy Attack"
+    case 4208: return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelCircle, true));      // "Grab"
+    case 4205: return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelCross, true));       // "Jump"
+    case 4206: return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelSquare, true));      // "Light Attack"
+    case 4207: return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelR1, true));          // "Action/Interact"
+    case 4200: return highlighted(platform::pc_camera::diagram_label(platform::pc_camera::kLabelL2, true));          // "Use Magic"
     default: return nullptr;
     }
 }

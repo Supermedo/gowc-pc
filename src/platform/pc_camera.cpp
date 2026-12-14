@@ -199,6 +199,152 @@ bool key_edge(int vk, bool focused, bool& was) {
     return e;
 }
 
+// ---- the controller presets as layouts
+// the actions Custom moves between buttons: the ones the diagram labels on their own (R2 and the d-pad read "LOCKED"
+// there and cannot be told apart); their pad bit (word 2), pressure byte and the PS3 input whose icon shows them
+struct Remap { uint32_t bit; int press; int action; Label label; };
+constexpr int kRemapCount = 7;
+const Remap kRemap[kRemapCount] = {
+    {kD2Triangle, 4, bindings::kTriangle, kLabelTriangle}, {kD2Circle, 5, bindings::kCircle, kLabelCircle},
+    {kD2Cross, 6, bindings::kCross, kLabelCross},          {kD2Square, 7, bindings::kSquare, kLabelSquare},
+    {kD2L1, 8, bindings::kL1, kLabelL1},                   {kD2R1, 9, bindings::kR1, kLabelR1},
+    {kD2L2, 10, bindings::kL2, kLabelL2},
+};
+// the actions' names as the diagrams write them (GOW1, GOW2), in kRemap order
+const char* const kActionNames[2][kRemapCount] = {
+    {"Heavy Attack", "Grab", "Jump", "Normal Attack", "Block", "Action / Interact", "Use Magic"},
+    {"Heavy Attack", "Grab", "Jump", "Light Attack", "Block", "Action/Interact", "Use Magic"},
+};
+std::atomic<int> g_game{1};   // which game draws the Controller Display (note_controller_screen)
+
+struct Layout {
+    int stick = 0;              // the right stick: 0 rolls, 1 the camera (L1 + left stick rolls), 2 Southpaw
+    bool rage_r3 = false;       // R3 alone is Rage (L3 + R3 then photo mode)
+    bool circle_back = false;   // Circle goes back in menus
+    bool start_pause = false;   // Start pauses, Select opens the menus
+    uint8_t on[kRemapCount];    // the button (kRemap index) each action is on
+    bool moved() const {
+        for (int i = 0; i < kRemapCount; ++i)
+            if (on[i] != i) return true;
+        return false;
+    }
+    bool classic() const { return !stick && !rage_r3 && !circle_back && !start_pause && !moved(); }
+    int action_on(int button) const {   // the action on a button
+        for (int i = 0; i < kRemapCount; ++i)
+            if (on[i] == button) return i;
+        return button;
+    }
+};
+
+Layout layout_of(int pre) {
+    Layout l;
+    for (int i = 0; i < kRemapCount; ++i) l.on[i] = uint8_t(i);
+    switch (pre) {
+    case kClassicPlus: l.circle_back = l.start_pause = true; break;
+    case kModern: l.stick = 1, l.rage_r3 = l.circle_back = l.start_pause = true; break;
+    case kSouthpaw: l.stick = 2, l.rage_r3 = l.circle_back = l.start_pause = true; break;
+    case kCustom: {
+        const int f = st::get(st::kCustomFlags), b = st::get(st::kCustomButtons);
+        l.stick = std::min(f & 3, 2);
+        l.rage_r3 = (f & 4) != 0, l.circle_back = (f & 8) != 0, l.start_pause = (f & 16) != 0;
+        bool used[8] = {};
+        bool ok = true;
+        for (int i = 0; i < kRemapCount; ++i) {
+            const int k = (b >> (3 * i)) & 7;
+            ok = ok && k < kRemapCount && !used[k];
+            if (k < 8) used[k] = true;
+            l.on[i] = uint8_t(k);
+        }
+        if (!ok)   // (not a permutation: each action back on its own button)
+            for (int i = 0; i < kRemapCount; ++i) l.on[i] = uint8_t(i);
+        break;
+    }
+    default: break;
+    }
+    return l;
+}
+Layout layout() { return layout_of(std::clamp(st::get(st::kControlPreset), 0, kPresets - 1)); }
+
+void store_custom(const Layout& l) {
+    int b = 0;
+    for (int i = 0; i < kRemapCount; ++i) b |= l.on[i] << (3 * i);
+    st::set(st::kCustomButtons, b);
+    st::set(st::kCustomFlags, l.stick | (l.rage_r3 ? 4 : 0) | (l.circle_back ? 8 : 0) | (l.start_pause ? 16 : 0) | 0x80);
+}
+
+// a preset chosen; Custom, the first time, starts as a copy of the preset it was entered from
+void set_preset(int pre) {
+    if (pre == kCustom && !(st::get(st::kCustomFlags) & 0x80)) store_custom(layout());
+    st::set(st::kControlPreset, pre);
+}
+
+// in play: each action pressed on the button it is on (the pad's actions put on the buttons Custom moved them to)
+void apply_remap(bindings::Ps3Pad& p, const Layout& l) {
+    uint32_t d2 = p.d2;
+    uint8_t press[12];
+    std::memcpy(press, p.press, sizeof press);
+    for (int i = 0; i < kRemapCount; ++i) d2 &= ~kRemap[i].bit;
+    for (int f = 0; f < kRemapCount; ++f) {
+        const Remap& from = kRemap[l.on[f]];
+        if (p.d2 & from.bit) d2 |= kRemap[f].bit;
+        press[kRemap[f].press] = p.press[from.press];
+    }
+    p.d2 = d2;
+    std::memcpy(p.press, press, sizeof press);
+}
+
+// ---- Custom's editor (on the Controller Display): rows 0..6 the actions, then the extras and the reset
+enum EdRow { kEdStick = kRemapCount, kEdRage, kEdBack, kEdPause, kEdReset, kEdRows };
+std::atomic<bool> g_ed_open{false}, g_ed_capture{false};
+std::atomic<int> g_ed_row{0};
+bool g_ed_guard = false;   // after closing: the screen sees nothing until everything is let go
+ULONGLONG g_ed_capture_ms = 0;
+
+void editor_input(const bindings::Ps3Pad& p, uint32_t e1, uint32_t e2, ULONGLONG now_ms) {
+    Layout l = layout_of(kCustom);
+    if (g_ed_capture) {
+        // the next of the seven buttons pressed takes the row's action; the action that was on it goes where the row's
+        // was (a swap: no action is left without a button). Start / Select (or 6 s) give up.
+        for (int b = 0; b < kRemapCount; ++b)
+            if (e2 & kRemap[b].bit) {
+                const int f = g_ed_row, g = l.action_on(b);
+                std::swap(l.on[f], l.on[g]);
+                store_custom(l);
+                g_ed_capture = false;
+                return;
+            }
+        if ((e1 & (kD1Start | kD1Select)) || now_ms - g_ed_capture_ms > 6000) g_ed_capture = false;
+        return;
+    }
+    int row = g_ed_row;
+    if (e1 & kD1Up) row = (row + kEdRows - 1) % kEdRows;
+    if (e1 & kD1Down) row = (row + 1) % kEdRows;
+    g_ed_row = row;
+    const bool change = (e1 & (kD1Left | kD1Right)) || (e2 & kD2Cross);
+    const int dir = (e1 & kD1Left) ? -1 : 1;
+    if (row < kRemapCount) {
+        if (e2 & kD2Cross) g_ed_capture = true, g_ed_capture_ms = now_ms;
+    } else if (row == kEdStick && change) {
+        l.stick = (l.stick + dir + 3) % 3;
+        store_custom(l);
+    } else if (row == kEdRage && change) {
+        l.rage_r3 = !l.rage_r3;
+        store_custom(l);
+    } else if (row == kEdBack && change) {
+        l.circle_back = !l.circle_back;
+        store_custom(l);
+    } else if (row == kEdPause && change) {
+        l.start_pause = !l.start_pause;
+        store_custom(l);
+    } else if (row == kEdReset && (e2 & kD2Cross)) {
+        store_custom(layout_of(kClassic));
+    }
+    if (e2 & (kD2Circle | kD2Triangle)) {   // done
+        g_ed_open = false;
+        g_ed_guard = true;
+    }
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------------------
@@ -209,33 +355,54 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
     const ULONGLONG now_ms = GetTickCount64();
     const bool in_play = g_reads - g_play_read <= 3;
     // the games' Controller Display is up (and the game is not in play): d-pad left / right step through the presets,
-    // Square switches photo mode (the screen itself has only Back). Those buttons are kept from the game while it is up.
+    // Square switches photo mode, Cross (Custom) opens its editor (the screen itself has only Back). Those buttons are
+    // kept from the game while it is up, and all of them while the editor is.
     // (by time: the front end reads the pad more than once a frame)
     if (now_ms - g_ctl_ms.load() < 150 && !in_play) {
         static uint32_t was1 = 0, was2 = 0;
         const uint32_t e1 = p.d1 & ~was1, e2 = p.d2 & ~was2;
         was1 = p.d1, was2 = p.d2;
-        if (e1 & kD1Right) st::set(st::kControlPreset, (preset() + 1) % 4);
-        if (e1 & kD1Left) st::set(st::kControlPreset, (preset() + 3) % 4);
+        auto idle = [&p] {
+            p = bindings::Ps3Pad{};
+            p.lx = p.ly = p.rx = p.ry = 0x80;
+        };
+        if (g_ed_open) {
+            editor_input(p, e1, e2, now_ms);
+            idle();
+            return;
+        }
+        if (g_ed_guard) {
+            if (!p.d1 && !p.d2) g_ed_guard = false;
+            idle();
+            return;
+        }
+        if (e1 & kD1Right) set_preset((preset() + 1) % kPresets);
+        if (e1 & kD1Left) set_preset((preset() + kPresets - 1) % kPresets);
         if (e2 & kD2Square) st::set(st::kPhotoMode, st::get(st::kPhotoMode) ? 0 : 1);
+        if (preset() == kCustom && (e2 & kD2Cross)) {
+            g_ed_open = true, g_ed_capture = false, g_ed_row = 0;
+            idle();
+            return;
+        }
         p.d1 &= ~(kD1Left | kD1Right);
         p.d2 &= ~kD2Square;
         p.press[0] = p.press[1] = p.press[7] = 0;   // (right, left, square pressures)
-        // (the screen's Back: the preset's Circle too)
-        if (preset() != kClassic && (p.d2 & kD2Circle)) {
+        if (preset() == kCustom) p.d2 &= ~kD2Cross, p.press[6] = 0;
+        // (the screen's Back: the layout's Circle too)
+        if (layout().circle_back && (p.d2 & kD2Circle)) {
             p.d2 = (p.d2 & ~kD2Circle) | kD2Triangle;
             p.press[4] = std::max(p.press[4], p.press[5]);
             p.press[5] = 0;
         }
         return;
     }
-    const int pre = preset();
-    const bool modern = pre == kModern || pre == kSouthpaw;   // (the right stick, R3 Rage, L3 + R3 photo mode)
-    const bool menus_modern = pre != kClassic;                  // (Circle Back, Start pause)
+    g_ed_open = false;   // (the screen went away)
+    const Layout lay = layout();
+    const bool modern = lay.rage_r3;            // (R3 Rage, L3 + R3 photo mode)
     const bool photo_on = st::get(st::kPhotoMode) != 0;
     const int free_var = free_cam_var();
     // (all off: the pad is left as it is)
-    if (!photo_on && !free_var && pre == kClassic && g_photo == kOff && g_free == kOff && !g_guard) {
+    if (!photo_on && !free_var && lay.classic() && g_photo == kOff && g_free == kOff && !g_guard) {
         g_f2_was = g_f3_was = false;
         return;
     }
@@ -243,12 +410,14 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
 
     // Classic+ and up: Start pauses and Select opens the menus, in the game and its menus (the games have them the
     // other way round: Select pauses, Start opens Power Up / the move list)
-    if (menus_modern && in_game) {
+    if (lay.start_pause && in_game) {
         const uint32_t sel = p.d1 & kD1Select, sta = p.d1 & kD1Start;
         p.d1 = (p.d1 & ~(kD1Select | kD1Start)) | (sel ? kD1Start : 0) | (sta ? kD1Select : 0);
     }
+    // Custom: the actions on the buttons they were moved to, in play
+    if (lay.moved() && in_play) apply_remap(p, lay);
     // Southpaw: the sticks swapped in play
-    if (pre == kSouthpaw && in_play) {
+    if (lay.stick == 2 && in_play) {
         std::swap(p.lx, p.rx);
         std::swap(p.ly, p.ry);
     }
@@ -353,12 +522,12 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
         return;
     }
     // Classic+ and up: Circle goes back in menus (as Triangle, which still does too)
-    if (menus_modern && g_flow_seen && !in_play && (p.d2 & kD2Circle)) {
+    if (lay.circle_back && g_flow_seen && !in_play && (p.d2 & kD2Circle)) {
         p.d2 = (p.d2 & ~kD2Circle) | kD2Triangle;
         p.press[4] = std::max(p.press[4], p.press[5]);   // (triangle, circle pressures)
         p.press[5] = 0;
     }
-    if (modern && in_play) {
+    if (lay.stick >= 1 && in_play) {
         // the right stick looks around (the nudge); L1 held, then the left stick tilted, rolls: the game gets it as
         // the right stick (L1 stays held, so Kratos rolls out of his block, which both games allow). Left to the game:
         // L1 + R1 (its own combinations, e.g. GOW2's under water) and a left stick already tilted when L1 went down
@@ -393,27 +562,35 @@ void note_flow(bool in_game) {
     g_game_ms = in_game ? GetTickCount64() : 0;
 }
 
-int preset() { return std::clamp(st::get(st::kControlPreset), 0, 3); }
+int preset() { return std::clamp(st::get(st::kControlPreset), 0, kPresets - 1); }
 
-bool back_is_circle() { return g_flow_seen && preset() != kClassic && g_reads - g_play_read > 3; }
+bool back_is_circle() { return g_flow_seen && layout().circle_back && g_reads - g_play_read > 3; }
 
 const char* diagram_label(Label which, bool compact) {
-    const int pre = preset();
-    if (pre == kClassic) return nullptr;
+    const Layout l = layout();
+    if (l.classic()) return nullptr;
     // (the labels other than the right stick's are common words: changed only while the screen is up)
     if (which != kLabelRightStick && GetTickCount64() - g_ctl_ms.load() >= 150) return nullptr;
-    const bool modern = pre == kModern || pre == kSouthpaw;
     switch (which) {
-    case kLabelRightStick: return pre == kSouthpaw ? "Walk / Run" : modern ? "Camera" : nullptr;
-    case kLabelLeftStick: return pre == kSouthpaw ? "Camera" : nullptr;
-    case kLabelL1: return modern ? (compact ? "Block/Roll" : "Block / Roll") : nullptr;
-    case kLabelSelect: return "Menus";   // (Classic+ and up: Start pauses)
-    case kLabelStart: return "Pause";
+    case kLabelRightStick: return l.stick == 2 ? "Walk / Run" : l.stick == 1 ? "Camera" : nullptr;
+    case kLabelLeftStick: return l.stick == 2 ? "Camera" : nullptr;
+    case kLabelSelect: return l.start_pause ? "Menus" : nullptr;
+    case kLabelStart: return l.start_pause ? "Pause" : nullptr;
+    default: break;
     }
-    return nullptr;
+    // a button's label: the action now on it (Block, when L1 + the left stick rolls: "Block / Roll")
+    int b = 0;
+    while (b < kRemapCount && kRemap[b].label != which) ++b;
+    if (b == kRemapCount) return nullptr;
+    const int f = l.action_on(b);
+    const bool roll = f == 4 && l.stick >= 1;
+    if (f == b && !roll) return nullptr;
+    if (roll) return compact ? "Block/Roll" : "Block / Roll";
+    return kActionNames[compact ? 1 : 0][f];
 }
 
-void note_controller_screen() {
+void note_controller_screen(int game) {
+    g_game = game;
     if (g_reads - g_play_read <= 3) return;   // (in play: a tutorial showing the same label, not the screen)
     g_ctl_ms = GetTickCount64();
 }
@@ -450,7 +627,7 @@ bool gameplay(float m[16], float* fov, const float* focus, float weight) {
     }
     // the nudge: an orbit about the point (about the camera itself when there is none), springing back
     const float dt = g_nudge.clock.step();
-    const bool nudge = preset() == kModern || preset() == kSouthpaw;   // (the Modern right stick)
+    const bool nudge = layout().stick >= 1;   // (the Modern right stick)
     if (nudge || g_nudge.yaw != 0.0f || g_nudge.pitch != 0.0f) {
         if (!nudge) g_nudge.tyaw = g_nudge.tpitch = 0.0f;
         const float k = 1.0f - std::exp(-dt * 10.0f);
@@ -526,23 +703,25 @@ void draw_ctl_row(ui::Canvas& c) {
     namespace bd = bindings;
     const float k = float(c.h) / 720.0f;
     const int set = bd::icon_set();
-    const float ih = 30 * k, tpx = 19 * k, gap = 8 * k, between = 48 * k, y = 588 * k;
-    static const char* const kNames[4] = {"Classic", "Classic+", "Modern", "Southpaw"};
+    const float ih = 30 * k, tpx = 19 * k, gap = 8 * k, between = 48 * k, y = 606 * k;
+    static const char* const kNames[kPresets] = {"Classic", "Classic+", "Modern", "Southpaw", "Custom"};
     // (what each preset is, in a line: the diagram above shows what it changes, highlighted)
-    static const char* const kNotes[4] = {
+    static const char* const kNotes[kPresets] = {
         "The original PlayStation 2 controls.",
         "The classic controls with a few modern additions.",
         "The full modern layout, like today's action games.",
         "The modern layout with the sticks swapped, for left-handed play.",
+        "Your own layout.",
     };
     const int pre = preset();
     const bool photo = st::get(st::kPhotoMode) != 0;
     struct Item { int icons[2]; const char* label; const char* value; };
-    const Item items[2] = {
+    const Item items[3] = {
         {{bd::kLeft, bd::kRight}, "Controls:", kNames[pre]},
         {{bd::kSquare, -100}, "Photo mode:", photo ? "On" : "Off"},
+        {{bd::kCross, -100}, "Edit", ""},
     };
-    const int n_items = 2;
+    const int n_items = pre == kCustom ? 3 : 2;
     auto pass = [&](bool draw_it, float x) {
         for (int n = 0; n < n_items; ++n) {
             const Item& it = items[n];
@@ -553,13 +732,70 @@ void draw_ctl_row(ui::Canvas& c) {
                 x += w + gap;
             }
             x += (draw_it ? text(c, x, y, it.label, tpx, kSelected, 0) : text_width(it.label, tpx)) + gap;
-            x += (draw_it ? text(c, x, y, it.value, tpx, kGold, 0) : text_width(it.value, tpx)) + between;
+            if (*it.value) x += draw_it ? text(c, x, y, it.value, tpx, kGold, 0) : text_width(it.value, tpx);
+            x += between;
         }
         return x - between;
     };
     const float w = pass(false, 0.0f);
     pass(true, (float(c.w) - w) * 0.5f);
-    text(c, float(c.w) * 0.5f, y + 24 * k, kNotes[pre], 13 * k, kDim, 1);
+    text(c, float(c.w) * 0.5f, y + 22 * k, kNotes[pre], 13 * k, kDim, 1);
+}
+
+// Custom's editor: a panel over the diagram, the actions with the buttons they are on and the extras
+void draw_editor(ui::Canvas& c) {
+    using namespace ui;
+    namespace bd = bindings;
+    const float k = float(c.h) / 720.0f;
+    const int set = bd::icon_set();
+    const Layout l = layout_of(kCustom);
+    const int row = g_ed_row, game = std::clamp(g_game.load(), 1, 2) - 1;
+    const bool capture = g_ed_capture;
+    fill(c, 0, 0, float(c.w), float(c.h), Rgba{0, 0, 0, 0.45f});
+    const float cx = float(c.w) * 0.5f, row_h = 36 * k;
+    const float x0 = cx - 330 * k, x1 = cx + 330 * k, y0 = 70 * k, y1 = y0 + (118 + kEdRows * 36 + 60) * k;
+    panel(c, x0, y0, x1, y1, 0.95f);
+    text(c, cx, y0 + 40 * k, "Custom controls", 30 * k, kTitle, 1);
+    rule(c, x0 + 50 * k, x1 - 50 * k, y0 + 68 * k);
+    static const char* const kStick[3] = {"Roll", "Camera", "Southpaw"};
+    const float name_x = x0 + 60 * k, val_x = x1 - 150 * k;
+    for (int r = 0; r < kEdRows; ++r) {
+        const float y = y0 + (100 + 36 * r) * k + (r >= kRemapCount ? 10 * k : 0.0f);
+        const bool sel = r == row;
+        if (sel) fill(c, x0 + 26 * k, y - row_h * 0.45f, x1 - 26 * k, y + row_h * 0.45f, Rgba{0.86f, 0.68f, 0.34f, 0.12f});
+        const TextStyle ts = sel ? kSelected : kItem;
+        if (r < kRemapCount) {
+            const bool moved = l.on[r] != r;
+            text(c, name_x, y, kActionNames[game][r], 21 * k, moved && !sel ? kGold : ts, 0);
+            if (capture && sel) text(c, val_x, y, "Press a button", 16 * k, kSelected, 1);
+            else action_icon(c, val_x, y, 30 * k, kRemap[l.on[r]].action, set, 1.0f, true);
+            continue;
+        }
+        const char* name = r == kEdStick ? "Right stick" : r == kEdRage ? "Rage on R3" : r == kEdBack ? "Circle goes back"
+                         : r == kEdPause ? "Start pauses" : "Reset to Classic";
+        text(c, name_x, y, name, 21 * k, ts, 0);
+        char v[40] = "";
+        if (r == kEdStick) std::snprintf(v, sizeof v, "<  %s  >", kStick[l.stick]);
+        else if (r == kEdRage) std::snprintf(v, sizeof v, "<  %s  >", l.rage_r3 ? "On" : "Off");
+        else if (r == kEdBack) std::snprintf(v, sizeof v, "<  %s  >", l.circle_back ? "On" : "Off");
+        else if (r == kEdPause) std::snprintf(v, sizeof v, "<  %s  >", l.start_pause ? "On" : "Off");
+        if (*v) text(c, val_x, y, v, 20 * k, sel ? kSelected : kGold, 1);
+    }
+    // the hints
+    const float hy = y1 - 34 * k, ih = 26 * k;
+    float x = x0 + 60 * k;
+    auto hint = [&](int action, const char* what) {
+        const float w = action_icon_width(action, set, ih, true);
+        action_icon(c, x + w * 0.5f, hy, ih, action, set, 1.0f, true);
+        x += w + 8 * k;
+        x += text(c, x, hy, what, 16 * k, kTitle, 0) + 26 * k;
+    };
+    if (capture) {
+        hint(bd::kStart, "Cancel");
+    } else {
+        hint(bd::kCross, row < kRemapCount ? "Pick its button" : row == kEdReset ? "Reset" : "Change");
+        hint(bd::kCircle, "Done");
+    }
 }
 }  // namespace
 
@@ -568,7 +804,8 @@ bool overlay_wanted() { return (g_photo == kFlying && g_help) || ctl_screen_up()
 void draw(ui::Canvas& c) {
     if (!overlay_wanted()) return;
     if (ctl_screen_up() && g_photo == kOff) {
-        draw_ctl_row(c);
+        if (g_ed_open) draw_editor(c);
+        else draw_ctl_row(c);
         return;
     }
     using namespace ui;

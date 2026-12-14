@@ -750,7 +750,7 @@ struct PcLabel {
     u8* classic = nullptr;          // the movie's own text and length
     u32 classic_len = 0;
     int kind = -1;                  // pc_camera::Label (-1: not a label of the diagram)
-    PcLabelAlt alt[4];
+    PcLabelAlt alt[10];
     int n_alt = 0;
 };
 std::unordered_map<const u8*, PcLabel> g_pc_labels;   // by the text's p3 record
@@ -791,6 +791,12 @@ int label_kind(const std::string& t) {
     if (t == "Block|") return pc::kLabelL1;
     if (t == "Pause|") return pc::kLabelSelect;
     if (t == "Menus|") return pc::kLabelStart;
+    if (t == "Heavy Attack|") return pc::kLabelTriangle;
+    if (t == "Grab|") return pc::kLabelCircle;
+    if (t == "Jump|") return pc::kLabelCross;
+    if (t == "Normal Attack|") return pc::kLabelSquare;
+    if (t == "Action / Interact|") return pc::kLabelR1;
+    if (t == "Use Magic|") return pc::kLabelL2;
     return -1;
 }
 }  // namespace
@@ -817,7 +823,7 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
     }
     PcLabel& l = it->second;
     if (l.kind < 0) return;
-    if (l.kind == pc::kLabelRightStick) pc::note_controller_screen();
+    if (l.kind == pc::kLabelRightStick) pc::note_controller_screen(1);
     const char* want = pc::diagram_label(pc::Label(l.kind), false);
     u8* code = l.classic;
     u32 len = l.classic_len;
@@ -825,7 +831,7 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
         PcLabelAlt* alt = nullptr;
         for (int a = 0; a < l.n_alt; ++a)
             if (std::strcmp(l.alt[a].text, want) == 0) alt = &l.alt[a];
-        if (!alt && l.n_alt < 4) {
+        if (!alt && l.n_alt < 10) {
             // (a lasting block in the 32-bit space: the movie keeps a 32-bit pointer to the text; zeroed, then
             // filled; one per label and text the movies ever show)
             auto* b = static_cast<FlpBind*>(arena::alloc_block(sizeof(FlpBind), 16));
@@ -834,7 +840,8 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
             wp(e + 0x18, l.classic);
             *reinterpret_cast<be<u32>*>(e + 0x14) = l.classic_len;
             // (the labels left of the controller end at their lines: a longer text keeps that end)
-            const bool right = l.kind == pc::kLabelL1 || l.kind == pc::kLabelLeftStick || l.kind == pc::kLabelSelect;
+            const bool right = l.kind == pc::kLabelL1 || l.kind == pc::kLabelL2 || l.kind == pc::kLabelLeftStick ||
+                               l.kind == pc::kLabelSelect;
             if (right) flp_bind_right(b, flp);
             else flp_bind(b, flp);
             alt = &l.alt[l.n_alt++];
@@ -842,11 +849,17 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
             alt->code = rp(e + 0x18);
             alt->len = ru32(e + 0x14);
             // highlighted: the style record's colour (bit 2: b g r a after the font's 4 bytes, as flash_text_update
-            // reads them) set to the highlight
-            if (u8* c = alt->code; c[0] & 4) {
-                u8* bgr = c + 1 + (c[0] & 8 ? 4 : 0);
-                bgr[0] = pc::kHighlight[2], bgr[1] = pc::kHighlight[1], bgr[2] = pc::kHighlight[0];
+            // reads them) set to the highlight; a record without a colour of its own gets one (the bytes after the
+            // font's moved up; the bind's code has room)
+            u8* c = alt->code;
+            const u32 at = 1 + (c[0] & 8 ? 4 : 0);
+            if (!(c[0] & 4) && alt->len + 4 <= sizeof b->code) {
+                std::memmove(c + at + 4, c + at, alt->len - at);
+                c[0] = u8(c[0] | 4);
+                c[at + 3] = 0xff;
+                alt->len += 4;
             }
+            if (c[0] & 4) c[at] = pc::kHighlight[2], c[at + 1] = pc::kHighlight[1], c[at + 2] = pc::kHighlight[0];
         }
         if (alt) code = alt->code, len = alt->len;
     }

@@ -31,7 +31,10 @@ enum Key {
     kCameraDistance,  // the gameplay camera's distance from the point it looks at, percent: 100 the game's (80..130)
     kPhotoMode,       // 1: an R3 tap (or F2) in play stops the world for a free camera with the HUD hidden, 0 off
     kControlPreset,   // the controller preset (platform/pc_camera.h): 0 Classic (the original PS2 controls), 1 Classic+, 2 Modern,
-                      // 3 Southpaw. In the file by name: ControlPreset=Classic|ClassicPlus|Modern|Southpaw
+                      // 3 Southpaw, 4 Custom. In the file by name: ControlPreset=Classic|ClassicPlus|Modern|Southpaw|Custom
+    kCustomButtons,   // the Custom preset's buttons: 3 bits an action (pc_camera.h kRemap order), the button it is on
+    kCustomFlags,     // the Custom preset's extras: bits 0-1 the right stick (0 roll, 1 camera, 2 Southpaw), 2 Rage on R3,
+                      // 3 Circle goes back, 4 Start pauses, 7 set up (copied from the preset it was entered from)
     kKeyCount
 };
 
