@@ -1,3 +1,4 @@
+#include "controls.hpp"
 #include "embedded_assets.hpp"
 #include "game_copy.hpp"
 #include "game_settings.hpp"
@@ -6,6 +7,7 @@
 #include "steam.hpp"
 #include "steam_art.hpp"
 #include "theme.hpp"
+#include "updater.hpp"
 
 #include <atomic>
 #include <cassert>
@@ -894,6 +896,139 @@ void test_proton_posix_spawn_launch() {
 #endif
 }
 
+void test_controls_bindings_roundtrip() {
+    TempDir td("controls");
+    fs::path game_dir = td.path / "game";
+    fs::create_directories(game_dir);
+
+    // Defaults match upstream src/platform/input_bindings.cpp
+    auto def = gowc::load_controls_config(game_dir);
+    CHECK(def.menu_key == 0x70);  // VK_F1
+    CHECK(def.bindings[0].key[0] == 0x20 && def.bindings[0].key[1] == 'K' && def.bindings[0].pad == gowc::PadInput::A);
+
+    // Token roundtrip including syntax-escaped keys (';' -> "#186")
+    CHECK(gowc::vk_from_token("Space") == 0x20);
+    CHECK(gowc::vk_from_token("F12") == 0x7B);
+    CHECK(gowc::vk_ini_token(0xBA) == "#186");
+    CHECK(gowc::vk_from_token("#186") == 0xBA);
+    CHECK(gowc::vk_ini_token(0) == "-");
+
+    // Pre-existing settings.ini with graphics settings & comments
+    std::string initial = "; keep comment\r\nFullscreen=1\r\nUpscaler=FSR\r\n";
+    gowc::atomic_write_bytes(game_dir / "settings.ini", initial.data(), initial.size());
+
+    gowc::ControlBinding custom{{'F', 0xA0}, gowc::PadInput::X};
+    CHECK(gowc::save_control_binding_patch(game_dir, gowc::ControlAction::Cross, custom));
+    CHECK(gowc::save_controls_menu_key_patch(game_dir, 0x72));  // VK_F3
+
+    auto reloaded = gowc::load_controls_config(game_dir);
+    CHECK(reloaded.menu_key == 0x72);
+    CHECK(reloaded.bindings[0].key[0] == 'F');
+    CHECK(reloaded.bindings[0].key[1] == 0xA0);
+    CHECK(reloaded.bindings[0].pad == gowc::PadInput::X);
+
+    // Graphics settings & comments untouched!
+    auto gs = gowc::load_game_settings(game_dir);
+    CHECK(gs.fullscreen);
+    CHECK(gs.upscaler == 2);
+
+    gowc::ControlsConfig reset_cfg;
+    CHECK(gowc::reset_controls_to_defaults(game_dir, reset_cfg));
+    auto after_reset = gowc::load_controls_config(game_dir);
+    CHECK(after_reset.menu_key == 0x70);
+    CHECK(after_reset.bindings[0].key[0] == 0x20 && after_reset.bindings[0].pad == gowc::PadInput::A);
+    CHECK(gowc::load_game_settings(game_dir).fullscreen);
+}
+
+void test_updater_version_json_and_zip() {
+    CHECK(gowc::updater::is_newer_version("v0.1.6", "0.1.5"));
+    CHECK(gowc::updater::is_newer_version("v0.1.10", "0.1.9"));
+    CHECK(!gowc::updater::is_newer_version("v0.1.5", "0.1.5"));
+    CHECK(!gowc::updater::is_newer_version("v0.1.4", "0.1.5"));
+
+    CHECK(gowc::updater::is_safe_zip_rel_path("gow1.exe"));
+    CHECK(gowc::updater::is_safe_zip_rel_path("licenses/MIT.txt"));
+    CHECK(!gowc::updater::is_safe_zip_rel_path("../evil.exe"));
+    CHECK(!gowc::updater::is_safe_zip_rel_path("/etc/passwd"));
+    CHECK(!gowc::updater::is_safe_zip_rel_path("C:\\evil.exe"));
+
+    std::string release_json = R"({
+      "tag_name": "v0.1.6",
+      "html_url": "https://github.com/Supermedo/gowc-pc/releases/tag/v0.1.6",
+      "assets": [
+        {
+          "name": "GOWC-PC-v0.1.6.zip",
+          "browser_download_url": "https://example.invalid/GOWC-PC-v0.1.6.zip",
+          "size": 12345,
+          "digest": "sha256:AABBCCDD"
+        },
+        {
+          "name": "God_of_War_Collection_Launcher-0.1.6-win64.exe",
+          "browser_download_url": "https://example.invalid/launcher.exe",
+          "size": 6789,
+          "digest": "sha256:11223344"
+        }
+      ]
+    })";
+    auto rel = gowc::updater::parse_github_release_json(release_json, "0.1.5");
+    CHECK(rel.has_value());
+    CHECK(rel->version == "0.1.6");
+    CHECK(rel->game_zip.size == 12345);
+    CHECK(rel->game_zip.sha256 == "aabbccdd");
+    CHECK(rel->launcher_exe.has_value());
+    CHECK(rel->launcher_exe->size == 6789);
+    CHECK(rel->launcher_exe->sha256 == "11223344");
+    CHECK(!gowc::updater::parse_github_release_json(release_json, "0.1.6").has_value());
+
+    // Build a minimal stored ZIP archive containing GOWC-PC/gow1.exe + protected GOWC-PC/gowc.ini
+    auto make_zip = [](const std::vector<std::pair<std::string, std::string>>& items, bool corrupt_crc) {
+        std::string z, cd;
+        auto put16 = [](std::string& s, uint16_t v) {
+            s.push_back(char(v & 0xFF)); s.push_back(char((v >> 8) & 0xFF));
+        };
+        auto put32 = [](std::string& s, uint32_t v) {
+            for (int i = 0; i < 4; ++i) s.push_back(char((v >> (i * 8)) & 0xFF));
+        };
+        for (const auto& [name, data] : items) {
+            uint32_t loff = static_cast<uint32_t>(z.size());
+            uint32_t crc = gowc::updater::crc32_ieee(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+            if (corrupt_crc) crc ^= 0xFFFFFFFFu;
+            put32(z, 0x04034b50u); put16(z, 20); put16(z, 0); put16(z, 0); put16(z, 0); put16(z, 0);
+            put32(z, crc); put32(z, static_cast<uint32_t>(data.size())); put32(z, static_cast<uint32_t>(data.size()));
+            put16(z, static_cast<uint16_t>(name.size())); put16(z, 0);
+            z += name; z += data;
+
+            put32(cd, 0x02014b50u); put16(cd, 20); put16(cd, 20); put16(cd, 0); put16(cd, 0); put16(cd, 0); put16(cd, 0);
+            put32(cd, crc); put32(cd, static_cast<uint32_t>(data.size())); put32(cd, static_cast<uint32_t>(data.size()));
+            put16(cd, static_cast<uint16_t>(name.size())); put16(cd, 0); put16(cd, 0); put16(cd, 0); put16(cd, 0);
+            put32(cd, 0); put32(cd, loff);
+            cd += name;
+        }
+        uint32_t cd_off = static_cast<uint32_t>(z.size());
+        z += cd;
+        put32(z, 0x06054b50u); put16(z, 0); put16(z, 0);
+        put16(z, static_cast<uint16_t>(items.size())); put16(z, static_cast<uint16_t>(items.size()));
+        put32(z, static_cast<uint32_t>(cd.size())); put32(z, cd_off); put16(z, 0);
+        return z;
+    };
+
+    std::string good_zip = make_zip({
+        {"GOWC-PC/gow1.exe", "MZ_FAKE_EXE"},
+        {"GOWC-PC/gowc.ini", "should_be_skipped"},
+        {"GOWC-PC/userdata/save.bin", "should_be_skipped"},
+    }, false);
+    std::vector<gowc::updater::ZipFileEntry> files;
+    std::string err;
+    CHECK(gowc::updater::unzip_release_archive(good_zip, files, err));
+    CHECK(files.size() == 1);
+    CHECK(files[0].rel_path == "gow1.exe");
+    CHECK(files[0].data == "MZ_FAKE_EXE");
+
+    std::string bad_zip = make_zip({{"GOWC-PC/gow1.exe", "MZ_FAKE_EXE"}}, true);
+    CHECK(!gowc::updater::unzip_release_archive(bad_zip, files, err));
+    CHECK(err.find("CRC32") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -913,6 +1048,8 @@ int main() {
     RUN_TEST(test_steam_appimage_upgrade_dedup);
     RUN_TEST(test_steam_self_launcher_shortcut);
     RUN_TEST(test_proton_posix_spawn_launch);
+    RUN_TEST(test_controls_bindings_roundtrip);
+    RUN_TEST(test_updater_version_json_and_zip);
 
     std::cout << "Summary: " << (g_tests_run - g_tests_failed) << "/" << g_tests_run << " passed.\n";
     return g_tests_failed == 0 ? 0 : 1;

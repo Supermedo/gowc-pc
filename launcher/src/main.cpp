@@ -47,7 +47,7 @@ void print_help() {
         "  --add-steam <mode>        Add Steam shortcuts (separate | launcher | appimage | self)\n"
         "  --smoke-test-gui          Render one GUI frame and exit 0\n"
         "  --screenshot <path>       Save rendered GUI frame to PNG\n"
-        "  --screen <name>           Start on screen (main | onboarding | options | settings)\n"
+        "  --screen <name>           Start on screen (main | onboarding | options | settings | controls)\n"
         "  --size <WxH>              Initial window size (e.g. 960x600 or 3440x1440)\n"
         "  --demo-ready              Render Main Menu with enabled launch items\n"
         "  -h, --help                Show this help text\n",
@@ -221,6 +221,7 @@ int main(int argc, char* argv[]) {
             else if (s == "onboarding-proton") initial_screen = gowc::Screen::OnboardingProton;
             else if (s == "options") initial_screen = gowc::Screen::Options;
             else if (s == "settings") initial_screen = gowc::Screen::GameSettings;
+            else if (s == "controls") initial_screen = gowc::Screen::Controls;
         } else if (a == "--launch") {
             if (i + 1 < argc && argv[i + 1][0] != '-') launch_target = argv[++i];
             else launch_target = "gamesel";

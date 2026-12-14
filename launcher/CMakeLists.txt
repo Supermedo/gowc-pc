@@ -81,6 +81,7 @@ endif()
 # Core Library (Zero SDL2 / SDL2_ttf / SDL2_image dependency!)
 # ---------------------------------------------------------------------------
 add_library(gowc_core STATIC
+    src/controls.cpp
     src/paths.cpp
     src/game_copy.cpp
     src/game_settings.cpp
@@ -88,6 +89,7 @@ add_library(gowc_core STATIC
     src/steam.cpp
     src/steam_art.cpp
     src/theme.cpp
+    src/updater.cpp
     src/embedded_assets.S
     third_party/fpng.cpp
 )
@@ -116,7 +118,7 @@ set_source_files_properties(third_party/fpng.cpp PROPERTIES
 target_link_libraries(gowc_core PUBLIC Threads::Threads)
 if(MINGW)
     target_compile_definitions(gowc_core PUBLIC UNICODE _UNICODE)
-    target_link_libraries(gowc_core PUBLIC comdlg32 shell32 ole32 uuid advapi32)
+    target_link_libraries(gowc_core PUBLIC comdlg32 shell32 ole32 uuid advapi32 winhttp bcrypt)
 elseif(UNIX)
     target_link_libraries(gowc_core PUBLIC m)
 endif()
@@ -129,11 +131,13 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     # Keep -O3 on pixel/artwork hot paths (theme.cpp, steam_art.cpp, fpng.cpp);
     # use -Os on syscall-bound I/O modules for leaner binary & AppImage size.
     set_source_files_properties(
+        src/controls.cpp
         src/paths.cpp
         src/game_copy.cpp
         src/game_settings.cpp
         src/proton.cpp
         src/steam.cpp
+        src/updater.cpp
         PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>"
     )
 endif()

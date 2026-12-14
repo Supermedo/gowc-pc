@@ -1,11 +1,13 @@
 #pragma once
 
+#include "controls.hpp"
 #include "game_copy.hpp"
 #include "game_settings.hpp"
 #include "paths.hpp"
 #include "proton.hpp"
 #include "steam.hpp"
 #include "theme.hpp"
+#include "updater.hpp"
 
 #include <SDL.h>
 
@@ -32,6 +34,7 @@ enum class Screen {
     OnboardingProton,
     Options,
     GameSettings,
+    Controls,
 };
 
 struct GuiOptions {
@@ -122,10 +125,19 @@ private:
     void on_add_to_steam();
     void on_open_game_folder();
     void on_open_game_settings();
+    void on_open_controls();
+    void on_install_update();
     void step_game_setting(const std::string& row_id, int delta);
     void on_reset_game_settings();
+    void on_reset_controls();
+    void begin_control_capture(int row_idx, int slot);
+    void apply_captured_vk(uint16_t vk);
+    void apply_captured_pad(PadInput pad);
+    void clear_focused_control_slot();
     void ensure_settings_focus_visible();
     void sync_focus_to_settings_scroll();
+    void ensure_controls_focus_visible();
+    void sync_focus_to_controls_scroll();
     void cycle_runner(int delta);
     void cycle_steam_mode(int delta);
     void cycle_steam_user(int delta);
@@ -139,6 +151,7 @@ private:
     void paint_onboarding_proton(CanvasView dst, const LayoutMetrics& L);
     void paint_options(CanvasView dst, const LayoutMetrics& L);
     void paint_game_settings(CanvasView dst, const LayoutMetrics& L);
+    void paint_controls(CanvasView dst, const LayoutMetrics& L);
     void paint_footer(CanvasView dst, const LayoutMetrics& L);
 
     bool requires_compat_layer() const;
@@ -220,6 +233,19 @@ private:
     float scrollbar_grab_offset_ = 0.0f;
     std::string settings_status_;
     bool settings_status_is_error_ = false;
+
+    ControlsConfig controls_;
+    int controls_scroll_ = 0;
+    int controls_slot_ = 0;  // 0 = Key 1, 1 = Key 2, 2 = Controller
+    RectF controls_scrollbar_rect_{};
+    bool dragging_controls_scrollbar_ = false;
+    bool capturing_bind_ = false;
+    int capture_row_idx_ = -1;
+    int capture_slot_ = 0;
+    std::string controls_status_;
+    bool controls_status_is_error_ = false;
+
+    std::string available_update_version_;
 
     std::vector<HitBox> hitboxes_;
     int last_axis_y_ = 0;

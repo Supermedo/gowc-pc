@@ -718,6 +718,8 @@ constexpr const char* kGameSettingRowIds[] = {
 };
 constexpr int kGameSettingCount = static_cast<int>(std::size(kGameSettingRowIds));
 constexpr int kGameSettingsVisible = 7;
+constexpr int kControlRowCount = kControlActionCount + 1;  // 24 Bind.* actions + ControlsKey
+constexpr int kControlsVisible = 7;
 
 int game_setting_row_index(const std::string& row_id) {
     for (int i = 0; i < kGameSettingCount; ++i) {
@@ -726,27 +728,148 @@ int game_setting_row_index(const std::string& row_id) {
     return -1;
 }
 
+std::string control_row_id(int idx) {
+    if (idx == kControlActionCount) return "ctrl_menu_key";
+    return "ctrl_" + std::to_string(idx);
+}
+
+int control_row_index(const std::string& row_id) {
+    if (row_id == "ctrl_menu_key") return kControlActionCount;
+    if (row_id.rfind("ctrl_", 0) == 0 && row_id.size() > 5) {
+        const char* p = row_id.c_str() + 5;
+        char* end = nullptr;
+        long v = std::strtol(p, &end, 10);
+        if (end && *end == '\0' && v >= 0 && v < kControlActionCount) return static_cast<int>(v);
+    }
+    return -1;
+}
+
+uint16_t sdl_keycode_to_vk(SDL_Keycode k) {
+    if (k >= SDLK_a && k <= SDLK_z) return static_cast<uint16_t>('A' + (k - SDLK_a));
+    if (k >= SDLK_0 && k <= SDLK_9) return static_cast<uint16_t>('0' + (k - SDLK_0));
+    if (k >= SDLK_F1 && k <= SDLK_F12) return static_cast<uint16_t>(0x70 + (k - SDLK_F1));
+    if (k >= SDLK_F13 && k <= SDLK_F24) return static_cast<uint16_t>(0x7C + (k - SDLK_F13));
+    if (k >= SDLK_KP_1 && k <= SDLK_KP_9) return static_cast<uint16_t>(0x61 + (k - SDLK_KP_1));
+    switch (k) {
+        case SDLK_KP_0:        return 0x60;
+        case SDLK_KP_MULTIPLY: return 0x6A;
+        case SDLK_KP_PLUS:     return 0x6B;
+        case SDLK_KP_MINUS:    return 0x6D;
+        case SDLK_KP_PERIOD:   return 0x6E;
+        case SDLK_KP_DIVIDE:   return 0x6F;
+        case SDLK_SPACE:       return 0x20;
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER:    return 0x0D;
+        case SDLK_BACKSPACE:   return 0x08;
+        case SDLK_TAB:         return 0x09;
+        case SDLK_UP:          return 0x26;
+        case SDLK_DOWN:        return 0x28;
+        case SDLK_LEFT:        return 0x25;
+        case SDLK_RIGHT:       return 0x27;
+        case SDLK_LSHIFT:      return 0xA0;
+        case SDLK_RSHIFT:      return 0xA1;
+        case SDLK_LCTRL:       return 0xA2;
+        case SDLK_RCTRL:       return 0xA3;
+        case SDLK_LALT:        return 0xA4;
+        case SDLK_RALT:        return 0xA5;
+        case SDLK_CAPSLOCK:    return 0x14;
+        case SDLK_INSERT:      return 0x2D;
+        case SDLK_DELETE:      return 0x2E;
+        case SDLK_HOME:        return 0x24;
+        case SDLK_END:         return 0x23;
+        case SDLK_PAGEUP:      return 0x21;
+        case SDLK_PAGEDOWN:    return 0x22;
+        case SDLK_SEMICOLON:   return 0xBA;
+        case SDLK_EQUALS:      return 0xBB;
+        case SDLK_COMMA:       return 0xBC;
+        case SDLK_MINUS:       return 0xBD;
+        case SDLK_PERIOD:      return 0xBE;
+        case SDLK_SLASH:       return 0xBF;
+        case SDLK_BACKQUOTE:   return 0xC0;
+        case SDLK_LEFTBRACKET: return 0xDB;
+        case SDLK_BACKSLASH:   return 0xDC;
+        case SDLK_RIGHTBRACKET:return 0xDD;
+        case SDLK_QUOTE:       return 0xDE;
+        default:               return 0;
+    }
+}
+
+PadInput sdl_button_to_pad_input(Uint8 btn) {
+    switch (btn) {
+        case SDL_CONTROLLER_BUTTON_A:             return PadInput::A;
+        case SDL_CONTROLLER_BUTTON_B:             return PadInput::B;
+        case SDL_CONTROLLER_BUTTON_X:             return PadInput::X;
+        case SDL_CONTROLLER_BUTTON_Y:             return PadInput::Y;
+        case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:  return PadInput::LB;
+        case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return PadInput::RB;
+        case SDL_CONTROLLER_BUTTON_LEFTSTICK:     return PadInput::LS;
+        case SDL_CONTROLLER_BUTTON_RIGHTSTICK:    return PadInput::RS;
+        case SDL_CONTROLLER_BUTTON_START:         return PadInput::Menu;
+        case SDL_CONTROLLER_BUTTON_BACK:          return PadInput::View;
+        case SDL_CONTROLLER_BUTTON_DPAD_UP:       return PadInput::Up;
+        case SDL_CONTROLLER_BUTTON_DPAD_DOWN:     return PadInput::Down;
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT:     return PadInput::Left;
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:    return PadInput::Right;
+        default:                                  return PadInput::None;
+    }
+}
+
+PadInput sdl_axis_to_pad_input(Uint8 axis, Sint16 value) {
+    constexpr int kAxisCaptureThresh = 20000;
+    if (axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT && value > kAxisCaptureThresh) return PadInput::LT;
+    if (axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT && value > kAxisCaptureThresh) return PadInput::RT;
+    if (axis == SDL_CONTROLLER_AXIS_LEFTY) {
+        if (value < -kAxisCaptureThresh) return PadInput::LsUp;
+        if (value > kAxisCaptureThresh) return PadInput::LsDown;
+    }
+    if (axis == SDL_CONTROLLER_AXIS_LEFTX) {
+        if (value < -kAxisCaptureThresh) return PadInput::LsLeft;
+        if (value > kAxisCaptureThresh) return PadInput::LsRight;
+    }
+    if (axis == SDL_CONTROLLER_AXIS_RIGHTY) {
+        if (value < -kAxisCaptureThresh) return PadInput::RsUp;
+        if (value > kAxisCaptureThresh) return PadInput::RsDown;
+    }
+    if (axis == SDL_CONTROLLER_AXIS_RIGHTX) {
+        if (value < -kAxisCaptureThresh) return PadInput::RsLeft;
+        if (value > kAxisCaptureThresh) return PadInput::RsRight;
+    }
+    return PadInput::None;
+}
+
 }  // namespace
 
 void LauncherUI::set_screen(Screen s) {
     Screen prev = screen_;
     screen_ = s;
     hover_hit_id_.clear();
+    capturing_bind_ = false;
+    capture_row_idx_ = -1;
+    dragging_scrollbar_ = false;
+    dragging_controls_scrollbar_ = false;
+
     if (s == Screen::Options || s == Screen::GameSettings) {
         game_settings_ = load_game_settings(paths_.game_dir);
         upscaler_avail_ = detect_upscaler_availability(paths_.game_dir);
     }
+    if (s == Screen::Options || s == Screen::Controls) {
+        controls_ = load_controls_config(paths_.game_dir);
+    }
     if (s == Screen::GameSettings) {
         settings_scroll_ = 0;
-        dragging_scrollbar_ = false;
         settings_status_.clear();
         settings_status_is_error_ = false;
-    } else {
-        dragging_scrollbar_ = false;
+    } else if (s == Screen::Controls) {
+        controls_scroll_ = 0;
+        controls_slot_ = 0;
+        controls_status_.clear();
+        controls_status_is_error_ = false;
     }
     auto rows = focusable_rows();
     if (s == Screen::Options && prev == Screen::GameSettings) {
         focus_id_ = "opt_game_settings";
+    } else if (s == Screen::Options && prev == Screen::Controls) {
+        focus_id_ = "opt_controls";
     } else {
         focus_id_ = rows.empty() ? "" : rows.front();
     }
@@ -755,7 +878,9 @@ void LauncherUI::set_screen(Screen s) {
 
 std::vector<std::string> LauncherUI::focusable_rows() const {
     if (screen_ == Screen::Main) {
-        return {"play_gow1", "play_gow2", "open_options"};
+        std::vector<std::string> rows = {"play_gow1", "play_gow2", "play_gamesel", "open_options"};
+        if (!available_update_version_.empty()) rows.push_back("update_now");
+        return rows;
     }
     if (screen_ == Screen::Onboarding) {
         return {"onb_choose_folder", "onb_choose_iso", "onb_options"};
@@ -771,6 +896,14 @@ std::vector<std::string> LauncherUI::focusable_rows() const {
         rows.emplace_back("gs_back");
         return rows;
     }
+    if (screen_ == Screen::Controls) {
+        std::vector<std::string> rows;
+        rows.reserve(kControlRowCount + 2);
+        for (int i = 0; i < kControlRowCount; ++i) rows.push_back(control_row_id(i));
+        rows.emplace_back("ctrl_reset");
+        rows.emplace_back("ctrl_back");
+        return rows;
+    }
     std::vector<std::string> rows = {"opt_game_copy"};
     if (requires_compat_layer()) rows.push_back("opt_proton");
     if (supports_steam_shortcuts()) {
@@ -779,6 +912,7 @@ std::vector<std::string> LauncherUI::focusable_rows() const {
     }
     rows.push_back("opt_game_folder");
     rows.push_back("opt_game_settings");
+    rows.push_back("opt_controls");
     rows.push_back("opt_back");
     return rows;
 }
@@ -804,6 +938,29 @@ void LauncherUI::sync_focus_to_settings_scroll() {
     else if (idx > last) focus_id_ = kGameSettingRowIds[last];
 }
 
+void LauncherUI::ensure_controls_focus_visible() {
+    if (screen_ != Screen::Controls) return;
+    int idx = control_row_index(focus_id_);
+    if (idx < 0) return;
+    if (idx < controls_scroll_) controls_scroll_ = idx;
+    else if (idx >= controls_scroll_ + kControlsVisible) {
+        controls_scroll_ = idx - kControlsVisible + 1;
+    }
+    controls_scroll_ = std::clamp(controls_scroll_, 0, std::max(0, kControlRowCount - kControlsVisible));
+    if (idx == kControlActionCount) controls_slot_ = 0;
+}
+
+void LauncherUI::sync_focus_to_controls_scroll() {
+    if (screen_ != Screen::Controls) return;
+    int idx = control_row_index(focus_id_);
+    if (idx < 0) return;
+    const int first = std::clamp(controls_scroll_, 0, std::max(0, kControlRowCount - kControlsVisible));
+    const int last = std::min(kControlRowCount - 1, first + kControlsVisible - 1);
+    if (idx < first) focus_id_ = control_row_id(first);
+    else if (idx > last) focus_id_ = control_row_id(last);
+    if (control_row_index(focus_id_) == kControlActionCount) controls_slot_ = 0;
+}
+
 void LauncherUI::move_focus(int delta) {
     auto rows = focusable_rows();
     if (rows.empty()) return;
@@ -814,6 +971,7 @@ void LauncherUI::move_focus(int delta) {
     idx = (idx + delta + int(rows.size())) % int(rows.size());
     focus_id_ = rows[size_t(idx)];
     ensure_settings_focus_visible();
+    ensure_controls_focus_visible();
     dirty_ = true;
 }
 
@@ -839,12 +997,18 @@ void LauncherUI::handle_nav(const std::string& action, const std::string& mode) 
             if (game_setting_row_index(focus_id_) >= 0) {
                 step_game_setting(focus_id_, dir);
             }
+        } else if (screen_ == Screen::Controls) {
+            int ridx = control_row_index(focus_id_);
+            if (ridx >= 0 && ridx < kControlActionCount) {
+                controls_slot_ = (controls_slot_ + dir + 3) % 3;
+                dirty_ = true;
+            }
         }
         return;
     }
 
     if (action == "back") {
-        if (screen_ == Screen::GameSettings) {
+        if (screen_ == Screen::GameSettings || screen_ == Screen::Controls) {
             set_screen(Screen::Options);
         } else if (screen_ == Screen::Options || screen_ == Screen::OnboardingProton) {
             set_screen(Screen::Main);
@@ -857,6 +1021,8 @@ void LauncherUI::handle_nav(const std::string& action, const std::string& mode) 
     if (action == "action_x") {
         if (screen_ == Screen::Main || screen_ == Screen::Onboarding) {
             on_choose_folder();
+        } else if (screen_ == Screen::Controls) {
+            clear_focused_control_slot();
         }
         return;
     }
@@ -867,17 +1033,16 @@ void LauncherUI::handle_nav(const std::string& action, const std::string& mode) 
 
     if (action == "confirm") {
         if (screen_ == Screen::Main) {
-            if (focus_id_ == "play_gow1") {
-                if (can_launch()) on_launch("gow1");
+            auto try_launch = [this](const std::string& target) {
+                if (can_launch()) on_launch(target);
                 else if (!disc_ready()) set_screen(Screen::Onboarding);
                 else if (!runner_ready() && requires_compat_layer()) set_screen(Screen::OnboardingProton);
-            } else if (focus_id_ == "play_gow2") {
-                if (can_launch()) on_launch("gow2");
-                else if (!disc_ready()) set_screen(Screen::Onboarding);
-                else if (!runner_ready() && requires_compat_layer()) set_screen(Screen::OnboardingProton);
-            } else if (focus_id_ == "open_options") {
-                set_screen(Screen::Options);
-            }
+            };
+            if (focus_id_ == "play_gow1") try_launch("gow1");
+            else if (focus_id_ == "play_gow2") try_launch("gow2");
+            else if (focus_id_ == "play_gamesel") try_launch("gamesel");
+            else if (focus_id_ == "open_options") set_screen(Screen::Options);
+            else if (focus_id_ == "update_now") on_install_update();
         } else if (screen_ == Screen::Onboarding) {
             if (focus_id_ == "onb_choose_folder") on_choose_folder();
             else if (focus_id_ == "onb_choose_iso") on_choose_iso();
@@ -900,6 +1065,8 @@ void LauncherUI::handle_nav(const std::string& action, const std::string& mode) 
                 on_open_game_folder();
             } else if (focus_id_ == "opt_game_settings") {
                 on_open_game_settings();
+            } else if (focus_id_ == "opt_controls") {
+                on_open_controls();
             } else if (focus_id_ == "opt_back") {
                 set_screen(Screen::Main);
             }
@@ -910,6 +1077,18 @@ void LauncherUI::handle_nav(const std::string& action, const std::string& mode) 
                 on_reset_game_settings();
             } else if (game_setting_row_index(focus_id_) >= 0) {
                 step_game_setting(focus_id_, 1);
+            }
+        } else if (screen_ == Screen::Controls) {
+            if (focus_id_ == "ctrl_back") {
+                set_screen(Screen::Options);
+            } else if (focus_id_ == "ctrl_reset") {
+                on_reset_controls();
+            } else {
+                int ridx = control_row_index(focus_id_);
+                if (ridx >= 0) {
+                    int slot = (ridx == kControlActionCount) ? 0 : controls_slot_;
+                    begin_control_capture(ridx, slot);
+                }
             }
         }
     }
@@ -1092,6 +1271,136 @@ void LauncherUI::on_open_game_settings() {
     set_screen(Screen::GameSettings);
 }
 
+void LauncherUI::on_open_controls() {
+    set_screen(Screen::Controls);
+}
+
+void LauncherUI::on_install_update() {
+    if (game_is_running() || available_update_version_.empty()) return;
+    modal_open_ = true;
+#ifdef _WIN32
+    void* owner = win32_window_hwnd(window_);
+#else
+    void* owner = nullptr;
+#endif
+    std::string err;
+    bool ok = updater::install(paths_.game_dir, owner, &err);
+    flush_input_events_only();
+    modal_open_ = false;
+    if (!ok && !err.empty() && err != "cancelled") {
+        status_whisper_ = "Update failed: " + err;
+        status_is_error_ = true;
+    }
+    dirty_ = true;
+}
+
+void LauncherUI::begin_control_capture(int row_idx, int slot) {
+    if (row_idx < 0 || row_idx >= kControlRowCount) return;
+    capturing_bind_ = true;
+    capture_row_idx_ = row_idx;
+    capture_slot_ = (row_idx == kControlActionCount) ? 0 : std::clamp(slot, 0, 2);
+    controls_slot_ = capture_slot_;
+    focus_id_ = control_row_id(row_idx);
+    ensure_controls_focus_visible();
+    if (capture_slot_ == 2 && row_idx < kControlActionCount) {
+        controls_status_ = "Press controller input... (Esc cancel, Del clear)";
+    } else {
+        controls_status_ = "Press a key... (Esc cancel, Del clear)";
+    }
+    controls_status_is_error_ = false;
+    dirty_ = true;
+}
+
+void LauncherUI::apply_captured_vk(uint16_t vk) {
+    if (!capturing_bind_ || capture_row_idx_ < 0 || capture_row_idx_ >= kControlRowCount) return;
+    if (capture_row_idx_ == kControlActionCount) {
+        uint16_t eff = vk ? vk : uint16_t(0x70);  // VK_F1 default
+        controls_.menu_key = eff;
+        if (save_controls_menu_key_patch(paths_.game_dir, eff)) {
+            controls_status_ = "Saved ControlsKey to settings.ini";
+            controls_status_is_error_ = false;
+        } else {
+            controls_status_ = "Failed to save settings.ini";
+            controls_status_is_error_ = true;
+        }
+    } else if (capture_slot_ == 0 || capture_slot_ == 1) {
+        auto act = static_cast<ControlAction>(capture_row_idx_);
+        ControlBinding& b = controls_.bindings[static_cast<size_t>(capture_row_idx_)];
+        b.key[capture_slot_] = vk;
+        if (save_control_binding_patch(paths_.game_dir, act, b)) {
+            controls_status_ = "Saved to settings.ini";
+            controls_status_is_error_ = false;
+        } else {
+            controls_status_ = "Failed to save settings.ini";
+            controls_status_is_error_ = true;
+        }
+    }
+    capturing_bind_ = false;
+    capture_row_idx_ = -1;
+    dirty_ = true;
+}
+
+void LauncherUI::apply_captured_pad(PadInput pad) {
+    if (!capturing_bind_ || capture_row_idx_ < 0 || capture_row_idx_ >= kControlActionCount || capture_slot_ != 2) return;
+    auto act = static_cast<ControlAction>(capture_row_idx_);
+    ControlBinding& b = controls_.bindings[static_cast<size_t>(capture_row_idx_)];
+    b.pad = pad;
+    if (save_control_binding_patch(paths_.game_dir, act, b)) {
+        controls_status_ = "Saved to settings.ini";
+        controls_status_is_error_ = false;
+    } else {
+        controls_status_ = "Failed to save settings.ini";
+        controls_status_is_error_ = true;
+    }
+    capturing_bind_ = false;
+    capture_row_idx_ = -1;
+    dirty_ = true;
+}
+
+void LauncherUI::clear_focused_control_slot() {
+    int ridx = control_row_index(focus_id_);
+    if (ridx < 0) return;
+    if (ridx == kControlActionCount) {
+        controls_.menu_key = 0x70;
+        if (save_controls_menu_key_patch(paths_.game_dir, controls_.menu_key)) {
+            controls_status_ = "Reset ControlsKey to F1";
+            controls_status_is_error_ = false;
+        } else {
+            controls_status_ = "Failed to save settings.ini";
+            controls_status_is_error_ = true;
+        }
+    } else {
+        auto act = static_cast<ControlAction>(ridx);
+        ControlBinding& b = controls_.bindings[static_cast<size_t>(ridx)];
+        if (controls_slot_ == 0) b.key[0] = 0;
+        else if (controls_slot_ == 1) b.key[1] = 0;
+        else b.pad = PadInput::None;
+        if (save_control_binding_patch(paths_.game_dir, act, b)) {
+            controls_status_ = "Cleared binding in settings.ini";
+            controls_status_is_error_ = false;
+        } else {
+            controls_status_ = "Failed to save settings.ini";
+            controls_status_is_error_ = true;
+        }
+    }
+    capturing_bind_ = false;
+    capture_row_idx_ = -1;
+    dirty_ = true;
+}
+
+void LauncherUI::on_reset_controls() {
+    if (reset_controls_to_defaults(paths_.game_dir, controls_)) {
+        controls_status_ = "Reset controls to defaults";
+        controls_status_is_error_ = false;
+    } else {
+        controls_status_ = "Failed to save settings.ini";
+        controls_status_is_error_ = true;
+    }
+    capturing_bind_ = false;
+    capture_row_idx_ = -1;
+    dirty_ = true;
+}
+
 void LauncherUI::step_game_setting(const std::string& row_id, int delta) {
     if (row_id == "gs_fullscreen") {
         game_settings_.fullscreen = !game_settings_.fullscreen;
@@ -1240,10 +1549,15 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
     };
 
     std::vector<Item> items = {
-        {"play_gow1", "God of War", 176.0f * s, 28.0f * s, launch_ok, [activate_game]() { activate_game("gow1"); }},
-        {"play_gow2", "God of War II", 238.0f * s, 28.0f * s, launch_ok, [activate_game]() { activate_game("gow2"); }},
-        {"open_options", "Options", 318.0f * s, 24.0f * s, !running_game, [this, running_game]() { if (!running_game) set_screen(Screen::Options); }},
+        {"play_gow1", "God of War", 162.0f * s, 27.0f * s, launch_ok, [activate_game]() { activate_game("gow1"); }},
+        {"play_gow2", "God of War II", 216.0f * s, 27.0f * s, launch_ok, [activate_game]() { activate_game("gow2"); }},
+        {"play_gamesel", "Collection Menu", 270.0f * s, 22.5f * s, launch_ok, [activate_game]() { activate_game("gamesel"); }},
+        {"open_options", "Options", 328.0f * s, 22.5f * s, !running_game, [this, running_game]() { if (!running_game) set_screen(Screen::Options); }},
     };
+    if (!available_update_version_.empty()) {
+        items.push_back({"update_now", "Update to v" + available_update_version_, 382.0f * s, 19.5f * s,
+                         !running_game, [this, running_game]() { if (!running_game) on_install_update(); }});
+    }
 
     for (const auto& it : items) {
         bool is_focused = (focus_id_ == it.id);
@@ -1272,7 +1586,7 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
     }
 
     // Polished animated launch / running status panel or status whisper zone
-    float whisper_y = 408.0f * s;
+    float whisper_y = available_update_version_.empty() ? (418.0f * s) : (442.0f * s);
     const float bar_right = std::min(L.frame_r - 48.0f * s, menu_x + 420.0f * s);
     if (running_game) {
         const uint64_t elapsed_ms = SDL_GetTicks64() - active_game_started_ms_;
@@ -1509,8 +1823,9 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
         hitboxes_.push_back(HitBox{next_id, row_id, cycle_right_x - 16.0f * s, cur_y - 18.0f * s, 32.0f * s, 36.0f * s, can_cycle, [on_cycle]() { on_cycle(1); }});
     };
 
-    float cur_y = 122.0f * s;
-    const float base_step = 54.0f * s;
+    float cur_y = 118.0f * s;
+    const int opt_row_count = static_cast<int>(focusable_rows().size()) - 1;  // exclude opt_back
+    const float base_step = (opt_row_count >= 6 ? 46.0f : 52.0f) * s;
 
     // Row 1: Game Copy
     {
@@ -1619,6 +1934,24 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
                                    cursor_x - 8.0f * s, cur_y - 20.0f * s,
                                    (action_right_x + 10.0f * s) - (cursor_x - 8.0f * s), 40.0f * s, true,
                                    [this]() { on_open_game_settings(); }});
+        cur_y += base_step;
+    }
+
+    // Row 6: Controls (Bind.* + ControlsKey in settings.ini)
+    {
+        bool active = draw_row_hdr("opt_controls", "Controls:", cur_y);
+        RectF cr = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "Configure", 13.0f * s,
+                                        hover_hit_id_ == "opt_configure_controls" || active, active, true, TextAlign::Right);
+        std::string csummary = "In-Game Menu: " + vk_display_name(controls_.menu_key);
+        std::string cdisp = ellipsize_to_width(fonts_, csummary, 14.0f * s,
+                                               std::max(120.0f * s, cr.x - val_x - 18.0f * s), false, false, 0.01f, true);
+        draw_gow_text(dst, fonts_, val_x, cur_y, cdisp, 14.0f * s,
+                      active ? kPaletteSelected : kPaletteOptionValue, TextAlign::Left, false, false, 0.01f, 1.0f,
+                      active ? 0.5f : 0.0f, true);
+        hitboxes_.push_back(HitBox{"opt_configure_controls", "opt_controls",
+                                   cursor_x - 8.0f * s, cur_y - 20.0f * s,
+                                   (action_right_x + 10.0f * s) - (cursor_x - 8.0f * s), 40.0f * s, true,
+                                   [this]() { on_open_controls(); }});
     }
 
     // Return to Main Menu
@@ -1766,6 +2099,121 @@ void LauncherUI::paint_game_settings(CanvasView dst, const LayoutMetrics& L) {
                                [this]() { set_screen(Screen::Options); }});
 }
 
+void LauncherUI::paint_controls(CanvasView dst, const LayoutMetrics& L) {
+    const float s = L.s;
+    draw_content_scrim(dst, 0.46f);
+
+    const float left_pad = L.frame_x + 30.0f * s;
+    const float right_pad = L.frame_r - 30.0f * s;
+    const float cursor_x = L.frame_x + 30.0f * s;
+    const float label_x = L.frame_x + 74.0f * s;
+    const float center_x = (L.frame_x + L.frame_r) * 0.5f;
+
+    const float col1_cx = L.frame_x + 410.0f * s;
+    const float col2_cx = L.frame_x + 560.0f * s;
+    const float col3_cx = L.frame_x + 735.0f * s;
+    const float slot_w = 128.0f * s;
+    const float pad_slot_w = 166.0f * s;
+
+    draw_gow_text(dst, fonts_, center_x, 48.0f * s, "Controls", 32.0f * s, kPaletteTitle,
+                  TextAlign::Center, true, true, 0.08f, 1.0f, 1.0f, false);
+    draw_diamond_rule(dst, left_pad, right_pad, 84.0f * s, true, false, 0.92f);
+
+    // Column headers + status whisper
+    const std::string status_left = controls_status_.empty() ? "settings.ini" : controls_status_;
+    const TextPalette& status_pal = controls_status_.empty()
+                                        ? kPaletteMuted
+                                        : (controls_status_is_error_ ? kPaletteError : kPaletteGold);
+    draw_gow_text(dst, fonts_, label_x, 104.0f * s, status_left, 12.5f * s, status_pal,
+                  TextAlign::Left, false, false, 0.02f, 0.94f, 0.0f, true);
+    draw_gow_text(dst, fonts_, col1_cx, 104.0f * s, "Key 1", 12.0f * s, kPaletteMuted,
+                  TextAlign::Center, true, false, 0.05f, 0.85f, 0.0f, false);
+    draw_gow_text(dst, fonts_, col2_cx, 104.0f * s, "Key 2", 12.0f * s, kPaletteMuted,
+                  TextAlign::Center, true, false, 0.05f, 0.85f, 0.0f, false);
+    draw_gow_text(dst, fonts_, col3_cx, 104.0f * s, "Controller", 12.0f * s, kPaletteMuted,
+                  TextAlign::Center, true, false, 0.05f, 0.85f, 0.0f, false);
+
+    const int first_vis = std::clamp(controls_scroll_, 0, std::max(0, kControlRowCount - kControlsVisible));
+    const int last_vis = std::min(kControlRowCount, first_vis + kControlsVisible);
+
+    float cur_y = 142.0f * s;
+    const float row_step = 48.0f * s;
+
+    for (int i = first_vis; i < last_vis; ++i) {
+        const std::string rid = control_row_id(i);
+        const bool row_active = (focus_id_ == rid);
+        const bool is_menu_key = (i == kControlActionCount);
+
+        if (row_active) {
+            draw_active_row_aura(dst, cursor_x - 8.0f * s, L.frame_r - 52.0f * s, cur_y, 19.0f * s);
+            draw_omega_cursor(dst, cursor_x, cur_y, 19.0f * s, 1.0f);
+        }
+
+        const char* rlabel = is_menu_key ? "In-Game Menu:" : control_action_name(static_cast<ControlAction>(i));
+        draw_gow_text(dst, fonts_, label_x, cur_y, rlabel, 16.0f * s,
+                      row_active ? kPaletteSelected : kPaletteOptionLabel,
+                      TextAlign::Left, true, true, 0.04f, 1.0f, row_active ? 0.9f : 0.0f, false);
+
+        auto draw_slot = [&](int slot, float cx, float w, const std::string& val) {
+            std::string hit_id = rid + "_s" + std::to_string(slot);
+            const bool is_capturing_this = capturing_bind_ && capture_row_idx_ == i && capture_slot_ == slot;
+            const bool is_selected = row_active && (is_menu_key ? (slot == 0) : (controls_slot_ == slot));
+            const bool hovered = (hover_hit_id_ == hit_id);
+            std::string shown = is_capturing_this ? "..." : val;
+            RectF sr = draw_engraved_action(dst, fonts_, cx, cur_y, shown, 13.0f * s,
+                                            is_selected || hovered || is_capturing_this,
+                                            is_capturing_this, true, TextAlign::Center);
+            float hx = std::min(sr.x, cx - w * 0.45f);
+            float hw = std::max(sr.w, w * 0.90f);
+            hitboxes_.push_back(HitBox{hit_id, rid, hx, cur_y - 18.0f * s, hw, 36.0f * s, true,
+                                       [this, i, slot]() { begin_control_capture(i, slot); }});
+        };
+
+        if (is_menu_key) {
+            draw_slot(0, col1_cx, slot_w, vk_display_name(controls_.menu_key));
+        } else {
+            const ControlBinding& b = controls_.bindings[static_cast<size_t>(i)];
+            draw_slot(0, col1_cx, slot_w, vk_display_name(b.key[0]));
+            draw_slot(1, col2_cx, slot_w, vk_display_name(b.key[1]));
+            draw_slot(2, col3_cx, pad_slot_w, pad_input_name(b.pad));
+        }
+        cur_y += row_step;
+    }
+
+    const float list_top = 142.0f * s - 16.0f * s;
+    const float list_bot = (142.0f * s + float(kControlsVisible - 1) * row_step) + 16.0f * s;
+    const float sb_w = std::max(6.0f, 7.0f * s);
+    const float sb_x = L.frame_r - 36.0f * s;
+    controls_scrollbar_rect_ = draw_vertical_scrollbar(
+        dst, sb_x, list_top, list_bot, sb_w,
+        kControlRowCount, kControlsVisible, first_vis,
+        hover_hit_id_ == "ctrl_scrollbar", dragging_controls_scrollbar_);
+    hitboxes_.push_back(HitBox{
+        "ctrl_scrollbar", "",
+        sb_x - 8.0f * s, list_top, sb_w + 16.0f * s, list_bot - list_top, true, nullptr
+    });
+
+    float back_y = float(L.h) - 96.0f * s;
+    bool reset_active = (focus_id_ == "ctrl_reset");
+    RectF rr = draw_engraved_action(dst, fonts_, right_pad, back_y, "Reset Defaults", 13.0f * s,
+                                    hover_hit_id_ == "ctrl_reset" || reset_active, reset_active, true, TextAlign::Right);
+    hitboxes_.push_back(HitBox{"ctrl_reset", "ctrl_reset", rr.x, rr.y, rr.w, rr.h, true,
+                               [this]() { on_reset_controls(); }});
+
+    bool back_active = (focus_id_ == "ctrl_back");
+    std::string back_lbl = "Return to Options";
+    float bw_est = measure_gow_text(fonts_, back_lbl, 19.5f * s, true, true, 0.06f, false).first;
+    if (back_active) {
+        draw_active_row_aura(dst, center_x - bw_est * 0.5f - 52.0f * s, center_x + bw_est * 0.5f + 32.0f * s, back_y, 20.0f * s);
+        draw_omega_cursor(dst, center_x - bw_est * 0.5f - 44.0f * s, back_y, 20.0f * s, 1.0f);
+    }
+    RectF br = draw_gow_text(dst, fonts_, center_x, back_y, back_lbl, 19.5f * s,
+                             back_active ? kPaletteSelected : kPaletteGold, TextAlign::Center, true, true, 0.06f,
+                             1.0f, back_active ? 1.15f : 0.35f, false);
+    hitboxes_.push_back(HitBox{"ctrl_back", "ctrl_back", br.x - 24.0f * s, back_y - 20.0f * s, br.w + 48.0f * s, 40.0f * s, true,
+                               [this]() { set_screen(Screen::Options); }});
+}
+
 void LauncherUI::paint_footer(CanvasView dst, const LayoutMetrics& L) {
     const float s = L.s;
     float rule_y = float(L.h) - 58.0f * s;
@@ -1793,6 +2241,23 @@ void LauncherUI::paint_footer(CanvasView dst, const LayoutMetrics& L) {
             {"footer_gamecopy", "J", "action_x", "GAME COPY", [this]() { on_choose_folder(); }},
             {"footer_options", "I", "action_y", "OPTIONS", [this]() { set_screen(Screen::Options); }},
         };
+        if (!available_update_version_.empty()) {
+            prompts.push_back({"footer_update", "BKSP", "back", "UPDATE", [this]() { on_install_update(); }});
+        }
+    } else if (screen_ == Screen::Controls) {
+        if (capturing_bind_) {
+            prompts = {
+                {"footer_clear", "DEL", "action_x", "CLEAR", [this]() { clear_focused_control_slot(); }},
+                {"footer_cancel", "ESC", "back", "CANCEL", [this]() { capturing_bind_ = false; capture_row_idx_ = -1; controls_status_.clear(); dirty_ = true; }},
+            };
+        } else {
+            prompts = {
+                {"footer_bind", "ENTER", "confirm", "BIND", [this]() { handle_nav("confirm", input_mode_); }},
+                {"footer_slot", "< >", "dpad_lr", "SLOT", [this]() { handle_nav("right", input_mode_); }},
+                {"footer_clear", "DEL", "action_x", "CLEAR", [this]() { clear_focused_control_slot(); }},
+                {"footer_back", "ESC", "back", "BACK", [this]() { handle_nav("back", input_mode_); }},
+            };
+        }
     } else {
         prompts = {
             {"footer_select", "ENTER", "confirm", "SELECT", [this]() { handle_nav("confirm", input_mode_); }},
@@ -1840,6 +2305,7 @@ void LauncherUI::paint_scene(CanvasView dst, int w, int h) {
         case Screen::OnboardingProton: paint_onboarding_proton(dst, L); break;
         case Screen::Options:          paint_options(dst, L); break;
         case Screen::GameSettings:     paint_game_settings(dst, L); break;
+        case Screen::Controls:         paint_controls(dst, L); break;
     }
     paint_footer(dst, L);
 }
@@ -1947,9 +2413,10 @@ int LauncherUI::run() {
         return 1;
     }
 
-    // Now launch Proton/Steam discovery asynchronously on a worker thread.
+    // Now launch Proton/Steam discovery asynchronously on a worker thread (and Windows update check).
     discovery_event_type_ = SDL_RegisterEvents(1);
     start_async_discovery();
+    updater::start_check(paths_.game_dir);
 
     while (running_) {
         SDL_Event ev;
@@ -1992,12 +2459,31 @@ int LauncherUI::run() {
                     case SDL_KEYDOWN: {
                         if (game_is_running() || modal_open_) break;
                         SDL_Keycode k = ev.key.keysym.sym;
+                        if (capturing_bind_ && screen_ == Screen::Controls) {
+                            if (k == SDLK_ESCAPE) {
+                                capturing_bind_ = false;
+                                capture_row_idx_ = -1;
+                                controls_status_.clear();
+                                dirty_ = true;
+                            } else if (k == SDLK_DELETE) {
+                                clear_focused_control_slot();
+                            } else if (capture_slot_ == 0 || capture_slot_ == 1 || capture_row_idx_ == kControlActionCount) {
+                                if (uint16_t vk = sdl_keycode_to_vk(k)) {
+                                    apply_captured_vk(vk);
+                                }
+                            }
+                            break;
+                        }
                         if (k == SDLK_UP || k == SDLK_w) handle_nav("up", "keyboard");
                         else if (k == SDLK_DOWN || k == SDLK_s) handle_nav("down", "keyboard");
                         else if (k == SDLK_LEFT || k == SDLK_a) handle_nav("left", "keyboard");
                         else if (k == SDLK_RIGHT || k == SDLK_d) handle_nav("right", "keyboard");
                         else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) handle_nav("confirm", "keyboard");
-                        else if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) handle_nav("back", "keyboard");
+                        else if (k == SDLK_BACKSPACE && screen_ == Screen::Main && !available_update_version_.empty()) {
+                            on_install_update();
+                        } else if (k == SDLK_DELETE && screen_ == Screen::Controls) {
+                            clear_focused_control_slot();
+                        } else if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) handle_nav("back", "keyboard");
                         else if (k == SDLK_j) handle_nav("action_x", "keyboard");
                         else if (k == SDLK_i) handle_nav("action_y", "keyboard");
                         else if (k == SDLK_PAGEUP && screen_ == Screen::GameSettings) {
@@ -2008,6 +2494,15 @@ int LauncherUI::run() {
                             settings_scroll_ = std::min(std::max(0, kGameSettingCount - kGameSettingsVisible),
                                                         settings_scroll_ + kGameSettingsVisible);
                             sync_focus_to_settings_scroll();
+                            dirty_ = true;
+                        } else if (k == SDLK_PAGEUP && screen_ == Screen::Controls) {
+                            controls_scroll_ = std::max(0, controls_scroll_ - kControlsVisible);
+                            sync_focus_to_controls_scroll();
+                            dirty_ = true;
+                        } else if (k == SDLK_PAGEDOWN && screen_ == Screen::Controls) {
+                            controls_scroll_ = std::min(std::max(0, kControlRowCount - kControlsVisible),
+                                                        controls_scroll_ + kControlsVisible);
+                            sync_focus_to_controls_scroll();
                             dirty_ = true;
                         }
                         break;
@@ -2027,11 +2522,24 @@ int LauncherUI::run() {
                             }
                             break;
                         }
+                        if (dragging_controls_scrollbar_ && screen_ == Screen::Controls && controls_scrollbar_rect_.h > 1.0f) {
+                            const int max_scroll = std::max(0, kControlRowCount - kControlsVisible);
+                            const float thumb_h = std::max(28.0f, controls_scrollbar_rect_.h * (float(kControlsVisible) / float(kControlRowCount)));
+                            const float travel = std::max(1.0f, controls_scrollbar_rect_.h - thumb_h);
+                            float t = std::clamp((my - scrollbar_grab_offset_ - controls_scrollbar_rect_.y) / travel, 0.0f, 1.0f);
+                            int next_scroll = int(std::lround(t * float(max_scroll)));
+                            if (next_scroll != controls_scroll_) {
+                                controls_scroll_ = next_scroll;
+                                sync_focus_to_controls_scroll();
+                                dirty_ = true;
+                            }
+                            break;
+                        }
                         std::string new_hover;
                         for (auto it = hitboxes_.rbegin(); it != hitboxes_.rend(); ++it) {
                             if (it->contains(mx, my)) {
                                 new_hover = it->hit_id;
-                                if (!it->row_id.empty() && focus_id_ != it->row_id) {
+                                if (!capturing_bind_ && !it->row_id.empty() && focus_id_ != it->row_id) {
                                     focus_id_ = it->row_id;
                                     dirty_ = true;
                                 }
@@ -2045,27 +2553,40 @@ int LauncherUI::run() {
                         break;
                     }
                     case SDL_MOUSEWHEEL:
-                        if (screen_ == Screen::GameSettings && !modal_open_ && !game_is_running() && ev.wheel.y != 0) {
-                            int max_scroll = std::max(0, kGameSettingCount - kGameSettingsVisible);
-                            int next_scroll = std::clamp(settings_scroll_ - ev.wheel.y, 0, max_scroll);
-                            if (next_scroll != settings_scroll_) {
-                                settings_scroll_ = next_scroll;
-                                sync_focus_to_settings_scroll();
-                                dirty_ = true;
+                        if (!modal_open_ && !game_is_running() && ev.wheel.y != 0) {
+                            if (screen_ == Screen::GameSettings) {
+                                int max_scroll = std::max(0, kGameSettingCount - kGameSettingsVisible);
+                                int next_scroll = std::clamp(settings_scroll_ - ev.wheel.y, 0, max_scroll);
+                                if (next_scroll != settings_scroll_) {
+                                    settings_scroll_ = next_scroll;
+                                    sync_focus_to_settings_scroll();
+                                    dirty_ = true;
+                                }
+                            } else if (screen_ == Screen::Controls && !capturing_bind_) {
+                                int max_scroll = std::max(0, kControlRowCount - kControlsVisible);
+                                int next_scroll = std::clamp(controls_scroll_ - ev.wheel.y, 0, max_scroll);
+                                if (next_scroll != controls_scroll_) {
+                                    controls_scroll_ = next_scroll;
+                                    sync_focus_to_controls_scroll();
+                                    dirty_ = true;
+                                }
                             }
                         }
                         break;
                     case SDL_MOUSEBUTTONUP:
-                        if (ev.button.button == SDL_BUTTON_LEFT && dragging_scrollbar_) {
+                        if (ev.button.button == SDL_BUTTON_LEFT && (dragging_scrollbar_ || dragging_controls_scrollbar_)) {
                             dragging_scrollbar_ = false;
+                            dragging_controls_scrollbar_ = false;
                             dirty_ = true;
                         }
                         break;
                     case SDL_MOUSEBUTTONDOWN:
                         if (ev.button.button == SDL_BUTTON_LEFT && !modal_open_ && !game_is_running()) {
                             auto [mx, my] = to_surface_coords(ev.button.x, ev.button.y);
+                            bool handled_click = false;
                             for (auto it = hitboxes_.rbegin(); it != hitboxes_.rend(); ++it) {
                                 if (it->enabled && it->contains(mx, my)) {
+                                    handled_click = true;
                                     if (it->hit_id == "gs_scrollbar" && settings_scrollbar_rect_.h > 1.0f) {
                                         dragging_scrollbar_ = true;
                                         const int max_scroll = std::max(0, kGameSettingCount - kGameSettingsVisible);
@@ -2073,14 +2594,29 @@ int LauncherUI::run() {
                                         const float travel = std::max(1.0f, settings_scrollbar_rect_.h - thumb_h);
                                         const float thumb_y = settings_scrollbar_rect_.y + (max_scroll > 0 ? (float(settings_scroll_) / float(max_scroll)) * travel : 0.0f);
                                         if (my >= thumb_y && my <= thumb_y + thumb_h) {
-                                            // Keep grab offset when clicking inside thumb so list never jumps
                                             scrollbar_grab_offset_ = my - thumb_y;
                                         } else {
-                                            // Center thumb on click position along track
                                             scrollbar_grab_offset_ = thumb_h * 0.5f;
                                             float t = std::clamp((my - scrollbar_grab_offset_ - settings_scrollbar_rect_.y) / travel, 0.0f, 1.0f);
                                             settings_scroll_ = int(std::lround(t * float(max_scroll)));
                                             sync_focus_to_settings_scroll();
+                                        }
+                                        dirty_ = true;
+                                        break;
+                                    }
+                                    if (it->hit_id == "ctrl_scrollbar" && controls_scrollbar_rect_.h > 1.0f) {
+                                        dragging_controls_scrollbar_ = true;
+                                        const int max_scroll = std::max(0, kControlRowCount - kControlsVisible);
+                                        const float thumb_h = std::max(28.0f, controls_scrollbar_rect_.h * (float(kControlsVisible) / float(kControlRowCount)));
+                                        const float travel = std::max(1.0f, controls_scrollbar_rect_.h - thumb_h);
+                                        const float thumb_y = controls_scrollbar_rect_.y + (max_scroll > 0 ? (float(controls_scroll_) / float(max_scroll)) * travel : 0.0f);
+                                        if (my >= thumb_y && my <= thumb_y + thumb_h) {
+                                            scrollbar_grab_offset_ = my - thumb_y;
+                                        } else {
+                                            scrollbar_grab_offset_ = thumb_h * 0.5f;
+                                            float t = std::clamp((my - scrollbar_grab_offset_ - controls_scrollbar_rect_.y) / travel, 0.0f, 1.0f);
+                                            controls_scroll_ = int(std::lround(t * float(max_scroll)));
+                                            sync_focus_to_controls_scroll();
                                         }
                                         dirty_ = true;
                                         break;
@@ -2090,6 +2626,12 @@ int LauncherUI::run() {
                                     dirty_ = true;
                                     break;
                                 }
+                            }
+                            if (!handled_click && capturing_bind_) {
+                                capturing_bind_ = false;
+                                capture_row_idx_ = -1;
+                                controls_status_.clear();
+                                dirty_ = true;
                             }
                         }
                         break;
@@ -2122,6 +2664,11 @@ int LauncherUI::run() {
                         if (!window_focused_ || game_is_running() || modal_open_) break;
                         SDL_GameController* c = SDL_GameControllerFromInstanceID(ev.cbutton.which);
                         std::string mode = controller_kind_from_sdl(c);
+                        if (capturing_bind_ && screen_ == Screen::Controls && capture_slot_ == 2) {
+                            PadInput pi = sdl_button_to_pad_input(ev.cbutton.button);
+                            if (pi != PadInput::None) apply_captured_pad(pi);
+                            break;
+                        }
                         switch (ev.cbutton.button) {
                             case SDL_CONTROLLER_BUTTON_DPAD_UP:    handle_nav("up", mode); break;
                             case SDL_CONTROLLER_BUTTON_DPAD_DOWN:  handle_nav("down", mode); break;
@@ -2131,6 +2678,12 @@ int LauncherUI::run() {
                             case SDL_CONTROLLER_BUTTON_B:          handle_nav("back", mode); break;
                             case SDL_CONTROLLER_BUTTON_X:          handle_nav("action_x", mode); break;
                             case SDL_CONTROLLER_BUTTON_Y:          handle_nav("action_y", mode); break;
+                            case SDL_CONTROLLER_BUTTON_BACK:
+                                if (screen_ == Screen::Main && !available_update_version_.empty()) {
+                                    input_mode_ = mode;
+                                    on_install_update();
+                                }
+                                break;
                             default: break;
                         }
                         break;
@@ -2139,6 +2692,11 @@ int LauncherUI::run() {
                         if (!window_focused_ || game_is_running() || modal_open_) break;
                         SDL_GameController* c = SDL_GameControllerFromInstanceID(ev.caxis.which);
                         std::string mode = controller_kind_from_sdl(c);
+                        if (capturing_bind_ && screen_ == Screen::Controls && capture_slot_ == 2) {
+                            PadInput pi = sdl_axis_to_pad_input(ev.caxis.axis, ev.caxis.value);
+                            if (pi != PadInput::None) apply_captured_pad(pi);
+                            break;
+                        }
                         constexpr int kDead = 16000;
                         if (ev.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
                             int dir = ev.caxis.value < -kDead ? -1 : (ev.caxis.value > kDead ? 1 : 0);
@@ -2161,6 +2719,13 @@ int LauncherUI::run() {
             init_deferred_subsystems();
         }
         consume_async_discovery();
+        if (available_update_version_.empty()) {
+            std::string nv = updater::newer_version();
+            if (!nv.empty()) {
+                available_update_version_ = std::move(nv);
+                dirty_ = true;
+            }
+        }
         poll_active_game();
         if (game_is_running()) {
             const uint64_t elapsed = SDL_GetTicks64() - active_game_started_ms_;
