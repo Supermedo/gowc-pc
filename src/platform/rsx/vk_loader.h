@@ -323,6 +323,7 @@ enum VkDescriptorType : uint32_t {
     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER = 6,
     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER = 7,
     VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC = 8,
+    VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC = 9,
 };
 
 enum VkDynamicState : uint32_t {
@@ -1184,6 +1185,7 @@ struct Api {
     void (*DestroyShaderModule)(VkDevice, VkShaderModule, const void*) = nullptr;
     VkResult (*CreatePipelineCache)(VkDevice, const VkPipelineCacheCreateInfo*, const void*, VkPipelineCache*) = nullptr;
     void (*DestroyPipelineCache)(VkDevice, VkPipelineCache, const void*) = nullptr;
+    VkResult (*GetPipelineCacheData)(VkDevice, VkPipelineCache, size_t*, void*) = nullptr;
     VkResult (*CreateDescriptorSetLayout)(VkDevice, const VkDescriptorSetLayoutCreateInfo*, const void*, VkDescriptorSetLayout*) = nullptr;
     void (*DestroyDescriptorSetLayout)(VkDevice, VkDescriptorSetLayout, const void*) = nullptr;
     VkResult (*CreatePipelineLayout)(VkDevice, const VkPipelineLayoutCreateInfo*, const void*, VkPipelineLayout*) = nullptr;
@@ -1310,6 +1312,7 @@ struct Api {
                   gd(DestroyShaderModule, "vkDestroyShaderModule") &&
                   gd(CreatePipelineCache, "vkCreatePipelineCache") &&
                   gd(DestroyPipelineCache, "vkDestroyPipelineCache") &&
+                  gd(GetPipelineCacheData, "vkGetPipelineCacheData") &&
                   gd(CreateDescriptorSetLayout, "vkCreateDescriptorSetLayout") &&
                   gd(DestroyDescriptorSetLayout, "vkDestroyDescriptorSetLayout") &&
                   gd(CreatePipelineLayout, "vkCreatePipelineLayout") &&
