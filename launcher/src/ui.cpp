@@ -474,6 +474,8 @@ void LauncherUI::shutdown_sdl() {
     bg_cache_.clear();
     fallback_canvas_.clear();
     crest_img_.clear();
+    gow1_icon_img_.clear();
+    gow2_icon_img_.clear();
     if (window_) {
         SDL_DestroyWindow(window_);
         window_ = nullptr;
@@ -493,6 +495,23 @@ void LauncherUI::load_fonts() {
 void LauncherUI::ensure_crest_loaded() {
     if (!crest_img_.empty()) return;
     crest_img_ = decode_crest_image(paths_);
+}
+
+void LauncherUI::ensure_game_icons_loaded() {
+    if (gow1_icon_img_.empty()) {
+        auto asset = embedded_gow1_icon_png();
+        if (!asset.empty()) gow1_icon_img_ = decode_png_memory(asset.data, asset.size);
+        if (gow1_icon_img_.empty()) {
+            if (auto p = get_icon_path("gow1", paths_)) gow1_icon_img_ = load_png_file(*p);
+        }
+    }
+    if (gow2_icon_img_.empty()) {
+        auto asset = embedded_gow2_icon_png();
+        if (!asset.empty()) gow2_icon_img_ = decode_png_memory(asset.data, asset.size);
+        if (gow2_icon_img_.empty()) {
+            if (auto p = get_icon_path("gow2", paths_)) gow2_icon_img_ = load_png_file(*p);
+        }
+    }
 }
 
 void LauncherUI::apply_window_icon() {
@@ -1539,8 +1558,10 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
         float cy;
         float px;
         bool enabled;
+        const Image* icon;
         std::function<void()> cb;
     };
+    ensure_game_icons_loaded();
     auto activate_game = [this, launch_ok, bins_ok, disc_ok, run_ok, running_game](const std::string& target) {
         if (running_game) return;
         if (launch_ok) on_launch(target);
@@ -1548,17 +1569,20 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
         else if (bins_ok && !run_ok && requires_compat_layer()) set_screen(Screen::OnboardingProton);
     };
 
+    const Image* g1_icon = gow1_icon_img_.empty() ? nullptr : &gow1_icon_img_;
+    const Image* g2_icon = gow2_icon_img_.empty() ? nullptr : &gow2_icon_img_;
     std::vector<Item> items = {
-        {"play_gow1", "God of War", 162.0f * s, 27.0f * s, launch_ok, [activate_game]() { activate_game("gow1"); }},
-        {"play_gow2", "God of War II", 216.0f * s, 27.0f * s, launch_ok, [activate_game]() { activate_game("gow2"); }},
-        {"play_gamesel", "Collection Menu", 270.0f * s, 22.5f * s, launch_ok, [activate_game]() { activate_game("gamesel"); }},
-        {"open_options", "Options", 328.0f * s, 22.5f * s, !running_game, [this, running_game]() { if (!running_game) set_screen(Screen::Options); }},
+        {"play_gow1", "God of War", 162.0f * s, 27.0f * s, launch_ok, g1_icon, [activate_game]() { activate_game("gow1"); }},
+        {"play_gow2", "God of War II", 218.0f * s, 27.0f * s, launch_ok, g2_icon, [activate_game]() { activate_game("gow2"); }},
+        {"play_gamesel", "Collection Menu", 274.0f * s, 22.5f * s, launch_ok, nullptr, [activate_game]() { activate_game("gamesel"); }},
+        {"open_options", "Options", 332.0f * s, 22.5f * s, !running_game, nullptr, [this, running_game]() { if (!running_game) set_screen(Screen::Options); }},
     };
     if (!available_update_version_.empty()) {
-        items.push_back({"update_now", "Update to v" + available_update_version_, 382.0f * s, 19.5f * s,
-                         !running_game, [this, running_game]() { if (!running_game) on_install_update(); }});
+        items.push_back({"update_now", "Update to v" + available_update_version_, 386.0f * s, 19.5f * s,
+                         !running_game, nullptr, [this, running_game]() { if (!running_game) on_install_update(); }});
     }
 
+    const float icon_sz = 34.0f * s;
     for (const auto& it : items) {
         bool is_focused = (focus_id_ == it.id);
         bool is_hovered = (hover_hit_id_ == it.id);
@@ -1572,7 +1596,14 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
             draw_omega_cursor(dst, cursor_x, it.cy + 1.5f * s, 22.0f * s, it.enabled ? 1.0f : 0.55f);
         }
 
-        RectF r = draw_gow_text(dst, fonts_, menu_x, it.cy, it.label, it.px, pal,
+        float text_x = menu_x;
+        if (it.icon) {
+            draw_medallion_icon(dst, it.icon->view(), menu_x, it.cy - icon_sz * 0.5f, icon_sz,
+                                it.enabled ? 1.0f : 0.62f);
+            text_x = menu_x + icon_sz + 14.0f * s;
+        }
+
+        RectF r = draw_gow_text(dst, fonts_, text_x, it.cy, it.label, it.px, pal,
                                 TextAlign::Left, true, true, 0.05f, alpha,
                                 (is_focused && it.enabled) ? 1.25f : (it.enabled ? 0.55f : 0.0f), false);
 
@@ -2106,14 +2137,15 @@ void LauncherUI::paint_controls(CanvasView dst, const LayoutMetrics& L) {
     const float left_pad = L.frame_x + 30.0f * s;
     const float right_pad = L.frame_r - 30.0f * s;
     const float cursor_x = L.frame_x + 30.0f * s;
-    const float label_x = L.frame_x + 74.0f * s;
+    const float glyph_cx = L.frame_x + 84.0f * s;
+    const float label_x = L.frame_x + 118.0f * s;
     const float center_x = (L.frame_x + L.frame_r) * 0.5f;
 
-    const float col1_cx = L.frame_x + 410.0f * s;
-    const float col2_cx = L.frame_x + 560.0f * s;
-    const float col3_cx = L.frame_x + 735.0f * s;
+    const float col1_cx = L.frame_x + 425.0f * s;
+    const float col2_cx = L.frame_x + 575.0f * s;
+    const float col3_cx = L.frame_x + 740.0f * s;
     const float slot_w = 128.0f * s;
-    const float pad_slot_w = 166.0f * s;
+    const float pad_slot_w = 154.0f * s;
 
     draw_gow_text(dst, fonts_, center_x, 48.0f * s, "Controls", 32.0f * s, kPaletteTitle,
                   TextAlign::Center, true, true, 0.08f, 1.0f, 1.0f, false);
@@ -2124,7 +2156,7 @@ void LauncherUI::paint_controls(CanvasView dst, const LayoutMetrics& L) {
     const TextPalette& status_pal = controls_status_.empty()
                                         ? kPaletteMuted
                                         : (controls_status_is_error_ ? kPaletteError : kPaletteGold);
-    draw_gow_text(dst, fonts_, label_x, 104.0f * s, status_left, 12.5f * s, status_pal,
+    draw_gow_text(dst, fonts_, cursor_x + 40.0f * s, 104.0f * s, status_left, 12.5f * s, status_pal,
                   TextAlign::Left, false, false, 0.02f, 0.94f, 0.0f, true);
     draw_gow_text(dst, fonts_, col1_cx, 104.0f * s, "Key 1", 12.0f * s, kPaletteMuted,
                   TextAlign::Center, true, false, 0.05f, 0.85f, 0.0f, false);
@@ -2133,11 +2165,18 @@ void LauncherUI::paint_controls(CanvasView dst, const LayoutMetrics& L) {
     draw_gow_text(dst, fonts_, col3_cx, 104.0f * s, "Controller", 12.0f * s, kPaletteMuted,
                   TextAlign::Center, true, false, 0.05f, 0.85f, 0.0f, false);
 
+    const std::string pad_family =
+        (game_settings_.button_icons == 3 || (game_settings_.button_icons == 0 && input_mode_ == "playstation"))
+            ? "playstation"
+            : "xbox";
+
     const int first_vis = std::clamp(controls_scroll_, 0, std::max(0, kControlRowCount - kControlsVisible));
     const int last_vis = std::min(kControlRowCount, first_vis + kControlsVisible);
 
     float cur_y = 142.0f * s;
     const float row_step = 48.0f * s;
+    const float key_h = 25.0f * s;
+    const float glyph_sz = 25.0f * s;
 
     for (int i = first_vis; i < last_vis; ++i) {
         const std::string rid = control_row_id(i);
@@ -2145,37 +2184,71 @@ void LauncherUI::paint_controls(CanvasView dst, const LayoutMetrics& L) {
         const bool is_menu_key = (i == kControlActionCount);
 
         if (row_active) {
-            draw_active_row_aura(dst, cursor_x - 8.0f * s, L.frame_r - 52.0f * s, cur_y, 19.0f * s);
+            draw_active_row_aura(dst, cursor_x - 8.0f * s, L.frame_r - 52.0f * s, cur_y, 20.0f * s);
             draw_omega_cursor(dst, cursor_x, cur_y, 19.0f * s, 1.0f);
         }
 
-        const char* rlabel = is_menu_key ? "In-Game Menu:" : control_action_name(static_cast<ControlAction>(i));
-        draw_gow_text(dst, fonts_, label_x, cur_y, rlabel, 16.0f * s,
-                      row_active ? kPaletteSelected : kPaletteOptionLabel,
-                      TextAlign::Left, true, true, 0.04f, 1.0f, row_active ? 0.9f : 0.0f, false);
+        if (!is_menu_key) {
+            auto act = static_cast<ControlAction>(i);
+            draw_pad_glyph_centered(dst, fonts_, glyph_cx, cur_y, control_action_id(act),
+                                    "playstation", glyph_sz, row_active, true);
+            draw_gow_text(dst, fonts_, label_x, cur_y, control_action_name(act), 15.5f * s,
+                          row_active ? kPaletteSelected : kPaletteOptionLabel,
+                          TextAlign::Left, true, true, 0.04f, 1.0f, row_active ? 0.9f : 0.0f, false);
+        } else {
+            draw_gow_text(dst, fonts_, cursor_x + 40.0f * s, cur_y, "In-Game Menu:", 15.5f * s,
+                          row_active ? kPaletteSelected : kPaletteOptionLabel,
+                          TextAlign::Left, true, true, 0.04f, 1.0f, row_active ? 0.9f : 0.0f, false);
+        }
 
-        auto draw_slot = [&](int slot, float cx, float w, const std::string& val) {
+        auto draw_key_slot = [&](int slot, float cx, uint16_t vk) {
             std::string hit_id = rid + "_s" + std::to_string(slot);
             const bool is_capturing_this = capturing_bind_ && capture_row_idx_ == i && capture_slot_ == slot;
             const bool is_selected = row_active && (is_menu_key ? (slot == 0) : (controls_slot_ == slot));
             const bool hovered = (hover_hit_id_ == hit_id);
-            std::string shown = is_capturing_this ? "..." : val;
-            RectF sr = draw_engraved_action(dst, fonts_, cx, cur_y, shown, 13.0f * s,
-                                            is_selected || hovered || is_capturing_this,
-                                            is_capturing_this, true, TextAlign::Center);
-            float hx = std::min(sr.x, cx - w * 0.45f);
-            float hw = std::max(sr.w, w * 0.90f);
+            const bool lit = is_selected || hovered || is_capturing_this;
+            RectF sr{};
+            if (is_capturing_this || vk != 0) {
+                std::string lbl = is_capturing_this ? "..." : vk_display_name(vk);
+                float kw = measure_stone_keycap_width(fonts_, lbl, key_h);
+                draw_stone_keycap(dst, fonts_, cx - kw * 0.5f, cur_y, lbl, key_h, lit, true);
+                sr = {cx - kw * 0.5f, cur_y - key_h * 0.5f, kw, key_h};
+            } else {
+                sr = draw_engraved_action(dst, fonts_, cx, cur_y, "-", 13.0f * s, lit, false, true, TextAlign::Center);
+            }
+            float hx = std::min(sr.x, cx - slot_w * 0.44f);
+            float hw = std::max(sr.w, slot_w * 0.88f);
             hitboxes_.push_back(HitBox{hit_id, rid, hx, cur_y - 18.0f * s, hw, 36.0f * s, true,
                                        [this, i, slot]() { begin_control_capture(i, slot); }});
         };
 
+        auto draw_pad_slot = [&](PadInput pad) {
+            std::string hit_id = rid + "_s2";
+            const bool is_capturing_this = capturing_bind_ && capture_row_idx_ == i && capture_slot_ == 2;
+            const bool is_selected = row_active && controls_slot_ == 2;
+            const bool hovered = (hover_hit_id_ == hit_id);
+            const bool lit = is_selected || hovered || is_capturing_this;
+            RectF sr{};
+            if (is_capturing_this) {
+                sr = draw_pad_glyph_centered(dst, fonts_, col3_cx, cur_y, "...", pad_family, glyph_sz, true, true);
+            } else if (pad != PadInput::None) {
+                sr = draw_pad_glyph_centered(dst, fonts_, col3_cx, cur_y, pad_input_id(pad), pad_family, glyph_sz, lit, true);
+            } else {
+                sr = draw_engraved_action(dst, fonts_, col3_cx, cur_y, "-", 13.0f * s, lit, false, true, TextAlign::Center);
+            }
+            float hx = std::min(sr.x, col3_cx - pad_slot_w * 0.44f);
+            float hw = std::max(sr.w, pad_slot_w * 0.88f);
+            hitboxes_.push_back(HitBox{hit_id, rid, hx, cur_y - 18.0f * s, hw, 36.0f * s, true,
+                                       [this, i]() { begin_control_capture(i, 2); }});
+        };
+
         if (is_menu_key) {
-            draw_slot(0, col1_cx, slot_w, vk_display_name(controls_.menu_key));
+            draw_key_slot(0, col1_cx, controls_.menu_key);
         } else {
             const ControlBinding& b = controls_.bindings[static_cast<size_t>(i)];
-            draw_slot(0, col1_cx, slot_w, vk_display_name(b.key[0]));
-            draw_slot(1, col2_cx, slot_w, vk_display_name(b.key[1]));
-            draw_slot(2, col3_cx, pad_slot_w, pad_input_name(b.pad));
+            draw_key_slot(0, col1_cx, b.key[0]);
+            draw_key_slot(1, col2_cx, b.key[1]);
+            draw_pad_slot(b.pad);
         }
         cur_y += row_step;
     }

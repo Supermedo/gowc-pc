@@ -1844,6 +1844,16 @@ RectF draw_engraved_action(
     return {bx, by, bw, bh};
 }
 
+float measure_stone_keycap_width(FontCache& fonts, const std::string& key_label, float height) {
+    std::string up = key_label;
+    for (char& c : up) {
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
+    }
+    float font_px = height * (up.size() <= 2 ? 0.46f : 0.39f);
+    AlphaMask lm = render_text_mask(fonts, up, font_px, false, true, 0.04f, false);
+    return std::max(height * 1.04f, float(lm.w) + height * 0.62f);
+}
+
 float draw_stone_keycap(
     CanvasView dst, FontCache& fonts, float x, float cy,
     const std::string& key_label, float height, bool hovered, bool enabled) {
@@ -1968,6 +1978,227 @@ float draw_pad_button(
         }
     }
     return diameter;
+}
+
+namespace {
+
+void draw_dir_triangle(CanvasView dst, float cx, float cy, float size, int dir, const Rgba& col) {
+    // dir: 0=up, 1=down, 2=left, 3=right
+    float half = size * 0.5f;
+    float w = size * 0.58f;
+    float x0, y0, x1, y1, x2, y2;
+    if (dir == 0) {        // up
+        x0 = cx; y0 = cy - half;
+        x1 = cx - w; y1 = cy + half;
+        x2 = cx + w; y2 = cy + half;
+    } else if (dir == 1) { // down
+        x0 = cx; y0 = cy + half;
+        x1 = cx - w; y1 = cy - half;
+        x2 = cx + w; y2 = cy - half;
+    } else if (dir == 2) { // left
+        x0 = cx - half; y0 = cy;
+        x1 = cx + half; y1 = cy - w;
+        x2 = cx + half; y2 = cy + w;
+    } else {               // right
+        x0 = cx + half; y0 = cy;
+        x1 = cx - half; y1 = cy - w;
+        x2 = cx - half; y2 = cy + w;
+    }
+    int ix0 = std::max(0, int(std::floor(std::min({x0, x1, x2}) - 1.0f)));
+    int ix1 = std::min(dst.w, int(std::ceil(std::max({x0, x1, x2}) + 1.0f)));
+    int iy0 = std::max(0, int(std::floor(std::min({y0, y1, y2}) - 1.0f)));
+    int iy1 = std::min(dst.h, int(std::ceil(std::max({y0, y1, y2}) + 1.0f)));
+    auto edge = [](float ax, float ay, float bx, float by, float px, float py) {
+        return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+    };
+    float area = edge(x0, y0, x1, y1, x2, y2);
+    float sgn = (area >= 0.0f) ? 1.0f : -1.0f;
+    const uint32_t cr = f_to_u8(col.r), cg = f_to_u8(col.g), cb = f_to_u8(col.b);
+    for (int py = iy0; py < iy1; ++py) {
+        uint32_t* row = dst.row(py);
+        float fy = float(py) + 0.5f;
+        for (int px = ix0; px < ix1; ++px) {
+            float fx = float(px) + 0.5f;
+            float e0 = edge(x0, y0, x1, y1, fx, fy) * sgn;
+            float e1 = edge(x1, y1, x2, y2, fx, fy) * sgn;
+            float e2 = edge(x2, y2, x0, y0, fx, fy) * sgn;
+            float m = std::min({e0, e1, e2});
+            if (m > -1.0f) {
+                float cov = clamp01(0.5f + m * 0.65f);
+                blend_px_u8(row[px], cr, cg, cb, f_to_u8(col.a * cov));
+            }
+        }
+    }
+}
+
+RectF draw_bronze_plate(CanvasView dst, FontCache& fonts, float cx, float cy,
+                        float w, float h, float radius, const std::string& label,
+                        float font_px, bool hovered, bool enabled) {
+    float x = cx - w * 0.5f;
+    float y = cy - h * 0.5f;
+    float alpha = enabled ? 1.0f : 0.45f;
+
+    draw_rounded_box(dst, x + 1.2f, y + 2.0f, w, h, radius,
+                     {0.0f, 0.0f, 0.0f, 0.72f * alpha}, {0.0f, 0.0f, 0.0f, 0.72f * alpha});
+    if (hovered && enabled) {
+        draw_rounded_box(dst, x - 1.8f, y - 1.8f, w + 3.6f, h + 3.6f, radius + 1.5f,
+                         {0.84f, 0.90f, 1.0f, 0.28f}, {0.84f, 0.90f, 1.0f, 0.28f});
+    }
+    draw_rounded_box(dst, x, y, w, h, radius,
+                     {0.03f, 0.025f, 0.02f, 0.98f * alpha}, {0.03f, 0.025f, 0.02f, 0.98f * alpha});
+    Rgba rim_top = (hovered && enabled) ? Rgba{1.00f, 0.92f, 0.68f, alpha} : Rgba{0.88f, 0.68f, 0.36f, alpha};
+    Rgba rim_bot = (hovered && enabled) ? Rgba{0.56f, 0.40f, 0.16f, alpha} : Rgba{0.34f, 0.23f, 0.11f, alpha};
+    draw_rounded_box(dst, x + 1.1f, y + 1.1f, w - 2.2f, h - 2.2f, std::max(1.0f, radius - 0.9f), rim_top, rim_bot);
+    draw_rounded_box(dst, x + 2.4f, y + 2.4f, w - 4.8f, h - 4.8f, std::max(1.0f, radius - 1.8f),
+                     {0.24f, 0.22f, 0.19f, alpha}, {0.11f, 0.10f, 0.09f, alpha});
+    if (!label.empty()) {
+        draw_gow_text(dst, fonts, cx, cy + 0.5f, label, font_px,
+                      hovered ? kPaletteSelected : kPaletteTitle,
+                      TextAlign::Center, false, true, 0.04f, alpha, hovered ? 0.55f : 0.0f, false);
+    }
+    return {x, y, w, h};
+}
+
+RectF draw_stone_disc_base(CanvasView dst, float cx, float cy, float diameter, bool hovered, bool enabled) {
+    float r = diameter * 0.5f;
+    float alpha = enabled ? 1.0f : 0.45f;
+    draw_circle_solid(dst, cx + 1.2f, cy + 2.0f, r, {0.0f, 0.0f, 0.0f, 0.72f * alpha});
+    if (hovered && enabled) {
+        draw_circle_solid(dst, cx, cy, r + 2.0f, {0.84f, 0.90f, 1.0f, 0.28f});
+    }
+    draw_circle_solid(dst, cx, cy, r, {0.03f, 0.025f, 0.02f, 0.98f * alpha});
+    float rim_r = r - 1.2f;
+    draw_circle_radial(dst, cx, cy, rim_r, cx - rim_r * 0.4f, cy - rim_r * 0.4f,
+                       hovered ? Rgba{1.00f, 0.92f, 0.68f, alpha} : Rgba{0.88f, 0.68f, 0.36f, alpha},
+                       {0.26f, 0.18f, 0.09f, alpha});
+    draw_circle_solid(dst, cx, cy, r * 0.78f, {0.05f, 0.04f, 0.03f, 0.96f * alpha});
+    float face_r = r * 0.72f;
+    draw_circle_radial(dst, cx, cy, face_r, cx - face_r * 0.25f, cy - face_r * 0.28f,
+                       {0.26f, 0.24f, 0.21f, alpha}, {0.12f, 0.11f, 0.10f, alpha});
+    return {cx - r, cy - r, diameter, diameter};
+}
+
+}  // namespace
+
+RectF draw_pad_glyph_centered(
+    CanvasView dst, FontCache& fonts, float cx, float cy,
+    const std::string& glyph_id, const std::string& controller_type,
+    float size, bool hovered, bool enabled) {
+    const bool is_ps = (controller_type == "playstation");
+    const float alpha = enabled ? 1.0f : 0.45f;
+    const Rgba gold_glyph = hovered ? Rgba{0.94f, 0.97f, 1.0f, alpha} : Rgba{0.93f, 0.78f, 0.44f, alpha};
+
+    // Face buttons (Cross/A, Circle/B, Square/X, Triangle/Y)
+    if (glyph_id == "Cross" || glyph_id == "A") {
+        draw_pad_button(dst, fonts, cx - size * 0.5f, cy, "confirm", controller_type, size, hovered, enabled);
+        return {cx - size * 0.5f, cy - size * 0.5f, size, size};
+    }
+    if (glyph_id == "Circle" || glyph_id == "B") {
+        draw_pad_button(dst, fonts, cx - size * 0.5f, cy, "back", controller_type, size, hovered, enabled);
+        return {cx - size * 0.5f, cy - size * 0.5f, size, size};
+    }
+    if (glyph_id == "Square" || glyph_id == "X") {
+        draw_pad_button(dst, fonts, cx - size * 0.5f, cy, "action_x", controller_type, size, hovered, enabled);
+        return {cx - size * 0.5f, cy - size * 0.5f, size, size};
+    }
+    if (glyph_id == "Triangle" || glyph_id == "Y") {
+        draw_pad_button(dst, fonts, cx - size * 0.5f, cy, "action_y", controller_type, size, hovered, enabled);
+        return {cx - size * 0.5f, cy - size * 0.5f, size, size};
+    }
+
+    // Shoulders (L1/R1 or LB/RB)
+    if (glyph_id == "L1" || glyph_id == "LB") {
+        return draw_bronze_plate(dst, fonts, cx, cy, size * 1.48f, size * 0.84f, size * 0.34f,
+                                 is_ps ? "L1" : "LB", size * 0.40f, hovered, enabled);
+    }
+    if (glyph_id == "R1" || glyph_id == "RB") {
+        return draw_bronze_plate(dst, fonts, cx, cy, size * 1.48f, size * 0.84f, size * 0.34f,
+                                 is_ps ? "R1" : "RB", size * 0.40f, hovered, enabled);
+    }
+
+    // Triggers (L2/R2 or LT/RT)
+    if (glyph_id == "L2" || glyph_id == "LT") {
+        return draw_bronze_plate(dst, fonts, cx, cy, size * 1.32f, size * 0.98f, size * 0.28f,
+                                 is_ps ? "L2" : "LT", size * 0.40f, hovered, enabled);
+    }
+    if (glyph_id == "R2" || glyph_id == "RT") {
+        return draw_bronze_plate(dst, fonts, cx, cy, size * 1.32f, size * 0.98f, size * 0.28f,
+                                 is_ps ? "R2" : "RT", size * 0.40f, hovered, enabled);
+    }
+
+    // Stick clicks (L3/R3 or LS/RS)
+    if (glyph_id == "L3" || glyph_id == "LS" || glyph_id == "R3" || glyph_id == "RS") {
+        RectF r = draw_stone_disc_base(dst, cx, cy, size, hovered, enabled);
+        const char* lbl = (glyph_id == "L3" || glyph_id == "LS") ? (is_ps ? "L3" : "LS") : (is_ps ? "R3" : "RS");
+        draw_gow_text(dst, fonts, cx, cy + 0.5f, lbl, size * 0.38f,
+                      hovered ? kPaletteSelected : kPaletteTitle,
+                      TextAlign::Center, false, true, 0.02f, alpha, 0.0f, false);
+        return r;
+    }
+
+    // Start / Menu & Select / View
+    if (glyph_id == "Start" || glyph_id == "Menu") {
+        RectF r = draw_bronze_plate(dst, fonts, cx, cy, size * 1.42f, size * 0.82f, size * 0.38f,
+                                    "", size * 0.38f, hovered, enabled);
+        if (is_ps) {
+            draw_dir_triangle(dst, cx + size * 0.04f, cy, size * 0.36f, 3, gold_glyph);
+        } else {
+            float lw = size * 0.46f;
+            for (int k = -1; k <= 1; ++k) {
+                float ly = cy + float(k) * size * 0.16f;
+                draw_segment_aa(dst, cx - lw * 0.5f, ly, cx + lw * 0.5f, ly, 0.9f, gold_glyph);
+            }
+        }
+        return r;
+    }
+    if (glyph_id == "Select" || glyph_id == "View") {
+        RectF r = draw_bronze_plate(dst, fonts, cx, cy, size * 1.42f, size * 0.82f, size * 0.38f,
+                                    "", size * 0.38f, hovered, enabled);
+        float rw = size * 0.44f, rh = size * 0.24f;
+        draw_segment_aa(dst, cx - rw * 0.5f, cy - rh * 0.5f, cx + rw * 0.5f, cy - rh * 0.5f, 0.8f, gold_glyph);
+        draw_segment_aa(dst, cx + rw * 0.5f, cy - rh * 0.5f, cx + rw * 0.5f, cy + rh * 0.5f, 0.8f, gold_glyph);
+        draw_segment_aa(dst, cx + rw * 0.5f, cy + rh * 0.5f, cx - rw * 0.5f, cy + rh * 0.5f, 0.8f, gold_glyph);
+        draw_segment_aa(dst, cx - rw * 0.5f, cy + rh * 0.5f, cx - rw * 0.5f, cy - rh * 0.5f, 0.8f, gold_glyph);
+        return r;
+    }
+
+    // D-pad directions
+    int dpad_dir = -1;
+    if (glyph_id == "Up" || glyph_id == "DUp") dpad_dir = 0;
+    else if (glyph_id == "Down" || glyph_id == "DDown") dpad_dir = 1;
+    else if (glyph_id == "Left" || glyph_id == "DLeft") dpad_dir = 2;
+    else if (glyph_id == "Right" || glyph_id == "DRight") dpad_dir = 3;
+    if (dpad_dir >= 0) {
+        RectF r = draw_stone_disc_base(dst, cx, cy, size, hovered, enabled);
+        draw_dir_triangle(dst, cx, cy, size * 0.38f, dpad_dir, gold_glyph);
+        return r;
+    }
+
+    // Left / Right Stick directions (LsUp..RsRight)
+    int stick_dir = -1;
+    bool is_left_stick = (glyph_id.rfind("Ls", 0) == 0);
+    bool is_right_stick = (glyph_id.rfind("Rs", 0) == 0);
+    if (is_left_stick || is_right_stick) {
+        std::string_view suffix(glyph_id.c_str() + 2);
+        if (suffix == "Up") stick_dir = 0;
+        else if (suffix == "Down") stick_dir = 1;
+        else if (suffix == "Left") stick_dir = 2;
+        else if (suffix == "Right") stick_dir = 3;
+    }
+    if (stick_dir >= 0) {
+        float w = size * 1.56f;
+        float h = size * 0.96f;
+        RectF r = draw_bronze_plate(dst, fonts, cx, cy, w, h, h * 0.46f, "", size * 0.36f, hovered, enabled);
+        draw_gow_text(dst, fonts, cx - size * 0.24f, cy + 0.5f, is_left_stick ? "L" : "R", size * 0.42f,
+                      hovered ? kPaletteSelected : kPaletteTitle,
+                      TextAlign::Center, false, true, 0.0f, alpha, 0.0f, false);
+        draw_dir_triangle(dst, cx + size * 0.28f, cy, size * 0.34f, stick_dir, gold_glyph);
+        return r;
+    }
+
+    // Fallback plate (e.g. "..." while capturing)
+    return draw_bronze_plate(dst, fonts, cx, cy, size * 1.6f, size * 0.92f, size * 0.24f,
+                             glyph_id, size * 0.40f, hovered, enabled);
 }
 
 RectF draw_vertical_scrollbar(CanvasView dst, float x, float y0, float y1, float width,

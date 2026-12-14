@@ -95,6 +95,7 @@ private:
     void shutdown_sdl();
     void load_fonts();
     void ensure_crest_loaded();
+    void ensure_game_icons_loaded();
     void apply_window_icon();
     void ensure_bg_cache(int w, int h, int pillar_w);
     void paint_background_direct(CanvasView dst, int pillar_w);
@@ -170,6 +171,8 @@ private:
     Image bg_cache_;
     Image fallback_canvas_;
     Image crest_img_;
+    Image gow1_icon_img_;
+    Image gow2_icon_img_;
     bool gamepad_inited_ = false;
     bool deferred_init_done_ = false;
     Uint32 discovery_event_type_ = 0;

@@ -261,6 +261,9 @@ RectF draw_engraved_action(
     const std::string& label, float px = 12.5f, bool hovered = false,
     bool emphasized = false, bool enabled = true, TextAlign align = TextAlign::Left);
 
+float measure_stone_keycap_width(
+    FontCache& fonts, const std::string& key_label, float height = 24.0f);
+
 float draw_stone_keycap(
     CanvasView dst, FontCache& fonts, float x, float cy,
     const std::string& key_label, float height = 24.0f, bool hovered = false, bool enabled = true);
@@ -269,5 +272,11 @@ float draw_pad_button(
     CanvasView dst, FontCache& fonts, float x, float cy,
     const std::string& button, const std::string& controller_type,
     float diameter = 24.0f, bool hovered = false, bool enabled = true);
+
+// Draw any PS3/Xbox controller input glyph (Cross..RsRight / A..RsRight) centered at (cx, cy).
+RectF draw_pad_glyph_centered(
+    CanvasView dst, FontCache& fonts, float cx, float cy,
+    const std::string& glyph_id, const std::string& controller_type,
+    float size = 25.0f, bool hovered = false, bool enabled = true);
 
 }  // namespace gowc
