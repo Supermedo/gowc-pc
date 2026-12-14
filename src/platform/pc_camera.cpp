@@ -209,7 +209,8 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
     const ULONGLONG now_ms = GetTickCount64();
     const bool in_play = g_reads - g_play_read <= 3;
     // the games' Controller Display is up (and the game is not in play): d-pad left / right step through the presets,
-    // Square switches photo mode (the screen itself has only Back). Those buttons are kept from the game while it is up.
+    // Square switches photo mode (not in Classic, which has none of the PC additions; the screen itself has only Back).
+    // Those buttons are kept from the game while it is up.
     // (by time: the front end reads the pad more than once a frame)
     if (now_ms - g_ctl_ms.load() < 150 && !in_play) {
         static uint32_t was1 = 0, was2 = 0;
@@ -217,10 +218,13 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
         was1 = p.d1, was2 = p.d2;
         if (e1 & kD1Right) st::set(st::kControlPreset, (preset() + 1) % 4);
         if (e1 & kD1Left) st::set(st::kControlPreset, (preset() + 3) % 4);
-        if (e2 & kD2Square) st::set(st::kPhotoMode, st::get(st::kPhotoMode) ? 0 : 1);
         p.d1 &= ~(kD1Left | kD1Right);
-        p.d2 &= ~kD2Square;
-        p.press[0] = p.press[1] = p.press[7] = 0;   // (right, left, square pressures)
+        p.press[0] = p.press[1] = 0;   // (right, left pressures)
+        if (preset() != kClassic) {
+            if (e2 & kD2Square) st::set(st::kPhotoMode, st::get(st::kPhotoMode) ? 0 : 1);
+            p.d2 &= ~kD2Square;
+            p.press[7] = 0;            // (square)
+        }
         // (the screen's Back: the preset's Circle too)
         if (preset() != kClassic && (p.d2 & kD2Circle)) {
             p.d2 = (p.d2 & ~kD2Circle) | kD2Triangle;
@@ -232,7 +236,7 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
     const int pre = preset();
     const bool modern = pre == kModern || pre == kSouthpaw;   // (the right stick, R3 Rage, L3 + R3 photo mode)
     const bool menus_modern = pre != kClassic;                  // (Circle Back, Start pause)
-    const bool photo_on = st::get(st::kPhotoMode) != 0;
+    const bool photo_on = st::get(st::kPhotoMode) != 0 && pre != kClassic;   // (Classic: no photo mode)
     const int free_var = free_cam_var();
     // (all off: the pad is left as it is)
     if (!photo_on && !free_var && pre == kClassic && g_photo == kOff && g_free == kOff && !g_guard) {
@@ -530,7 +534,7 @@ void draw_ctl_row(ui::Canvas& c) {
     static const char* const kNames[4] = {"Classic", "Classic+", "Modern", "Southpaw"};
     static const char* const kNotes[4][2] = {
         {"The original PS3 controls.", ""},
-        {"Original controls. Circle goes back in menus, Start pauses.", ""},
+        {"Original controls. Circle goes back in menus, Start pauses.", "Photo mode (when on): tap R3."},
         {"Right stick: camera. Hold L1 and tilt the left stick to roll. R3: Rage.",
          "L3 + R3: photo mode. Circle goes back in menus, Start pauses."},
         {"Modern with the sticks swapped: the right stick moves, the left one looks.",
@@ -543,8 +547,10 @@ void draw_ctl_row(ui::Canvas& c) {
         {{bd::kLeft, bd::kRight}, "Controls:", kNames[pre]},
         {{bd::kSquare, -100}, "Photo mode:", photo ? "On" : "Off"},
     };
+    const int n_items = pre == kClassic ? 1 : 2;   // (Classic: no photo mode)
     auto pass = [&](bool draw_it, float x) {
-        for (const Item& it : items) {
+        for (int n = 0; n < n_items; ++n) {
+            const Item& it = items[n];
             for (int a : it.icons) {
                 if (a == -100) continue;
                 const float w = action_icon_width(a, set, ih, true);

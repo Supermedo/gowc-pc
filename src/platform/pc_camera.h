@@ -14,9 +14,10 @@
 //                    springs back), L1 held then the left stick tilted rolls (sent to the game as the right stick),
 //                    R3 alone is Rage (sent as L3 + R3), L3 + R3 together is photo mode.
 //       Southpaw     Modern with the sticks swapped in play.
-//   - Photo mode (PhotoMode, 0 off; also on the Controller Display): in play an R3 tap (Classic, Classic+) or L3 + R3
-//     (Modern, Southpaw), or F2: the world stops, the HUD is hidden and the camera flies freely; the same again (or
-//     Circle) gives the game back as it was. (Classic's L3 + R3 is Rage, so it is left to the game.)
+//   - Photo mode (PhotoMode, 0 off; also on the Controller Display): not in Classic, which has none of the PC
+//     additions. In play an R3 tap (Classic+; its L3 + R3 is still Rage) or L3 + R3 (Modern, Southpaw), or F2: the
+//     world stops, the HUD is hidden and the camera flies freely; the same again (or Circle) gives the game back as
+//     it was.
 //   - The debug free camera (GOWC_FREECAM=1, or 2 for always on; never in the player's menu): the photo
 //     camera without stopping the world or hiding the HUD.
 //
