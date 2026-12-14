@@ -1820,8 +1820,9 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
     const float action_right_x = L.frame_r - 38.0f * s;
 
     const float cycle_left_x = val_x + 8.0f * s;
-    const float cycle_right_x = std::min(action_right_x - 200.0f * s,
-                                         std::max(val_x + 250.0f * s, action_right_x - 200.0f * s));
+    const float cycle_right_x = std::max(
+        cycle_left_x + 180.0f * s,
+        action_right_x - (requires_compat_layer() ? 242.0f : 186.0f) * s);
     const float cycle_max_w = std::max(120.0f * s, cycle_right_x - cycle_left_x - 32.0f * s);
     const float center_x = (L.frame_x + L.frame_r) * 0.5f;
 
@@ -1863,10 +1864,10 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
         bool active = draw_row_hdr("opt_game_copy", "Game Copy:", cur_y);
         RectF ir = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "ISO", 13.0f * s,
                                         hover_hit_id_ == "opt_iso" || (active && disc_sub_focus_ == 1),
-                                        !configured_disc_.has_value(), true, TextAlign::Right);
+                                        !configured_disc_.has_value(), true, TextAlign::Right, ActionIcon::Disc);
         RectF fr = draw_engraved_action(dst, fonts_, ir.x - 14.0f * s, cur_y, "Folder", 13.0f * s,
                                         hover_hit_id_ == "opt_folder" || (active && disc_sub_focus_ == 0),
-                                        !configured_disc_.has_value(), true, TextAlign::Right);
+                                        !configured_disc_.has_value(), true, TextAlign::Right, ActionIcon::Folder);
 
         float max_dw = std::max(120.0f * s, fr.x - val_x - 18.0f * s);
         std::string disc_disp = configured_disc_
@@ -1891,9 +1892,9 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
         bool active = draw_row_hdr("opt_proton", "Proton:", cur_y);
         bool has_rec = std::any_of(runners_.begin(), runners_.end(), [](const auto& r) { return r.recommended; });
         RectF pr = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "ProtonPlus", 13.0f * s,
-                                        hover_hit_id_ == "opt_protonplus", !has_rec, true, TextAlign::Right);
+                                        hover_hit_id_ == "opt_protonplus", !has_rec, true, TextAlign::Right, ActionIcon::Launch);
         RectF rr = draw_engraved_action(dst, fonts_, pr.x - 14.0f * s, cur_y, "Refresh", 13.0f * s,
-                                        hover_hit_id_ == "opt_refresh_proton", false, true, TextAlign::Right);
+                                        hover_hit_id_ == "opt_refresh_proton", false, true, TextAlign::Right, ActionIcon::Refresh);
         draw_cycler("opt_proton", "proton_prev", "proton_next", runner_display_label(),
                     runners_.empty() ? kPaletteWarn : (active ? kPaletteSelected : kPaletteOptionValue),
                     cur_y, active, runners_.size() > 1, [this](int d) { cycle_runner(d); });
@@ -1908,7 +1909,7 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
         const bool gaming_mode = is_steam_gaming_mode();
         bool can_add = !steam_user_entries_.empty() && !gaming_mode;
         RectF sr = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "Add to Steam", 13.0f * s,
-                                        hover_hit_id_ == "opt_add_steam", can_add, can_add, TextAlign::Right);
+                                        hover_hit_id_ == "opt_add_steam", can_add, can_add, TextAlign::Right, ActionIcon::Steam);
         draw_cycler("opt_steam_mode", "steam_mode_prev", "steam_mode_next", steam_mode_label(steam_mode_),
                     active ? kPaletteSelected : kPaletteOptionValue, cur_y, active,
                     available_steam_modes().size() > 1, [this](int d) { cycle_steam_mode(d); });
@@ -1942,7 +1943,7 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
     {
         bool active = draw_row_hdr("opt_game_folder", "Game Folder:", cur_y);
         RectF orr = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "Open", 13.0f * s,
-                                         hover_hit_id_ == "opt_open_folder" || active, false, true, TextAlign::Right);
+                                         hover_hit_id_ == "opt_open_folder" || active, false, true, TextAlign::Right, ActionIcon::Launch);
         std::string fdisp = ellipsize_to_width(fonts_, shorten_home_path(paths_.game_dir), 14.0f * s,
                                                std::max(120.0f * s, orr.x - val_x - 18.0f * s), false, false, 0.01f, true);
         draw_gow_text(dst, fonts_, val_x, cur_y, fdisp, 14.0f * s,
@@ -1955,7 +1956,7 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
     {
         bool active = draw_row_hdr("opt_game_settings", "Game Settings:", cur_y);
         RectF gr = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "Configure", 13.0f * s,
-                                        hover_hit_id_ == "opt_configure_settings" || active, active, true, TextAlign::Right);
+                                        hover_hit_id_ == "opt_configure_settings" || active, active, true, TextAlign::Right, ActionIcon::Settings);
         std::string sdisp = ellipsize_to_width(fonts_, summarize_game_settings(game_settings_, upscaler_avail_), 14.0f * s,
                                                std::max(120.0f * s, gr.x - val_x - 18.0f * s), false, false, 0.01f, true);
         draw_gow_text(dst, fonts_, val_x, cur_y, sdisp, 14.0f * s,
@@ -1972,7 +1973,7 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
     {
         bool active = draw_row_hdr("opt_controls", "Controls:", cur_y);
         RectF cr = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "Configure", 13.0f * s,
-                                        hover_hit_id_ == "opt_configure_controls" || active, active, true, TextAlign::Right);
+                                        hover_hit_id_ == "opt_configure_controls" || active, active, true, TextAlign::Right, ActionIcon::Settings);
         std::string csummary = "In-Game Menu: " + vk_display_name(controls_.menu_key);
         std::string cdisp = ellipsize_to_width(fonts_, csummary, 14.0f * s,
                                                std::max(120.0f * s, cr.x - val_x - 18.0f * s), false, false, 0.01f, true);
@@ -2112,7 +2113,7 @@ void LauncherUI::paint_game_settings(CanvasView dst, const LayoutMetrics& L) {
     float back_y = float(L.h) - 96.0f * s;
     bool reset_active = (focus_id_ == "gs_reset");
     RectF rr = draw_engraved_action(dst, fonts_, right_pad, back_y, "Reset Defaults", 13.0f * s,
-                                    hover_hit_id_ == "gs_reset" || reset_active, reset_active, true, TextAlign::Right);
+                                    hover_hit_id_ == "gs_reset" || reset_active, reset_active, true, TextAlign::Right, ActionIcon::Reset);
     hitboxes_.push_back(HitBox{"gs_reset", "gs_reset", rr.x, rr.y, rr.w, rr.h, true,
                                [this]() { on_reset_game_settings(); }});
 
@@ -2269,7 +2270,7 @@ void LauncherUI::paint_controls(CanvasView dst, const LayoutMetrics& L) {
     float back_y = float(L.h) - 96.0f * s;
     bool reset_active = (focus_id_ == "ctrl_reset");
     RectF rr = draw_engraved_action(dst, fonts_, right_pad, back_y, "Reset Defaults", 13.0f * s,
-                                    hover_hit_id_ == "ctrl_reset" || reset_active, reset_active, true, TextAlign::Right);
+                                    hover_hit_id_ == "ctrl_reset" || reset_active, reset_active, true, TextAlign::Right, ActionIcon::Reset);
     hitboxes_.push_back(HitBox{"ctrl_reset", "ctrl_reset", rr.x, rr.y, rr.w, rr.h, true,
                                [this]() { on_reset_controls(); }});
 
