@@ -39,6 +39,9 @@
 #include "gow1/magic/thunderbolt.h"
 #include "gow1/game/game_object.h"
 #include "gow1/game/script_entities.h"
+#include "gow1/game/script_handlers.h"
+#include "gow1/render/material.h"
+#include "gow1/engine/object.h"
 #include "gow1/game/player_aim_b.h"
 #include "gow1/magic/berserk_blade.h"
 #include "gow1/game/berserk_blade.h"
@@ -50,6 +53,7 @@
 #include "gow1/vfs/tweak_template.h"
 #include "gow1/game/listener.h"
 #include "gow1/foe/fight_grid.h"
+#include "gow1/harness/harness_gow1.h"
 
 extern "C" { extern gowc::bep<gowc::vfs::TweakTemplate> g_0053b63c; }   // the OrbEmitter template (PC k11 orbs aid)
 namespace gowc::game { void player_ctl_destruct(PlayerCtl* p); }
@@ -494,13 +498,11 @@ static u32 g_warp_landing_skip = 0;   // port debug aid (work/a_warp.txt warps)
 void player_brain_after(PlayerBrain* b, rope::Creature* c) {
     const u32 st = c->state;
     const u32 fl = c->flags;
-    static const bool hero_log = std::getenv("GOWC_HEROLOG") != nullptr;   // port debug aid: the hero's state
+    // PC harness (no PS3 counterpart): GOWC_HEROLOG / hero_log, GOWC_GOD / god, GOWC_MAGIC / magic
+    const int hero_log_cfg = harness::g_var_hero_log.get();
+    const bool hero_log = hero_log_cfg > 0;
     static u32 hero_log_n = 0;
-    static const u32 hero_log_every = [] {   // GOWC_HEROLOG=n: every n-th frame (no number: 30)
-        const char* e = std::getenv("GOWC_HEROLOG");
-        const u32 n = e ? u32(std::atoi(e)) : 0;
-        return n >= 1 ? n : 30u;
-    }();
+    const u32 hero_log_every = hero_log ? u32(hero_log_cfg) : 30u;
     // port debug aid: GOWC_KILLHERO=n sets the hero's health (+0x164) to 0 once, at the n-th brain frame
     static const s32 kill_at = [] { const char* e = std::getenv("GOWC_KILLHERO"); return e ? std::atoi(e) : -1; }();
     static u32 brain_n = 0;
@@ -508,15 +510,13 @@ void player_brain_after(PlayerBrain* b, rope::Creature* c) {
         *reinterpret_cast<be<f32>*>(reinterpret_cast<u8*>(c) + 0x164) = 0.0f;
         std::fprintf(stderr, "killhero: health 0 at brain frame %d\n", kill_at);
     }
-    // port debug aid: GOWC_GOD=1 fills the hero's health back up (actor_set_164 to +0x168) below 30
-    static const bool god = std::getenv("GOWC_GOD") != nullptr;
-    if (god && f32(*reinterpret_cast<const be<f32>*>(reinterpret_cast<const u8*>(c) + 0x164)) < 30.0f &&
+    // port debug aid: GOWC_GOD=1 / harness var "god" fills the hero's health back up (actor_set_164 to +0x168) below 30
+    if (harness::g_var_god.get() && f32(*reinterpret_cast<const be<f32>*>(reinterpret_cast<const u8*>(c) + 0x164)) < 30.0f &&
         f32(*reinterpret_cast<const be<f32>*>(reinterpret_cast<const u8*>(c) + 0x164)) > 0.0f)
         engine::actor_set_164(reinterpret_cast<engine::Actor*>(c), f32(c->_168));
-    // port debug aid: GOWC_MAGIC=1 fills the magic (+0x3f0 = g_0053aaa4 +0x5c) back to its top
+    // port debug aid: GOWC_MAGIC=1 / harness var "magic" fills the magic (+0x3f0 = g_0053aaa4 +0x5c) back to its top
     // (the stats' +0x14 + 4 * the magic level +0x40b) when it is below half
-    static const bool magic_fill = std::getenv("GOWC_MAGIC") != nullptr;
-    if (magic_fill) {
+    if (harness::g_var_magic.get()) {
         auto& m = *reinterpret_cast<be<f32>*>(g_0053aaa4 + 0x5c);
         const f32 top = *reinterpret_cast<const be<f32>*>(stats() + 0x14 + 4 * u32(g_0053aaa4[0x77]));
         if (f32(m) < top * 0.5f) m = top;
@@ -530,6 +530,42 @@ void player_brain_after(PlayerBrain* b, rope::Creature* c) {
     static f32 glide[6];
     static s32 glide_n = 0, glide_i = 0;
     static f32 glide_at[3];
+    // PC harness (no PS3 counterpart): apply queued hero_warp / hero_glide requests on the same safe path
+    auto apply_warp = [&](f32 x, f32 y, f32 z) {
+        // as player_place_at 0x282a8 does it: the basis (+8) set, then the actor's slot 5 (placed)
+        auto* a = reinterpret_cast<u8*>(c);
+        engine::Mat4 place;
+        std::memcpy(&place, a + 0x48, sizeof place);
+        place.m[12] = x;
+        place.m[13] = y;
+        place.m[14] = z;
+        std::memcpy(a + 8, &place, sizeof place);
+        engine::vcall<void>(a, 5, &place);
+        // out of the water states (0x80..0x200) into a plain fall, still: a warp from the water would
+        // otherwise keep the swim's buoyancy and rise for ever
+        c->vel = engine::Vec4{0.0f, 0.0f, 0.0f, 0.0f};
+        if (st & 0x380) rope::creature_stand(c, 2);
+        g_warp_landing_skip = 3;   // the placed hero has no ground material yet (+0x220 0)
+    };
+    {
+        // PC harness (no PS3 counterpart): cancel an in-progress glide when a level transition begins.
+        static u32 motion_cancel_seen = 0;
+        if (const u32 gen = harness::gow1_motion_cancel_gen(); gen != motion_cancel_seen) {
+            motion_cancel_seen = gen;
+            glide_n = glide_i = 0;
+        }
+        f32 gl_pts[6];
+        int gl_frames = 0;
+        if (harness::gow1_take_glide(gl_pts, gl_frames)) {
+            for (int k = 0; k < 6; ++k) glide[k] = gl_pts[k];
+            glide_n = s32(gl_frames);
+            glide_i = 0;
+        }
+    }
+    if (f32 wx = 0.0f, wy = 0.0f, wz = 0.0f; harness::gow1_take_warp(wx, wy, wz)) {
+        glide_n = glide_i = 0;
+        apply_warp(wx, wy, wz);
+    }
     if (glide_i > 0 && glide_i < glide_n) {
         // the game put the hero somewhere else (a level swap's player_place_at, a checkpoint): the glide stops
         const engine::Mat4& gl = c->instance->local;
@@ -555,6 +591,25 @@ void player_brain_after(PlayerBrain* b, rope::Creature* c) {
         if (glide_i > 1) g_script_entity_lists.skip_follow = 0;
         if (glide_i == glide_n) std::fprintf(stderr, "warp: glide done at %.1f %.1f %.1f\n", glide[3], glide[4], glide[5]);
         g_warp_landing_skip = 3;
+    }
+    // (test aid, "mats INST N" below: N frames of the instance's material layer 0 red, one line a frame)
+    static u32 matlog_inst = 0, matlog_left = 0;
+    if (matlog_left && matlog_inst) {
+        --matlog_left;
+        auto* in = ptr<engine::Instance>(matlog_inst);
+        void* link = in->children[engine::child_slot(15)].get();
+        const u8* model = link ? reinterpret_cast<const u8*>(engine::obj_from_link(link)) : nullptr;
+        const u8* list = model ? reinterpret_cast<const bep<u8>*>(model + 0xd0)->get() : nullptr;
+        const s32 count = list ? s32(*reinterpret_cast<const be<s32>*>(list + 4)) : 0;
+        const auto* items = count > 0 ? reinterpret_cast<const bep<u8>*>(reinterpret_cast<const bep<u8>*>(list + 8)->get()) : nullptr;
+        char line[512];
+        s32 w = std::snprintf(line, sizeof line, "matlog %u:", matlog_left);
+        for (s32 i = 0; i < count && i < 32 && w < 480; ++i) {
+            auto* m = reinterpret_cast<render::Material*>(items[i].get());
+            const render::MaterialLayer* ly = m && s16(m->layer_count) > 0 ? m->layers[0].get() : nullptr;
+            w += std::snprintf(line + w, sizeof line - w, " %.2f", ly ? f32(ly->color[0]) : -1.0f);
+        }
+        std::fprintf(stderr, "%s\n", line);
     }
     if (static const char* warp = std::getenv("GOWC_WARP"); warp && (warp_n++ % 60) == 0) {
         static char last[128] = {};
@@ -869,6 +924,50 @@ void player_brain_after(PlayerBrain* b, rope::Creature* c) {
                     }
                 }
                 std::fprintf(stderr, "gset %s = %d: %s\n", vn, vv, found ? "set" : "no such GlobalData");
+            } else if (std::strcmp(buf, last) != 0 && std::strncmp(buf, "mats ", 5) == 0) {
+                // "mats INST" (issue #61): the materials of the instance's model (hex address, as "where"
+                // prints it): colour, alpha, layer 0's GPU colour / alpha and their anim player's time
+                std::strcpy(last, buf);
+                u32 ia = 0, frames = 0;
+                std::sscanf(buf + 5, "%x %u", &ia, &frames);
+                matlog_inst = ia, matlog_left = frames;
+                auto* in = ptr<engine::Instance>(ia);
+                void* link = in ? in->children[engine::child_slot(15)].get() : nullptr;
+                const u8* model = link ? reinterpret_cast<const u8*>(engine::obj_from_link(link)) : nullptr;
+                const u8* list = model ? reinterpret_cast<const bep<u8>*>(model + 0xd0)->get() : nullptr;
+                const s32 count = list ? s32(*reinterpret_cast<const be<s32>*>(list + 4)) : 0;
+                const auto* items = count > 0 ? reinterpret_cast<const bep<u8>*>(reinterpret_cast<const bep<u8>*>(list + 8)->get()) : nullptr;
+                for (s32 i = 0; i < count && i < 64; ++i) {
+                    auto* m = reinterpret_cast<render::Material*>(items[i].get());
+                    if (!m) continue;
+                    const render::LayerParams* lp = s16(m->layer_count) > 0 && m->layers[0] ? m->layers[0]->params.get() : nullptr;
+                    auto* an = reinterpret_cast<engine::Obj*>(m->linked.get());
+                    std::fprintf(stderr, "mats %d: col %.2f %.2f %.2f %.2f a %.2f | gpu %.2f %.2f %.2f a %.2f | anim %08x t %.2f\n", i,
+                                 f32(m->color[0]), f32(m->color[1]), f32(m->color[2]), f32(m->color[3]), f32(m->alpha),
+                                 lp ? f32(lp->color[0]) : -1.0f, lp ? f32(lp->color[1]) : -1.0f, lp ? f32(lp->color[2]) : -1.0f,
+                                 lp ? f32(lp->alpha) : -1.0f, addr_of(an), an ? engine::anim_player_time(an) : 0.0f);
+                    for (s32 k = 0; k < s16(m->layer_count) && k < 4; ++k) {
+                        const render::MaterialLayer* ly = m->layers[k].get();
+                        if (!ly) continue;
+                        std::fprintf(stderr, "mats %d.%d: lcol %.2f %.2f %.2f %.2f la %.2f 2c %.2f 30 %.2f tex %08x flags %08x\n", i, k,
+                                     f32(ly->color[0]), f32(ly->color[1]), f32(ly->color[2]), f32(ly->color[3]), f32(ly->alpha),
+                                     f32(ly->_2c), f32(ly->_30), u32(ly->texture), u32(u64(ly->flags)));
+                    }
+                }
+            } else if (char fn[64] = {}; std::strcmp(buf, last) != 0 && std::sscanf(buf, "fire %63s", fn) == 1) {
+                // "fire NAME" (issue #61): the level script trigger of that name fires as when its event comes
+                std::strcpy(last, buf);
+                u32 hits = 0;
+                for (VisitedRecord& r : g_visited_records) {
+                    if (!r.handlers) continue;
+                    for (u32 i = 0; i < u32(u16(r.handler_count)); ++i) {
+                        LevelScriptObj* h = r.handlers.get()[i].get();
+                        if (!h || !h->name || std::strcmp(h->name.get(), fn) != 0) continue;
+                        trigger_fire(h, nullptr);
+                        ++hits;
+                    }
+                }
+                std::fprintf(stderr, "fire %s: %u\n", fn, hits);
             } else if (u32 ls = 0; std::strcmp(buf, last) != 0 && std::sscanf(buf, "lset %u %d", &ls, &vv) == 2 && ls < 0x500) {
                 // "lset SLOT V": the LevelData variable at absolute slot SLOT (as GOWC_VARGET prints)
                 std::strcpy(last, buf);
@@ -876,21 +975,8 @@ void player_brain_after(PlayerBrain* b, rope::Creature* c) {
                 std::fprintf(stderr, "lset LD slot %u = %d\n", ls, vv);
             } else if (std::strcmp(buf, last) != 0 && std::sscanf(buf, "%f %f %f", &x, &y, &z) == 3) {
                 std::strcpy(last, buf);
-                // as player_place_at 0x282a8 does it: the basis (+8) set, then the actor's slot 5 (placed)
-                auto* a = reinterpret_cast<u8*>(c);
-                engine::Mat4 place;
-                std::memcpy(&place, a + 0x48, sizeof place);
-                place.m[12] = x;
-                place.m[13] = y;
-                place.m[14] = z;
-                std::memcpy(a + 8, &place, sizeof place);
-                engine::vcall<void>(a, 5, &place);
-                // out of the water states (0x80..0x200) into a plain fall, still: a warp from the water would
-                // otherwise keep the swim's buoyancy and rise for ever
-                c->vel = engine::Vec4{0.0f, 0.0f, 0.0f, 0.0f};
-                if (st & 0x380) rope::creature_stand(c, 2);
+                apply_warp(x, y, z);
                 std::fprintf(stderr, "warp: hero to %.1f %.1f %.1f\n", x, y, z);
-                g_warp_landing_skip = 3;   // the placed hero has no ground material yet (+0x220 0)
             }
         }
     }
@@ -1703,8 +1789,8 @@ void player_frame(PlayerCtl* p, u32 arg) {
         mz = -f32(c->xf.m[10]);
         mw = 0.0f;
     }
-    {   // port debug aid (GOWC_HEROLOG): the pad's left stick bytes, the controls' stick and move
-        static const bool hero_log = std::getenv("GOWC_HEROLOG") != nullptr;
+    {   // port debug aid (GOWC_HEROLOG / harness var "hero_log"): the pad's left stick bytes, the controls' stick and move
+        const bool hero_log = harness::g_var_hero_log.get() > 0;
         static u32 n = 0;
         if (hero_log && (n++ % 30) == 0) {
             const u8* pad = ptr<u8>(u32(at<be<u32>>(js, 4)));

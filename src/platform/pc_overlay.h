@@ -37,7 +37,7 @@ struct Quad {
     float r = 1, g = 1, b = 1, a = 1;       // colour multipliers and alpha (premultiplied: all four times alpha)
     float texels = 1;                       // atlas texels per image pixel (1: drawn 1:1)
     int page = 0;
-    bool solid = false;                     // a dark box of alpha `a` (no texture)
+    bool solid = false;                     // a box of colour r g b and alpha `a` (no texture)
 };
 // (the RSX thread, at a flip, first) the icons of the frame shown as quads, in drawing order, for an image w x h
 // pixels; returns how many (none while the controls screen is open). No allocation, no drawing on the CPU.

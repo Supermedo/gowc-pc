@@ -11,6 +11,7 @@ namespace gowc {
 
 inline constexpr const char* kProtonPlusFlatpakId = "com.vysp3r.ProtonPlus";
 inline constexpr const char* kProtonPlusFlathubUrl = "https://flathub.org/apps/com.vysp3r.ProtonPlus";
+inline constexpr const char* kNativeLinuxCompatId = "native-linux";
 
 struct ProtonRunner {
     std::string name;
@@ -52,9 +53,18 @@ std::pair<std::string, bool> classify_runner(
 
 std::string steam_proton_compat_id(const std::string& folder_name);
 
+// Construct the built-in Native Linux runtime runner descriptor.
+ProtonRunner make_native_linux_runner(const std::filesystem::path& game_dir);
+
 // Detect and rank Proton runners (on Windows returns a single synthetic "Native Windows" runner).
 // If steam_roots is provided on Linux, scans only those roots (useful for unit tests).
 std::vector<ProtonRunner> detect_proton_runners(
+    const std::optional<std::vector<std::filesystem::path>>& steam_roots = std::nullopt);
+
+// Detect all launchable runtimes for game_dir: prepends Native Linux when native
+// Linux binaries are present, alongside Proton runners when Windows binaries are also installed.
+std::vector<ProtonRunner> detect_runtime_runners(
+    const std::filesystem::path& game_dir,
     const std::optional<std::vector<std::filesystem::path>>& steam_roots = std::nullopt);
 
 std::vector<ProtonRunner> filter_runners_for_steam(

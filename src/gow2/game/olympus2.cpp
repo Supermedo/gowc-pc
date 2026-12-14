@@ -101,7 +101,7 @@ void scr_olympus_orbs2(engine::C4Obj* co) {
         count = 0;
     }
     const u32 lv = hero_item_byte2(0x11);
-    u8* rows = rel(p8(u32(g_00576790)) + 0xec);
+    u8* rows = rel12(p8(u32(g_00576790)) + 0xec);   // PS3 0x11e90c srawi 0xc (issue #51: the unshifted offset gave no emitter)
     u8* row = rows + lv * 0x28;
     u8* c = p8(w(p8(u32(g_00577968)), 4));
     const f32 health = f(hit_volumes_tied2(p8(w(c, 0x1c0))), 0x170);

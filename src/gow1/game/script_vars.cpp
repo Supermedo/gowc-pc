@@ -12,6 +12,7 @@
 
 #include "gow1/engine/script_vm.h"
 #include "gow1/game/script_handlers.h"
+#include "gow1/harness/harness_gow1.h"
 
 namespace gowc::game {
 
@@ -143,9 +144,9 @@ void global_data_write(engine::ScriptVarTable*, u16 index, u32 value) {
 // @gow1 000186b4 @gow2-open 000178ac
 void level_data_read(engine::ScriptVarTable*, u16 index, be<u32>* out) {
     *out = u32(level_var(index)->value);
-    // port debug aid: GOWC_VARGET=1 prints a LevelData read (absolute slot) when its value
+    // port debug aid: GOWC_VARGET=1 / harness var "var_log" prints a LevelData read (absolute slot) when its value
     // differs from the last one printed for that slot
-    static const bool varget = std::getenv("GOWC_VARGET") != nullptr;
+    const bool varget = harness::g_var_var_log.get() != 0;
     if (varget) {
         static u32 seen[0x500];
         static bool init = false;
@@ -164,7 +165,7 @@ void level_data_read(engine::ScriptVarTable*, u16 index, be<u32>* out) {
 // @gow1 0001bd04 @gow2-open 0001b684
 void level_data_write(engine::ScriptVarTable*, u16 index, u32 value) {
     level_var(index)->value = value;
-    static const bool varget = std::getenv("GOWC_VARGET") != nullptr;   // port debug aid
+    const bool varget = harness::g_var_var_log.get() != 0;   // port debug aid (GOWC_VARGET / var_log)
     if (varget)
         std::fprintf(stderr, "varput LD slot %u (i%u) = %d\n", u32(index) + u32(record_of_running().words[6]), u32(index),
                      s32(value));

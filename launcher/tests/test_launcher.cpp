@@ -1,3 +1,4 @@
+#include "controls.hpp"
 #include "embedded_assets.hpp"
 #include "game_copy.hpp"
 #include "game_settings.hpp"
@@ -6,6 +7,7 @@
 #include "steam.hpp"
 #include "steam_art.hpp"
 #include "theme.hpp"
+#include "updater.hpp"
 
 #include <atomic>
 #include <cassert>
@@ -358,6 +360,18 @@ void test_gowc_ini_roundtrip() {
     std::string initial = "\xEF\xBB\xBF# User comment\r\nfullscreen=1\r\ndisc=Z:\\old\\path\r\n";
     gowc::atomic_write_bytes(game_dir / "gowc.ini", initial.data(), initial.size());
 
+#ifdef _WIN32
+    fs::path sample_disc("D:\\Games\\GOW");
+    auto ini_saved = gowc::save_gowc_ini(game_dir, sample_disc, true);
+    CHECK(ini_saved.has_value());
+    auto kv = gowc::read_gowc_ini(game_dir);
+    CHECK(kv["fullscreen"] == "1");
+    CHECK(kv["updates"] == "off");
+    CHECK(kv["disc"] == "D:\\Games\\GOW");
+
+    auto configured = gowc::get_configured_disc(game_dir);
+    CHECK(configured && *configured == sample_disc);
+#else
     auto ini_saved = gowc::save_gowc_ini(game_dir, fs::path("/home/deck/GOW"), true);
     CHECK(ini_saved.has_value());
     auto kv = gowc::read_gowc_ini(game_dir);
@@ -367,6 +381,7 @@ void test_gowc_ini_roundtrip() {
 
     auto configured = gowc::get_configured_disc(game_dir);
     CHECK(configured && *configured == fs::path("/home/deck/GOW"));
+#endif
 
     // Verify comment preserved
     std::ifstream in(game_dir / "gowc.ini");
@@ -485,6 +500,36 @@ void test_game_settings_ini_roundtrip_and_preservation() {
     CHECK(patched.fullscreen == true);
     CHECK(patched.vsync == false);  // Concurrent VSync=0 edit preserved!
 
+    // Custom inline resolution & Max FPS parsers (clamping + flexible separators + validation)
+    auto r1 = gowc::parse_custom_window_size("1600x900");
+    CHECK(r1 && r1->first == 1600 && r1->second == 900);
+    auto r2 = gowc::parse_custom_window_size(" 2560 X 1080 ");
+    CHECK(r2 && r2->first == 2560 && r2->second == 1080);
+    auto r3 = gowc::parse_custom_window_size("1920, 1200");
+    CHECK(r3 && r3->first == 1920 && r3->second == 1200);
+    auto r4 = gowc::parse_custom_window_size("100x100");
+    CHECK(r4 && r4->first == 320 && r4->second == 240);  // clamped to min bounds
+    auto r5 = gowc::parse_custom_window_size("9999x9999");
+    CHECK(r5 && r5->first == 7680 && r5->second == 4320);  // clamped to max bounds
+    CHECK(!gowc::parse_custom_window_size("1920"));
+    CHECK(!gowc::parse_custom_window_size("1920x"));
+    CHECK(!gowc::parse_custom_window_size("abcx720"));
+    CHECK(!gowc::parse_custom_window_size("1280x720px"));
+
+    auto f1 = gowc::parse_custom_max_fps("75");
+    CHECK(f1 && *f1 == 75);
+    auto f2 = gowc::parse_custom_max_fps(" 144 fps ");
+    CHECK(f2 && *f2 == 144);
+    auto f3 = gowc::parse_custom_max_fps("auto");
+    CHECK(f3 && *f3 == 0);
+    auto f4 = gowc::parse_custom_max_fps("0");
+    CHECK(f4 && *f4 == 0);
+    auto f5 = gowc::parse_custom_max_fps("9999");
+    CHECK(f5 && *f5 == 1000);  // clamped to max bound
+    CHECK(!gowc::parse_custom_max_fps(""));
+    CHECK(!gowc::parse_custom_max_fps("-60"));
+    CHECK(!gowc::parse_custom_max_fps("120hz"));
+
     // H3 regression: unreadable existing settings.ini is NOT overwritten
     TempDir td_unr("settings_unr");
     fs::create_directories(td_unr.path / "settings.ini");  // directory cannot be opened/read as regular file
@@ -493,6 +538,31 @@ void test_game_settings_ini_roundtrip_and_preservation() {
 
 void test_proton_detection_ranking_and_env() {
     TempDir td("proton");
+    // Env cleanup restores GOWC_ORIG_* and drops APPDIR
+    std::map<std::string, std::string> dirty_env = {
+        {"APPDIR", "/tmp/.mount_gowc"},
+        {"APPIMAGE", "/home/user/gowc.AppImage"},
+        {"PATH", "/tmp/.mount_gowc/usr/bin:/usr/bin:/bin"},
+        {"GOWC_ORIG_LD_LIBRARY_PATH", ""},
+        {"LD_LIBRARY_PATH", "/tmp/.mount_gowc/usr/lib"},
+    };
+    auto clean = gowc::clean_host_env(dirty_env);
+    CHECK(clean.count("APPDIR") == 0);
+    CHECK(clean.count("APPIMAGE") == 0);
+    CHECK(clean.count("LD_LIBRARY_PATH") == 0);
+    CHECK(clean["PATH"] == "/usr/bin:/bin");
+
+#ifdef _WIN32
+    auto runners = gowc::detect_proton_runners();
+    CHECK(runners.size() == 1);
+    CHECK(runners[0].kind == "native");
+    auto lc = gowc::build_launch_command(td.path / "gow1.exe", runners[0], td.path / "prefix",
+                                         std::nullopt, std::nullopt, fs::path("D:\\Games\\GOW"));
+    CHECK(lc.argv.size() == 1);
+    CHECK(lc.argv[0] == (td.path / "gow1.exe").string());
+    CHECK(lc.env["GOWC_NO_UPDATE"] == "1");
+    CHECK(lc.env.count("STEAM_COMPAT_MOUNTS") == 0);
+#else
     fs::path steam = td.path / "Steam";
     fs::path ge = steam / "compatibilitytools.d" / "GE-Proton9-22";
     fs::path cachy = steam / "compatibilitytools.d" / "proton-cachyos-9.0";
@@ -512,20 +582,6 @@ void test_proton_detection_ranking_and_env() {
     CHECK(runners[2].compat_tool_id == "proton_experimental");
     CHECK(runners[3].compat_tool_id == "proton_9");
 
-    // Env cleanup restores GOWC_ORIG_* and drops APPDIR
-    std::map<std::string, std::string> dirty_env = {
-        {"APPDIR", "/tmp/.mount_gowc"},
-        {"APPIMAGE", "/home/user/gowc.AppImage"},
-        {"PATH", "/tmp/.mount_gowc/usr/bin:/usr/bin:/bin"},
-        {"GOWC_ORIG_LD_LIBRARY_PATH", ""},
-        {"LD_LIBRARY_PATH", "/tmp/.mount_gowc/usr/lib"},
-    };
-    auto clean = gowc::clean_host_env(dirty_env);
-    CHECK(clean.count("APPDIR") == 0);
-    CHECK(clean.count("APPIMAGE") == 0);
-    CHECK(clean.count("LD_LIBRARY_PATH") == 0);
-    CHECK(clean["PATH"] == "/usr/bin:/bin");
-
     // Launch command builder + H4 exact colon-delimited STEAM_COMPAT_MOUNTS matching
     const char* prev_scm = std::getenv("STEAM_COMPAT_MOUNTS");
     std::string saved_scm = prev_scm ? prev_scm : "";
@@ -541,6 +597,7 @@ void test_proton_detection_ranking_and_env() {
     CHECK(lc.env["STEAM_COMPAT_DATA_PATH"] == (td.path / "prefix").string());
     // "/opt/disc-backup" must NOT suppress "/opt/disc"!
     CHECK(lc.env["STEAM_COMPAT_MOUNTS"] == "/opt/disc-backup:/opt/disc");
+#endif
 }
 
 void test_steam_bvdf_lossless_roundtrip() {
@@ -740,6 +797,17 @@ void test_steam_appimage_upgrade_dedup() {
     CHECK(parsed2.has_value());
     auto* sc2 = parsed2->find_ci("shortcuts");
     CHECK(sc2 && std::holds_alternative<gowc::BvdfDict>(*sc2));
+#ifdef _WIN32
+    // Windows native shortcuts must NEVER inject Linux STEAM_COMPAT_MOUNTS or Proton CompatToolMapping.
+    CHECK(!s1.compat_tool_applied.has_value());
+    CHECK(!s2.compat_tool_applied.has_value());
+    for (const auto& [k, v] : std::get<gowc::BvdfDict>(*sc2).entries) {
+        const auto& d = std::get<gowc::BvdfDict>(v);
+        if (const auto* lo = d.find_ci("LaunchOptions"); lo && std::holds_alternative<std::string>(*lo)) {
+            CHECK(std::get<std::string>(*lo).find("STEAM_COMPAT_MOUNTS") == std::string::npos);
+        }
+    }
+#else
     bool saw_updated_mount = false;
     for (const auto& [k, v] : std::get<gowc::BvdfDict>(*sc2).entries) {
         const auto& d = std::get<gowc::BvdfDict>(v);
@@ -752,6 +820,7 @@ void test_steam_appimage_upgrade_dedup() {
         }
     }
     CHECK(saw_updated_mount);
+#endif
 
     // M4 regression: Flatpak Steam rejects host "appimage" shortcut mode cleanly
     gowc::SteamInstallation fp_inst = inst;
@@ -760,6 +829,45 @@ void test_steam_appimage_upgrade_dedup() {
                                           std::nullopt, std::nullopt, true, app_v2, false);
     CHECK(!fp_res.ok);
     CHECK(fp_res.error.find("Flatpak") != std::string::npos);
+}
+
+void test_steam_self_launcher_shortcut() {
+    // Windows "self" shortcut mode: adds standalone launcher without Proton mapping and deduplicates version upgrades
+    TempDir td("self_shortcut");
+    fs::path steam_root = td.path / "Steam";
+    fs::path user_dir = steam_root / "userdata" / "987654";
+    fs::create_directories(user_dir / "config");
+
+    gowc::SteamInstallation inst;
+    inst.root = steam_root;
+    gowc::SteamUser user{"987654", "WinTester", user_dir, user_dir / "config" / "shortcuts.vdf"};
+
+    fs::path exe_v1 = td.path / "God_of_War_Collection_Launcher-0.1.5-win64.exe";
+    fs::path exe_v2 = td.path / "God_of_War_Collection_Launcher-0.1.6-win64.exe";
+    auto r1 = gowc::add_gow_shortcuts(inst, user, td.path / "game", "self", std::string("proton_experimental"),
+                                      std::nullopt, fs::path("/opt/disc"), true, exe_v1, false);
+    CHECK(r1.ok);
+    CHECK(!r1.compat_tool_applied.has_value());
+
+    auto r2 = gowc::add_gow_shortcuts(inst, user, td.path / "game", "self", std::string("proton_experimental"),
+                                      std::nullopt, fs::path("/opt/disc"), true, exe_v2, false);
+    CHECK(r2.ok);
+    CHECK(!r2.compat_tool_applied.has_value());
+
+    std::ifstream in(user.shortcuts_vdf, std::ios::binary);
+    std::vector<uint8_t> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto parsed = gowc::parse_shortcuts_vdf(raw);
+    CHECK(parsed.has_value());
+    auto* sc = parsed->find_ci("shortcuts");
+    CHECK(sc && std::holds_alternative<gowc::BvdfDict>(*sc));
+    const auto& sc_dict = std::get<gowc::BvdfDict>(*sc);
+    CHECK(sc_dict.entries.size() == 1);
+    const auto& entry = std::get<gowc::BvdfDict>(sc_dict.entries[0].second);
+    const auto* exe_v = entry.find_ci("Exe");
+    CHECK(exe_v && std::get<std::string>(*exe_v).find("0.1.6") != std::string::npos);
+    const auto* lo_v = entry.find_ci("LaunchOptions");
+    CHECK(lo_v && std::get<std::string>(*lo_v).empty());
+    CHECK(!fs::exists(steam_root / "config" / "config.vdf"));
 }
 
 void test_proton_posix_spawn_launch() {
@@ -818,6 +926,315 @@ void test_proton_posix_spawn_launch() {
 #endif
 }
 
+void test_controls_bindings_roundtrip() {
+    TempDir td("controls");
+    fs::path game_dir = td.path / "game";
+    fs::create_directories(game_dir);
+
+    // Defaults match upstream src/platform/input_bindings.cpp
+    auto def = gowc::load_controls_config(game_dir);
+    CHECK(def.menu_key == 0x70);  // VK_F1
+    CHECK(def.bindings[0].key[0] == 0x20 && def.bindings[0].key[1] == 'K' && def.bindings[0].pad == gowc::PadInput::A);
+
+    // Token roundtrip including syntax-escaped keys (';' -> "#186")
+    CHECK(gowc::vk_from_token("Space") == 0x20);
+    CHECK(gowc::vk_from_token("F12") == 0x7B);
+    CHECK(gowc::vk_ini_token(0xBA) == "#186");
+    CHECK(gowc::vk_from_token("#186") == 0xBA);
+    CHECK(gowc::vk_ini_token(0) == "-");
+
+    // Pre-existing settings.ini with graphics settings & comments
+    std::string initial = "; keep comment\r\nFullscreen=1\r\nUpscaler=FSR\r\n";
+    gowc::atomic_write_bytes(game_dir / "settings.ini", initial.data(), initial.size());
+
+    gowc::ControlBinding custom{{'F', 0xA0}, gowc::PadInput::X};
+    CHECK(gowc::save_control_binding_patch(game_dir, gowc::ControlAction::Cross, custom));
+    CHECK(gowc::save_controls_menu_key_patch(game_dir, 0x72));  // VK_F3
+
+    auto reloaded = gowc::load_controls_config(game_dir);
+    CHECK(reloaded.menu_key == 0x72);
+    CHECK(reloaded.bindings[0].key[0] == 'F');
+    CHECK(reloaded.bindings[0].key[1] == 0xA0);
+    CHECK(reloaded.bindings[0].pad == gowc::PadInput::X);
+
+    // Graphics settings & comments untouched!
+    auto gs = gowc::load_game_settings(game_dir);
+    CHECK(gs.fullscreen);
+    CHECK(gs.upscaler == 2);
+
+    gowc::ControlsConfig reset_cfg;
+    CHECK(gowc::reset_controls_to_defaults(game_dir, reset_cfg));
+    auto after_reset = gowc::load_controls_config(game_dir);
+    CHECK(after_reset.menu_key == 0x70);
+    CHECK(after_reset.bindings[0].key[0] == 0x20 && after_reset.bindings[0].pad == gowc::PadInput::A);
+    CHECK(gowc::load_game_settings(game_dir).fullscreen);
+}
+
+void test_updater_version_json_and_zip() {
+    CHECK(gowc::updater::is_newer_version("v0.1.6", "0.1.5"));
+    CHECK(gowc::updater::is_newer_version("v0.1.10", "0.1.9"));
+    CHECK(!gowc::updater::is_newer_version("v0.1.5", "0.1.5"));
+    CHECK(!gowc::updater::is_newer_version("v0.1.4", "0.1.5"));
+
+    CHECK(gowc::updater::is_safe_zip_rel_path("gow1.exe"));
+    CHECK(gowc::updater::is_safe_zip_rel_path("licenses/MIT.txt"));
+    CHECK(!gowc::updater::is_safe_zip_rel_path("../evil.exe"));
+    CHECK(!gowc::updater::is_safe_zip_rel_path("/etc/passwd"));
+    CHECK(!gowc::updater::is_safe_zip_rel_path("C:\\evil.exe"));
+
+    std::string release_json = R"({
+      "tag_name": "v0.1.6",
+      "html_url": "https://github.com/Supermedo/gowc-pc/releases/tag/v0.1.6",
+      "assets": [
+        {
+          "name": "GOWC-PC-v0.1.6.zip",
+          "browser_download_url": "https://example.invalid/GOWC-PC-v0.1.6.zip",
+          "size": 12345,
+          "digest": "sha256:AABBCCDD"
+        },
+        {
+          "name": "God_of_War_Collection_Launcher-0.1.6-win64.exe",
+          "browser_download_url": "https://example.invalid/launcher.exe",
+          "size": 6789,
+          "digest": "sha256:11223344"
+        }
+      ]
+    })";
+    auto rel = gowc::updater::parse_github_release_json(release_json, "0.1.5");
+    CHECK(rel.has_value());
+    CHECK(rel->version == "0.1.6");
+    CHECK(rel->game_zip.size == 12345);
+    CHECK(rel->game_zip.sha256 == "aabbccdd");
+    CHECK(rel->launcher_exe.has_value());
+    CHECK(rel->launcher_exe->size == 6789);
+    CHECK(rel->launcher_exe->sha256 == "11223344");
+    CHECK(!gowc::updater::parse_github_release_json(release_json, "0.1.6").has_value());
+
+    // Build a minimal stored ZIP archive containing GOWC-PC/gow1.exe + protected GOWC-PC/gowc.ini
+    auto make_zip = [](const std::vector<std::pair<std::string, std::string>>& items, bool corrupt_crc) {
+        std::string z, cd;
+        auto put16 = [](std::string& s, uint16_t v) {
+            s.push_back(char(v & 0xFF)); s.push_back(char((v >> 8) & 0xFF));
+        };
+        auto put32 = [](std::string& s, uint32_t v) {
+            for (int i = 0; i < 4; ++i) s.push_back(char((v >> (i * 8)) & 0xFF));
+        };
+        for (const auto& [name, data] : items) {
+            uint32_t loff = static_cast<uint32_t>(z.size());
+            uint32_t crc = gowc::updater::crc32_ieee(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+            if (corrupt_crc) crc ^= 0xFFFFFFFFu;
+            put32(z, 0x04034b50u); put16(z, 20); put16(z, 0); put16(z, 0); put16(z, 0); put16(z, 0);
+            put32(z, crc); put32(z, static_cast<uint32_t>(data.size())); put32(z, static_cast<uint32_t>(data.size()));
+            put16(z, static_cast<uint16_t>(name.size())); put16(z, 0);
+            z += name; z += data;
+
+            put32(cd, 0x02014b50u); put16(cd, 20); put16(cd, 20); put16(cd, 0); put16(cd, 0); put16(cd, 0); put16(cd, 0);
+            put32(cd, crc); put32(cd, static_cast<uint32_t>(data.size())); put32(cd, static_cast<uint32_t>(data.size()));
+            put16(cd, static_cast<uint16_t>(name.size())); put16(cd, 0); put16(cd, 0); put16(cd, 0); put16(cd, 0);
+            put32(cd, 0); put32(cd, loff);
+            cd += name;
+        }
+        uint32_t cd_off = static_cast<uint32_t>(z.size());
+        z += cd;
+        put32(z, 0x06054b50u); put16(z, 0); put16(z, 0);
+        put16(z, static_cast<uint16_t>(items.size())); put16(z, static_cast<uint16_t>(items.size()));
+        put32(z, static_cast<uint32_t>(cd.size())); put32(z, cd_off); put16(z, 0);
+        return z;
+    };
+
+    std::string good_zip = make_zip({
+        {"GOWC-PC/gow1.exe", "MZ_FAKE_EXE"},
+        {"GOWC-PC/gowc.ini", "should_be_skipped"},
+        {"GOWC-PC/userdata/save.bin", "should_be_skipped"},
+    }, false);
+    std::vector<gowc::updater::ZipFileEntry> files;
+    std::string err;
+    CHECK(gowc::updater::unzip_release_archive(good_zip, files, err));
+    CHECK(files.size() == 1);
+    CHECK(files[0].rel_path == "gow1.exe");
+    CHECK(files[0].data == "MZ_FAKE_EXE");
+
+    std::string bad_zip = make_zip({{"GOWC-PC/gow1.exe", "MZ_FAKE_EXE"}}, true);
+    CHECK(!gowc::updater::unzip_release_archive(bad_zip, files, err));
+    CHECK(err.find("CRC32") != std::string::npos);
+}
+
+void test_native_linux_binaries_and_sync() {
+#ifndef _WIN32
+    TempDir td("native_sync");
+    fs::path game_dir = td.path / "game";
+    fs::path bundled_native = td.path / "bundled_native";
+    fs::create_directories(game_dir);
+    fs::create_directories(bundled_native / "lib");
+
+    CHECK(!gowc::has_native_binaries(game_dir));
+    write_bytes(bundled_native / "gow1", {'#', '!', '/', 'b', 'i', 'n', '/', 's', 'h', '\n'});
+    write_bytes(bundled_native / "gow2", {'#', '!', '/', 'b', 'i', 'n', '/', 's', 'h', '\n'});
+    write_bytes(bundled_native / "lib" / "libSDL3.so.0", {0x7F, 'E', 'L', 'F'});
+    write_bytes(bundled_native / "gowc-launcher", {0x7F, 'E', 'L', 'F'});  // excluded
+    write_bytes(bundled_native / "gowc.ini", {'b', 'a', 'd'});            // protected
+    write_bytes(game_dir / "gowc.ini", {'k', 'e', 'e', 'p'});
+
+    gowc::AppPaths p;
+    p.game_dir = game_dir;
+    p.icons_dir = td.path / "icons";
+    p.umu_dir = td.path / "umu";
+    p.bundled_native_dir = bundled_native;
+
+    auto res = gowc::sync_bundled_files(p, false);
+    CHECK(res.ok);
+    CHECK(res.synced);
+    CHECK(res.native_synced);
+    CHECK(res.has_native_binaries);
+    CHECK(gowc::has_native_binaries(game_dir));
+    CHECK(fs::is_regular_file(game_dir / "lib" / "libSDL3.so.0"));
+    CHECK(fs::is_regular_file(game_dir / ".gowc_native_version"));
+    CHECK(!fs::exists(game_dir / "gowc-launcher"));
+
+    // Preserve user gowc.ini
+    std::ifstream in(game_dir / "gowc.ini");
+    std::string keep;
+    std::getline(in, keep);
+    CHECK(keep == "keep");
+
+    // Re-running without force is a clean no-op
+    auto res2 = gowc::sync_bundled_files(p, false);
+    CHECK(res2.ok);
+    CHECK(!res2.native_synced);
+    CHECK(res2.has_native_binaries);
+#endif
+}
+
+void test_native_linux_runtime_launch_and_steam() {
+#ifndef _WIN32
+    TempDir td("native_run");
+    fs::path game_dir = td.path / "game";
+    fs::create_directories(game_dir / "lib");
+    fs::path gow1 = game_dir / "gow1";
+    fs::path gow2 = game_dir / "gow2";
+    {
+        std::ofstream ofs(gow1);
+        ofs << "#!/bin/sh\necho NATIVE_OK:$GOWC_DISC:$GOWC_NO_UPDATE:$LD_LIBRARY_PATH\nexit 0\n";
+    }
+    {
+        std::ofstream ofs(gow2);
+        ofs << "#!/bin/sh\nexit 0\n";
+    }
+    ::chmod(gow1.c_str(), 0755);
+    ::chmod(gow2.c_str(), 0755);
+
+    // Native-only game_dir returns only Native Linux
+    auto runners = gowc::detect_runtime_runners(game_dir, std::vector<fs::path>{});
+    CHECK(runners.size() == 1);
+    CHECK(runners[0].name == "Native Linux");
+    CHECK(runners[0].kind == "native");
+    CHECK(runners[0].recommended);
+    CHECK(runners[0].compat_tool_id == gowc::kNativeLinuxCompatId);
+
+    // Launch command uses direct ELF exec, sets GOWC_DISC, GOWC_VK_SHADER_CACHE, LD_LIBRARY_PATH, and zero Proton vars
+    fs::path disc = "/mnt/ps3/God of War Collection";
+    auto lc = gowc::build_launch_command(gow1, runners[0], td.path / "pfx", std::nullopt, std::nullopt, disc);
+    CHECK(lc.argv.size() == 1 && lc.argv[0] == gow1.string());
+    CHECK(lc.cwd == game_dir);
+    CHECK(lc.env["GOWC_NO_UPDATE"] == "1");
+    CHECK(lc.env["GOWC_DISC"] == disc.string());
+    CHECK(lc.env.count("GOWC_VK_SHADER_CACHE") == 1);
+    CHECK(lc.env["LD_LIBRARY_PATH"].find((game_dir / "lib").string()) == 0);
+    CHECK(lc.env.count("STEAM_COMPAT_DATA_PATH") == 0);
+    CHECK(lc.env.count("WINEPREFIX") == 0);
+
+    // Execute native binary directly and verify captured output
+    fs::path log_file = td.path / "native.log";
+    int rc = gowc::launch_exe(gow1, runners[0], td.path / "pfx", true, disc, log_file);
+    CHECK(rc == 0);
+    std::ifstream lin(log_file);
+    std::string log_text((std::istreambuf_iterator<char>(lin)), std::istreambuf_iterator<char>());
+    CHECK(log_text.find("NATIVE_OK:/mnt/ps3/God of War Collection:1:") != std::string::npos);
+
+    // Native Linux Steam shortcuts point directly to gow1 / gow2 with no CompatToolMapping
+    fs::path steam_root = td.path / "Steam";
+    fs::path user_dir = steam_root / "userdata" / "99999";
+    fs::create_directories(user_dir / "config");
+    fs::create_directories(steam_root / "config");
+    gowc::SteamInstallation inst;
+    inst.root = steam_root;
+    gowc::SteamUser user{"99999", "LinuxUser", user_dir, user_dir / "config" / "shortcuts.vdf"};
+    auto sr = gowc::add_gow_shortcuts(inst, user, game_dir, "separate", std::nullopt,
+                                      std::nullopt, disc, true, std::nullopt, false, true);
+    CHECK(sr.ok);
+    CHECK(sr.added_or_updated.size() == 2);
+    CHECK(!sr.compat_tool_applied.has_value());
+    CHECK(!fs::exists(steam_root / "config" / "config.vdf"));
+
+    std::ifstream sin(user.shortcuts_vdf, std::ios::binary);
+    std::vector<uint8_t> raw((std::istreambuf_iterator<char>(sin)), std::istreambuf_iterator<char>());
+    auto parsed = gowc::parse_shortcuts_vdf(raw);
+    CHECK(parsed.has_value());
+    auto* sc = parsed->find_ci("shortcuts");
+    CHECK(sc && std::holds_alternative<gowc::BvdfDict>(*sc));
+    bool saw_native_gow1 = false;
+    for (const auto& [k, v] : std::get<gowc::BvdfDict>(*sc).entries) {
+        const auto& d = std::get<gowc::BvdfDict>(v);
+        const auto* ex = d.find_ci("Exe");
+        const auto* lo = d.find_ci("LaunchOptions");
+        if (ex && std::get<std::string>(*ex) == ("\"" + gow1.string() + "\"")) {
+            saw_native_gow1 = true;
+            CHECK(lo && std::get<std::string>(*lo).find("GOWC_DISC=") != std::string::npos);
+            CHECK(lo && std::get<std::string>(*lo).find("STEAM_COMPAT_MOUNTS") == std::string::npos);
+        }
+    }
+    CHECK(saw_native_gow1);
+#endif
+}
+
+void test_native_migration_prompt_and_prefs() {
+#ifndef _WIN32
+    TempDir td("mig_prefs");
+    gowc::AppPaths p;
+    p.config_dir = td.path / "config";
+    p.game_dir = td.path / "game";
+    p.prefix_dir = td.path / "prefix";
+    fs::create_directories(p.game_dir);
+
+    // 1. Fresh install with native + Windows binaries but no gowc.ini / prefix -> do NOT prompt
+    write_bytes(p.game_dir / "gow1", {'#', '!', '/', 'b', 'i', 'n', '/', 's', 'h', '\n'});
+    write_bytes(p.game_dir / "gow2", {'#', '!', '/', 'b', 'i', 'n', '/', 's', 'h', '\n'});
+    ::chmod((p.game_dir / "gow1").c_str(), 0755);
+    ::chmod((p.game_dir / "gow2").c_str(), 0755);
+    write_bytes(p.game_dir / "gamesel.exe", {'M', 'Z'});
+    write_bytes(p.game_dir / "gow1.exe", {'M', 'Z'});
+    write_bytes(p.game_dir / "gow2.exe", {'M', 'Z'});
+
+    auto prefs0 = gowc::load_launcher_prefs(p.config_dir);
+    CHECK(!prefs0.native_migration_prompted);
+    CHECK(prefs0.preferred_runtime.empty());
+    CHECK(!gowc::should_prompt_native_migration(p, prefs0));
+
+    // 2. Existing Proton user (has gowc.ini or Proton prefix) -> MUST prompt
+    write_bytes(p.game_dir / "gowc.ini", {'d', 'i', 's', 'c', '=', 'Z', ':', '\\', 'g', 'a', 'm', 'e', '\n'});
+    CHECK(gowc::should_prompt_native_migration(p, prefs0));
+
+    // 3. After user answers (Yes -> native, or No -> proton), prefs round-trip and prompt never repeats
+    gowc::LauncherPrefs chosen_native{true, "native"};
+    CHECK(gowc::save_launcher_prefs(p.config_dir, chosen_native));
+    auto loaded_native = gowc::load_launcher_prefs(p.config_dir);
+    CHECK(loaded_native.native_migration_prompted);
+    CHECK(loaded_native.preferred_runtime == "native");
+    CHECK(!gowc::should_prompt_native_migration(p, loaded_native));
+
+    gowc::LauncherPrefs chosen_proton{true, "proton"};
+    CHECK(gowc::save_launcher_prefs(p.config_dir, chosen_proton));
+    auto loaded_proton = gowc::load_launcher_prefs(p.config_dir);
+    CHECK(loaded_proton.native_migration_prompted);
+    CHECK(loaded_proton.preferred_runtime == "proton");
+    CHECK(!gowc::should_prompt_native_migration(p, loaded_proton));
+
+    // 4. Native-only install (no Windows .exe files) -> never prompts even with gowc.ini
+    fs::remove(p.game_dir / "gow1.exe");
+    CHECK(!gowc::should_prompt_native_migration(p, prefs0));
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -835,7 +1252,13 @@ int main() {
     RUN_TEST(test_steam_grid_artwork_png);
     RUN_TEST(test_steam_vdf_depth_limit);
     RUN_TEST(test_steam_appimage_upgrade_dedup);
+    RUN_TEST(test_steam_self_launcher_shortcut);
     RUN_TEST(test_proton_posix_spawn_launch);
+    RUN_TEST(test_controls_bindings_roundtrip);
+    RUN_TEST(test_updater_version_json_and_zip);
+    RUN_TEST(test_native_linux_binaries_and_sync);
+    RUN_TEST(test_native_linux_runtime_launch_and_steam);
+    RUN_TEST(test_native_migration_prompt_and_prefs);
 
     std::cout << "Summary: " << (g_tests_run - g_tests_failed) << "/" << g_tests_run << " passed.\n";
     return g_tests_failed == 0 ? 0 : 1;

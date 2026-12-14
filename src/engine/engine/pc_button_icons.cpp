@@ -267,6 +267,9 @@ bool prompt_shape(PromptRun& r, const ShapeLook& s, const SBox& box) {
     return false;
 }
 
+// the stick icon of a stick rotation, as a part of the disc's half width (GOWC_ROTATE_ICON=<f>: test aid)
+const f32 kRotateIcon = [] { const char* e = std::getenv("GOWC_ROTATE_ICON"); return e && atof(e) > 0 ? f32(atof(e)) : 0.27f; }();
+
 void prompt_icon(const PromptRun& r, int action, const SBox& b, f32 alpha) {
     if (!b.ok() || alpha <= 0.0f) return;
     platform::overlay::add_icon(action, b.x0, b.y0, b.x1, b.y1, alpha, false, r.tint[0], r.tint[1], r.tint[2]);
@@ -293,7 +296,9 @@ void prompt_done(const PromptRun& r) {
             prompt_icon(r, act, square(r.disc.cx(), r.disc.cy(), r.disc.w() * 0.5f * 0.6f), alpha);
         break;
     case Kind::Rotate:
-        if (r.disc.ok()) prompt_icon(r, act, square(r.disc.cx(), r.disc.cy(), r.disc.w() * 0.5f * 0.42f), alpha);
+        // (issue #57) the icon fits inside the gold arrow's reach: its head comes in to about half the ring's
+        // radius, and a larger icon (0.42 of the disc before) hid it, so the way to turn could not be seen
+        if (r.disc.ok()) prompt_icon(r, act, square(r.disc.cx(), r.disc.cy(), r.disc.w() * 0.5f * kRotateIcon), alpha);
         break;
     case Kind::StickRot:
         if (r.key.ok()) prompt_icon(r, act, square(r.key.cx(), r.key.cy(), r.key.w() * 0.5f * 0.5f), alpha);

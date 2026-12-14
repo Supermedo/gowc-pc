@@ -1,0 +1,295 @@
+{
+  "name": "ultrawide gow2 ${size}",
+  "description": "Parameterized GOW2 ultrawide set (default 3440x1440 / 21:9; override with --set size=5120x1440 for 32:9), AspectRatio=Auto: title, New Game in-engine intro and FMV, Rhodes (Rhod10) gameplay, Power Up menu.",
+  "game": "gow2",
+  "vars": {
+    "size": "3440x1440"
+  },
+  "launch": {
+    "game": "gow2",
+    "fixed_step": true,
+    "restart": true,
+    "size": "$size",
+    "timeout": 180,
+    "env": {
+      "GOWC_NO_LOAD": "1",
+      "GOWC_MOVIE_SKIP": "1"
+    }
+  },
+  "defaults": {
+    "timeout_ms": 30000
+  },
+  "steps": [
+    {
+      "comment": "Off-screen gamescope output and game window are both set by launch.size; screenshots come out at that size"
+    },
+    {
+      "comment": "AspectRatio exists only in the ultrawide build: allow_error keeps the same file usable on a pre-ultrawide build for before/after pairs"
+    },
+    {
+      "cmd": "input_mode",
+      "args": {
+        "script_only": true
+      },
+      "expect": {
+        "script_only": true
+      }
+    },
+    {
+      "until": {
+        "cmd": "status",
+        "expect": {
+          "can_shoot": true
+        }
+      },
+      "timeout_ms": 60000,
+      "every_ms": 250
+    },
+    {
+      "label": "AspectRatio=Auto",
+      "cmd": "settings_set",
+      "args": {
+        "name": "AspectRatio",
+        "value": "Auto"
+      },
+      "allow_error": true
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "flow_state_name": "menu"
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 90000,
+      "every_ms": 200,
+      "label": "title menu"
+    },
+    {
+      "cmd": "button_icons",
+      "args": {
+        "mode": "ps"
+      },
+      "expect": {
+        "shown": "ps"
+      }
+    },
+    {
+      "comment": "Let the title fade in fully"
+    },
+    {
+      "wait": {
+        "frames": 120
+      }
+    },
+    {
+      "shot": "gow2_00_title",
+      "size": "$size",
+      "not_black": true,
+      "retry": {
+        "times": 3,
+        "wait_frames": 10
+      }
+    },
+    {
+      "comment": "New Game: GOW2 opens with an in-engine intro (IntroHUD), then a pre-rendered FMV, then Rhodes (Rhod10) gameplay"
+    },
+    {
+      "label": "New Game",
+      "press": [
+        "cross"
+      ],
+      "ticks": 6
+    },
+    {
+      "wait": {
+        "frames": 40
+      }
+    },
+    {
+      "label": "difficulty",
+      "press": [
+        "cross"
+      ],
+      "ticks": 6
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "movie_playing": true,
+          "movie_name": "IntroHUD"
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 60000,
+      "every_ms": 200,
+      "label": "intro started"
+    },
+    {
+      "comment": "300 frames into the in-engine part of the intro (rendered Hor+, so it fills the width)"
+    },
+    {
+      "wait": {
+        "frames": 300
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "shot": "gow2_01_intro_ingame",
+      "size": "$size",
+      "not_black": true,
+      "retry": {
+        "times": 3,
+        "wait_frames": 10
+      }
+    },
+    {
+      "comment": "start moves the intro on to its pre-rendered FMV (movie_stage 11)"
+    },
+    {
+      "label": "start: on to the FMV",
+      "pad": "f0+4:start"
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "movie_stage": 11
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 60000,
+      "every_ms": 200,
+      "label": "intro FMV"
+    },
+    {
+      "wait": {
+        "frames": 60
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "shot": "gow2_02_intro_fmv",
+      "size": "$size",
+      "not_black": true,
+      "retry": {
+        "times": 3,
+        "wait_frames": 10
+      }
+    },
+    {
+      "comment": "cross (with GOWC_MOVIE_SKIP=1) skips the FMV into Rhod10; a few spaced presses in case the first lands before it is skippable; god mode so the fight cannot end the run"
+    },
+    {
+      "label": "skip FMV",
+      "pad": "f0+4:cross;f60+4:cross;f120+4:cross;f180+4:cross"
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "flow_state_name": "playing",
+          "movie_playing": false,
+          "level": "Rhod10",
+          "hero_present": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 200,
+      "label": "Rhod10 playing"
+    },
+    {
+      "var": {
+        "god": 1
+      }
+    },
+    {
+      "comment": "Rhod10 opens with a ~6 s scripted camera move (controls locked, no HUD); the HUD and the first soldiers come in once controls unlock"
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "controls_locked": false
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 60000,
+      "every_ms": 200,
+      "label": "controls unlocked"
+    },
+    {
+      "wait": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "gow2_03_rhod10",
+      "size": "$size",
+      "not_black": true,
+      "retry": {
+        "times": 3,
+        "wait_frames": 10
+      }
+    },
+    {
+      "comment": "Power Up menu over the game (start)"
+    },
+    {
+      "press": [
+        "start"
+      ],
+      "ticks": 4,
+      "wait": false
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "game_paused": true
+        },
+        "allow_error": false
+      },
+      "timeout_ms": 10000,
+      "every_ms": 100
+    },
+    {
+      "wait": {
+        "frames": 30
+      }
+    },
+    {
+      "comment": "the first open shows a Power Up Info popup: dismiss it with cross"
+    },
+    {
+      "press": [
+        "cross"
+      ],
+      "ticks": 4
+    },
+    {
+      "wait": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "gow2_04_powerup_menu",
+      "size": "$size",
+      "not_black": true,
+      "retry": {
+        "times": 3,
+        "wait_frames": 10
+      }
+    },
+    {
+      "press": [
+        "triangle"
+      ],
+      "ticks": 4
+    }
+  ],
+  "stop": true
+}

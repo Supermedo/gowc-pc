@@ -12,6 +12,14 @@
 //   buttons 2: PS 1, touchpad click 2.
 #include "platform/ps_pad.h"
 
+#ifndef _WIN32
+namespace gowc::platform::ps_pad {
+// On Linux, SDL3 SDL_Gamepad handles DualShock 4 and DualSense input and rumble directly in window.cpp.
+bool read(bindings::RawPad&) { return false; }
+void rumble(uint8_t, uint8_t) {}
+}  // namespace gowc::platform::ps_pad
+#else
+
 #include <windows.h>
 #include <setupapi.h>
 #include <hidsdi.h>
@@ -317,3 +325,4 @@ void rumble(uint8_t large, uint8_t small) {
 }
 
 }  // namespace gowc::platform::ps_pad
+#endif

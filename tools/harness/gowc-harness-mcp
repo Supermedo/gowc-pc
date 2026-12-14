@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Launcher for the God of War Collection PC MCP agent harness server."""
+from __future__ import annotations
+
+import os
+import sys
+
+_HERE = os.path.dirname(os.path.realpath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+from gowc_harness.mcp_server import main
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -29,6 +29,8 @@ extern gowc::be<gowc::u32> g_006a0fdc;     // ... and the bytes of it used this 
 
 namespace gowc::engine {
 
+void pc_stick_label_drawn(const u8* entry, FlpMovie* flp);   // PC feature (flash_movie.cpp)
+
 void part_shader_hook(u32);   // 0x19fac8 (c13_frame.cpp, empty)
 
 FlashTypeOn g_flash_type_on;   // @gow1 0069e7c8 @gow2 007f0dc0
@@ -410,6 +412,7 @@ void flash_text_update(const u8* text, FlashObj* o, u32 depth, const Mat4* m, co
     FlashSprite* s = sprite_of(o);
     FlashPlayer* p = s->player.get();
     FlpMovie* mv = p->movie.get();
+    pc_stick_label_drawn(text, mv);   // PC feature: the Controller Display's right-stick labels (flash_movie.cpp)
     f32 x = 0.0f, y = 0.0f, scale = 1.0f;
     Mat4 sm{};
     sm.m[0] = 1.0f;

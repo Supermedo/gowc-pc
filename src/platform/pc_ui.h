@@ -27,7 +27,7 @@ inline void sig_mix(Canvas& c, uint64_t v) {
 inline void sig_mix(Canvas& c, float v) {
     uint32_t u;
     std::memcpy(&u, &v, 4);
-    sig_mix(c, uint64_t(u) | 0x100000000ull);
+    sig_mix(c, uint64_t(uint64_t(u) | UINT64_C(0x100000000)));
 }
 inline void sig_mix(Canvas& c, const char* s) {
     uint64_t h = 0xcbf29ce484222325ull;

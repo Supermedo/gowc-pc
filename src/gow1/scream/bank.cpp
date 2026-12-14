@@ -164,7 +164,7 @@ void unload_midi(MidiBlock* m) {
     if (g_unloading_multi_midi == 0) detach_midi(m);
     if (u32(m->data_id) == kMidiDIMM) {   // an MMID: unload its blocks first
         g_unloading_multi_midi = 1;
-        for (s32 i = 0; i < m->num_blocks; i++) unload_midi(m->blocks[i]);
+        for (s32 i = 0; i < m->num_blocks; i++) unload_midi(m->blocks()[i]);
         g_unloading_multi_midi = 0;
     }
     MidiBlock* head = g_midi_blocks;
@@ -304,8 +304,8 @@ s32 relocate_midi(MidiBlock* m) {
         if (s16(m->version) < 2) return 0;
         add_midi_block(m);
         for (s32 i = 0; i < m->num_blocks; i++) {
-            MidiBlock* sub = ptr<MidiBlock>(base + u32(m->blocks[i].addr));
-            m->blocks[i] = sub;
+            MidiBlock* sub = ptr<MidiBlock>(base + u32(m->blocks()[i].addr));
+            m->blocks()[i] = sub;
             relocate_midi(sub);
             sub->parent = m;
         }

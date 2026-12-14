@@ -1,7 +1,11 @@
 // SuperMedo God of War Collection PC - the PC settings, see settings.h.
 #include "platform/settings.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "platform/linux_compat.h"
+#endif
 
 #include <atomic>
 #include <cstdio>
@@ -35,14 +39,24 @@ constexpr Def kDefs[kKeyCount] = {
     {"Upscaler", 0, 0, 2},
     {"UpscaleMode", 1, 0, 4},
     {"Sharpness", 3, 0, 10},
+    {"ShowFPS", 0, 0, 1},
+    {"RenderHeight", 0, 0, 4320},
+    {"CameraFov", 100, 75, 150},
+    {"CameraDistance", 100, 80, 130},
+    {"PhotoMode", 0, 0, 1},
+    {"ControlPreset", 0, 0, 4},
+    {"CustomButtons", 0x1ac688, 0, 0x1fffff},   // (each action on its own button: 0 1 2 3 4 5 6)
+    {"CustomFlags", 0, 0, 0xff},
 };
 
 // values written by name
 const char* const kUpscalerNames[] = {"Off", "DLSS", "FSR"};
 const char* const kUpscaleModeNames[] = {"Native", "Quality", "Balanced", "Performance", "UltraPerformance"};
+const char* const kControlPresetNames[] = {"Classic", "ClassicPlus", "Modern", "Southpaw", "Custom"};
 int value_count(Key k, const char* const** names) {
     if (k == kUpscaler) { *names = kUpscalerNames; return 3; }
     if (k == kUpscaleMode) { *names = kUpscaleModeNames; return 5; }
+    if (k == kControlPreset) { *names = kControlPresetNames; return 5; }
     return 0;
 }
 // a value as written: a name (any case; DLAA / NativeAA also stand for Native) or a number
@@ -64,6 +78,7 @@ std::atomic<int> g_val[kKeyCount];
 std::once_flag g_once;
 std::mutex g_file_lock;
 
+#ifdef _WIN32
 std::wstring file_path() {
     wchar_t exe[MAX_PATH];
     const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -71,12 +86,19 @@ std::wstring file_path() {
     const size_t slash = p.find_last_of(L"\\/");
     return (slash == std::wstring::npos ? std::wstring() : p.substr(0, slash + 1)) + L"settings.ini";
 }
+#else
+std::string file_path() { return (gowc::linux_compat::exe_dir() / "settings.ini").string(); }
+#endif
 
 int clamp(Key k, int v) { return v < kDefs[k].lo ? kDefs[k].lo : v > kDefs[k].hi ? kDefs[k].hi : v; }
 
 void load() {
     for (int k = 0; k < kKeyCount; ++k) g_val[k] = kDefs[k].def;
+#ifdef _WIN32
     FILE* f = _wfopen(file_path().c_str(), L"rb");
+#else
+    FILE* f = std::fopen(file_path().c_str(), "rb");
+#endif
     if (!f) return;
     char line[256];
     while (std::fgets(line, sizeof line, f)) {
@@ -95,7 +117,11 @@ void ensure() { std::call_once(g_once, load); }
 
 void save() {
     std::lock_guard lk(g_file_lock);
+#ifdef _WIN32
     FILE* f = _wfopen(file_path().c_str(), L"wb");
+#else
+    FILE* f = std::fopen(file_path().c_str(), "wb");
+#endif
     if (!f) return;
     std::fputs("; God of War Collection PC settings\r\n", f);
     for (int k = 0; k < kKeyCount; ++k) {
@@ -107,6 +133,9 @@ void save() {
 }
 
 }  // namespace
+
+const char* key_name(Key k) { return k >= 0 && k < kKeyCount ? kDefs[k].name : nullptr; }
+int default_value(Key k) { return k >= 0 && k < kKeyCount ? kDefs[k].def : 0; }
 
 const char* value_name(Key k, int v) {
     const char* const* names = nullptr;

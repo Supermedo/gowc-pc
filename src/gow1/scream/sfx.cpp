@@ -191,7 +191,7 @@ void update_handler_pitch(Handler* h) {
             Voice& vo = g_voices[v];
             vo._48 = 0;
             if (h->flags & 2) continue;   // paused
-            f32 p = scale * f32(vo.base_pitch);
+            f32 p = scale * f32(vo.base_pitch());
             p = p * 4096.0f;
             synth_set_voice_pitch(v, s32(p));
         }

@@ -1,6 +1,7 @@
 // SuperMedo God of War Collection PC - the game window (Win32), see window.h.
 #include "platform/window.h"
 
+#ifdef _WIN32
 #include <windows.h>
 
 #include <atomic>
@@ -29,6 +30,14 @@ RECT g_saved_rect{};
 LONG_PTR g_saved_style = 0;
 std::atomic<MessageHook> g_hooks[8];
 std::atomic<void (*)()> g_close{nullptr};
+bool g_offscreen = false;   // PC harness: set once by window_thread before the window exists (see offscreen())
+
+// PC harness (no PS3 counterpart): where an off-screen window goes, just right of every monitor, so no part of it
+// is ever on a screen. Asked again on every move, in case monitors came or went.
+POINT offscreen_origin() {
+    return POINT{GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64,
+                 GetSystemMetrics(SM_YVIRTUALSCREEN)};
+}
 
 void apply_title(HWND h) {
     wchar_t t[256];
@@ -70,8 +79,8 @@ void apply_size(HWND h, uint32_t w, uint32_t h_) {
     const double max_w = double((work.right - work.left) - (frame.right - frame.left));
     const double max_h = double((work.bottom - work.top) - (frame.bottom - frame.top));
     double k = 1.0;
-    if (double(w) > max_w) k = max_w / double(w);
-    if (double(h_) * k > max_h) k = max_h / double(h_);
+    if (double(w) > max_w && !g_offscreen) k = max_w / double(w);   // (off-screen: the exact size, no screen to fit)
+    if (double(h_) * k > max_h && !g_offscreen) k = max_h / double(h_);
     const LONG cw = LONG(double(w) * k), ch = LONG(double(h_) * k);
     RECT r{0, 0, cw, ch};
     AdjustWindowRect(&r, DWORD(style), FALSE);
@@ -83,12 +92,44 @@ void apply_size(HWND h, uint32_t w, uint32_t h_) {
     settings::set(settings::kWindowHeight, int(ch));
 }
 
+// PC harness (no PS3 counterpart): keeps an off-screen window off every screen and never active. Every move
+// (fullscreen, a new size, Windows moving lost windows back after a monitor change) is pinned to offscreen_origin()
+// and made without activating, and any size up to 16384 is allowed (Windows limits windows to about the desktop).
+// true: the message is answered (*result); false: the default handling follows (a move goes on, pinned).
+bool offscreen_message(UINT m, LPARAM l, LRESULT& result) {
+    switch (m) {
+    case WM_WINDOWPOSCHANGING: {
+        auto* wp = reinterpret_cast<WINDOWPOS*>(l);
+        const POINT o = offscreen_origin();
+        wp->x = o.x;
+        wp->y = o.y;
+        wp->flags = (wp->flags & ~UINT(SWP_NOMOVE)) | SWP_NOACTIVATE;
+        return false;
+    }
+    case WM_GETMINMAXINFO: {
+        auto* mm = reinterpret_cast<MINMAXINFO*>(l);
+        mm->ptMaxTrackSize = POINT{16384 + 64, 16384 + 64};
+        mm->ptMaxSize = mm->ptMaxTrackSize;
+        result = 0;
+        return true;
+    }
+    case WM_MOUSEACTIVATE:
+        result = MA_NOACTIVATE;
+        return true;
+    }
+    return false;
+}
+
 LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     for (auto& slot : g_hooks) {
         MessageHook hook = slot.load();
         if (!hook) break;
         intptr_t r = 0;
         if (hook(h, m, w, l, &r)) return r;
+    }
+    if (g_offscreen) {
+        LRESULT r = 0;
+        if (offscreen_message(m, l, r)) return r;
     }
     switch (m) {
     case WM_CLOSE:
@@ -122,6 +163,10 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == VK_F11 && !(l & (1 << 30))) {
             apply_fullscreen(h, !g_fullscreen.load());
             settings::set(settings::kFullscreen, g_fullscreen.load() ? 1 : 0);
+            return 0;
+        }
+        if (w == VK_F3 && !(l & (1 << 30))) {   // (issue #59) the frame rate counter on / off
+            settings::set(settings::kShowFps, settings::get(settings::kShowFps) ? 0 : 1);
             return 0;
         }
         break;
@@ -180,19 +225,30 @@ void window_thread(uint32_t width, uint32_t height) {
             wy = work.top + 16;
         }
     }
-    HWND h = CreateWindowExW(no_activate ? WS_EX_NOACTIVATE : 0, wc.lpszClassName, kTitle,
-                             no_activate ? WS_OVERLAPPEDWINDOW : (WS_OVERLAPPEDWINDOW | WS_VISIBLE), wx, wy,
-                             r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+    // (PC harness GOWC_OFFSCREEN=1, only with GOWC_HARNESS: the window is shown, so Direct3D 12 presents and
+    // screenshots work as usual, but right of every monitor, without a taskbar button or Alt+Tab entry
+    // (WS_EX_TOOLWINDOW), and never active (WS_EX_NOACTIVATE), so it takes no keyboard input: see offscreen())
+    g_offscreen = offscreen();
+    DWORD ex_style = no_activate ? WS_EX_NOACTIVATE : 0;
+    if (g_offscreen) {
+        const POINT o = offscreen_origin();
+        wx = o.x;
+        wy = o.y;
+        ex_style = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+    }
+    const DWORD style = (no_activate || g_offscreen) ? WS_OVERLAPPEDWINDOW : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    HWND h = CreateWindowExW(ex_style, wc.lpszClassName, kTitle, style, wx, wy, r.right - r.left, r.bottom - r.top,
+                             nullptr, nullptr, wc.hInstance, nullptr);
     if (!h) {
         gowc::log("[window] CreateWindowEx failed (%lu)\n", GetLastError());
         g_failed = true;
         return;
     }
-    if (no_activate) ShowWindow(h, SW_SHOWNOACTIVATE);
+    if (no_activate || g_offscreen) ShowWindow(h, SW_SHOWNOACTIVATE);
     if (settings::get(settings::kFullscreen)) apply_fullscreen(h, true);   // the PC setting (settings.ini)
     g_focus = GetForegroundWindow() == h;
     g_hwnd = h;
-    gowc::log("[window] created %ux%u\n", width, height);
+    gowc::log("[window] created %ux%u%s\n", width, height, g_offscreen ? " off-screen (GOWC_OFFSCREEN)" : "");
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
@@ -222,6 +278,14 @@ bool create(uint32_t width, uint32_t height) {
 }
 
 bool exists() { return g_hwnd.load() != nullptr; }
+
+bool offscreen() {
+    const char* harness = std::getenv("GOWC_HARNESS");
+    if (!harness || !*harness || (harness[0] == '0' && !harness[1])) return false;   // the harness is off
+    const char* e = std::getenv("GOWC_OFFSCREEN");
+    return e && *e && *e != '0';
+}
+
 void* hwnd() { return g_hwnd.load(); }
 
 void client_size(uint32_t& width, uint32_t& height) {
@@ -260,5 +324,332 @@ void add_message_hook(MessageHook hook) {
 }
 
 void set_close_handler(void (*handler)()) { g_close = handler; }
+#else
+// Linux native SDL3 window, Vulkan surface, keyboard & gamepad input pump (PC feature, no PS3 counterpart).
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "gowc/arena.h"
+#include "platform/exit_trace.h"
+#include "platform/linux_compat.h"
+#include "platform/linux_sdl3.h"
+#include "platform/settings.h"
+
+namespace gowc::platform::window {
+
+// (Linux, PR #67 with #70: the harness's off-screen switch, as on Windows; the SDL3 window does not use it yet)
+bool offscreen() {
+    const char* harness = std::getenv("GOWC_HARNESS");
+    if (!harness || !*harness || (harness[0] == '0' && !harness[1])) return false;   // the harness is off
+    const char* e = std::getenv("GOWC_OFFSCREEN");
+    return e && *e && *e != '0';
+}
+
+namespace {
+
+std::atomic<sdl3::SDL_Window*> g_win{nullptr};
+std::atomic<bool> g_failed{false}, g_fullscreen{false}, g_focus{false}, g_minimized{false};
+std::atomic<uint32_t> g_w{1280}, g_h{720};
+std::atomic<void (*)()> g_close{nullptr};
+
+std::mutex g_create_lock;
+std::mutex g_cmd_lock;
+std::condition_variable g_cmd_cv;
+std::string g_pending_title;
+bool g_title_dirty = false;
+int g_pending_fs = -1;
+uint32_t g_pending_w = 0, g_pending_h = 0;
+
+// Surface creation marshaled onto the SDL thread (safe on both Wayland and X11)
+bool g_surf_req = false;
+void* g_surf_inst = nullptr;
+uint64_t g_surf_out = 0;
+bool g_surf_ok = false;
+bool g_surf_done = false;
+
+std::mutex g_pad_lock;
+LinuxGamepadState g_pad_state{};
+std::atomic<uint32_t> g_rumble_packed{0};
+std::atomic<bool> g_rumble_dirty{false};
+
+bool env_on(const char* name) {
+    const char* e = std::getenv(name);
+    return e && *e && *e != '0';
+}
+
+bool offscreen_or_headless() {
+    if (env_on("GOWC_HEADLESS") || env_on("GOWC_VK_OFFSCREEN") || env_on("GOWC_OFFSCREEN")) return true;
+    const char* disp = std::getenv("DISPLAY");
+    const char* way = std::getenv("WAYLAND_DISPLAY");
+    return (!disp || !*disp) && (!way || !*way);
+}
+
+void poll_sdl_gamepad(const sdl3::Api& s, sdl3::SDL_Gamepad*& gp) {
+    if (!gp) {
+        int count = 0;
+        sdl3::SDL_JoystickID* ids = s.GetGamepads(&count);
+        if (ids && count > 0) gp = s.OpenGamepad(ids[0]);
+        if (ids) s.free_fn(ids);
+    }
+    LinuxGamepadState st{};
+    if (gp) {
+        st.connected = true;
+        auto btn = [&](int b, uint16_t mask) { if (s.GetGamepadButton(gp, b)) st.buttons |= mask; };
+        btn(sdl3::kBtnSouth, XINPUT_GAMEPAD_A);
+        btn(sdl3::kBtnEast, XINPUT_GAMEPAD_B);
+        btn(sdl3::kBtnWest, XINPUT_GAMEPAD_X);
+        btn(sdl3::kBtnNorth, XINPUT_GAMEPAD_Y);
+        btn(sdl3::kBtnBack, XINPUT_GAMEPAD_BACK);
+        btn(sdl3::kBtnStart, XINPUT_GAMEPAD_START);
+        btn(sdl3::kBtnLeftStick, XINPUT_GAMEPAD_LEFT_THUMB);
+        btn(sdl3::kBtnRightStick, XINPUT_GAMEPAD_RIGHT_THUMB);
+        btn(sdl3::kBtnLeftShoulder, XINPUT_GAMEPAD_LEFT_SHOULDER);
+        btn(sdl3::kBtnRightShoulder, XINPUT_GAMEPAD_RIGHT_SHOULDER);
+        btn(sdl3::kBtnDpadUp, XINPUT_GAMEPAD_DPAD_UP);
+        btn(sdl3::kBtnDpadDown, XINPUT_GAMEPAD_DPAD_DOWN);
+        btn(sdl3::kBtnDpadLeft, XINPUT_GAMEPAD_DPAD_LEFT);
+        btn(sdl3::kBtnDpadRight, XINPUT_GAMEPAD_DPAD_RIGHT);
+        st.lx = s.GetGamepadAxis(gp, sdl3::kAxisLeftX);
+        // SDL3 Y axis is down-positive; XInput is up-positive (negate and clamp -32768)
+        int ly = -int(s.GetGamepadAxis(gp, sdl3::kAxisLeftY));
+        st.ly = int16_t(ly > 32767 ? 32767 : ly < -32768 ? -32768 : ly);
+        st.rx = s.GetGamepadAxis(gp, sdl3::kAxisRightX);
+        int ry = -int(s.GetGamepadAxis(gp, sdl3::kAxisRightY));
+        st.ry = int16_t(ry > 32767 ? 32767 : ry < -32768 ? -32768 : ry);
+        int lt = s.GetGamepadAxis(gp, sdl3::kAxisLeftTrigger);
+        int rt = s.GetGamepadAxis(gp, sdl3::kAxisRightTrigger);
+        st.lt = uint8_t(lt > 0 ? (lt * 255) / 32767 : 0);
+        st.rt = uint8_t(rt > 0 ? (rt * 255) / 32767 : 0);
+        if (g_rumble_dirty.exchange(false)) {
+            uint32_t packed = g_rumble_packed.load();
+            s.RumbleGamepad(gp, uint16_t(packed & 0xffff), uint16_t(packed >> 16), 2000);
+        }
+    }
+    std::lock_guard lk(g_pad_lock);
+    g_pad_state = st;
+}
+
+void window_thread(uint32_t width, uint32_t height) {
+    gowc::linux_compat::set_thread_name("gowc window");
+    const sdl3::Api& s = sdl3::api();
+    if (!s.ok) {
+        gowc::log("[window] libSDL3.so.0 not available\n");
+        g_failed = true;
+        return;
+    }
+    if (!sdl3::init_subsystem_locked(sdl3::kInitVideo | sdl3::kInitGamepad)) {
+        gowc::log("[window] SDL_InitSubSystem(video|gamepad) failed: %s\n", s.GetError ? s.GetError() : "?");
+        g_failed = true;
+        return;
+    }
+    s.Vulkan_LoadLibrary(nullptr);
+    sdl3::SDL_WindowFlags flags = sdl3::kWindowVulkan | sdl3::kWindowResizable | sdl3::kWindowHighPixelDensity;
+    sdl3::SDL_Window* w = s.CreateWindow("God of War — SuperMedo", int(width), int(height), flags);
+    if (!w) {
+        gowc::log("[window] SDL_CreateWindow failed: %s\n", s.GetError ? s.GetError() : "?");
+        g_failed = true;
+        return;
+    }
+    if (settings::get(settings::kFullscreen)) {
+        s.SetWindowFullscreen(w, true);
+        g_fullscreen = true;
+    }
+    int pw = int(width), ph = int(height);
+    s.GetWindowSizeInPixels(w, &pw, &ph);
+    g_w = pw > 0 ? uint32_t(pw) : width;
+    g_h = ph > 0 ? uint32_t(ph) : height;
+    g_focus = (s.GetWindowFlags(w) & sdl3::kWindowInputFocus) != 0;
+    g_win = w;
+    gowc::log("[window] SDL3 Vulkan window created %ux%u\n", g_w.load(), g_h.load());
+
+    sdl3::SDL_Gamepad* gp = nullptr;
+    bool prev_f11 = false, prev_alt_enter = false;
+    for (;;) {
+        sdl3::SDL_Event ev{};
+        while (s.PollEvent(&ev)) {
+            if (ev.type == sdl3::kEventQuit || ev.type == sdl3::kEventWindowCloseRequested) {
+                if (auto c = g_close.load()) {
+                    c();
+                } else {
+                    exit_trace::note("window closed (SDL_EVENT_QUIT), exit code 0");
+                    std::_Exit(0);
+                }
+            } else if (ev.type == sdl3::kEventWindowResized || ev.type == sdl3::kEventWindowPixelSizeChanged) {
+                int nw = 0, nh = 0;
+                if (s.GetWindowSizeInPixels(w, &nw, &nh) && nw > 0 && nh > 0) {
+                    g_w = uint32_t(nw);
+                    g_h = uint32_t(nh);
+                }
+            } else if (ev.type == sdl3::kEventWindowMinimized) {
+                g_minimized = true;
+            } else if (ev.type == sdl3::kEventWindowRestored || ev.type == sdl3::kEventWindowShown) {
+                g_minimized = false;
+                int nw = 0, nh = 0;
+                if (s.GetWindowSizeInPixels(w, &nw, &nh) && nw > 0 && nh > 0) {
+                    g_w = uint32_t(nw);
+                    g_h = uint32_t(nh);
+                }
+            } else if (ev.type == sdl3::kEventWindowFocusGained) {
+                g_focus = true;
+            } else if (ev.type == sdl3::kEventWindowFocusLost) {
+                g_focus = false;
+            } else if (ev.type == sdl3::kEventGamepadRemoved) {
+                if (gp) { s.CloseGamepad(gp); gp = nullptr; }
+            }
+        }
+        int num_keys = 0;
+        const bool* ks = s.GetKeyboardState(&num_keys);
+        sdl3::update_key_state_from_sdl(ks, num_keys);
+        // Fullscreen toggle on F11 or Alt+Enter
+        const bool f11 = sdl3::key_state()[VK_F11];
+        const bool alt_enter = sdl3::key_state()[VK_MENU] && sdl3::key_state()[VK_RETURN];
+        if ((f11 && !prev_f11) || (alt_enter && !prev_alt_enter)) {
+            const bool next_fs = !g_fullscreen.load();
+            s.SetWindowFullscreen(w, next_fs);
+            g_fullscreen = next_fs;
+            settings::set(settings::kFullscreen, next_fs ? 1 : 0);
+        }
+        prev_f11 = f11;
+        prev_alt_enter = alt_enter;
+
+        poll_sdl_gamepad(s, gp);
+
+        // Apply queued commands from other threads
+        {
+            std::lock_guard lk(g_cmd_lock);
+            if (g_title_dirty) {
+                s.SetWindowTitle(w, g_pending_title.c_str());
+                g_title_dirty = false;
+            }
+            if (g_pending_fs >= 0) {
+                s.SetWindowFullscreen(w, g_pending_fs != 0);
+                g_fullscreen = (g_pending_fs != 0);
+                g_pending_fs = -1;
+            }
+            if (g_pending_w && g_pending_h) {
+                s.SetWindowSize(w, int(g_pending_w), int(g_pending_h));
+                int nw = 0, nh = 0;
+                if (s.GetWindowSizeInPixels(w, &nw, &nh) && nw > 0 && nh > 0) {
+                    g_w = uint32_t(nw);
+                    g_h = uint32_t(nh);
+                }
+                g_pending_w = g_pending_h = 0;
+            }
+            if (g_surf_req) {
+                g_surf_out = 0;
+                g_surf_ok = s.Vulkan_CreateSurface(w, g_surf_inst, nullptr, &g_surf_out);
+                g_surf_req = false;
+                g_surf_done = true;
+                g_cmd_cv.notify_all();
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    }
+}
+
+}  // namespace
+
+bool create(uint32_t width, uint32_t height) {
+    std::lock_guard lk(g_create_lock);
+    if (g_win.load()) return true;
+    g_w = width ? width : 1280;
+    g_h = height ? height : 720;
+    if (offscreen_or_headless() || g_failed.load()) return false;
+    if (width == 1280 && height == 720) {
+        width = uint32_t(settings::get(settings::kWindowWidth));
+        height = uint32_t(settings::get(settings::kWindowHeight));
+    }
+    std::thread(window_thread, width, height).detach();
+    while (!g_win.load() && !g_failed.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return g_win.load() != nullptr;
+}
+
+bool exists() { return g_win.load() != nullptr; }
+void* hwnd() { return g_win.load(); }
+void client_size(uint32_t& width, uint32_t& height) {
+    if (g_minimized.load()) { width = 0; height = 0; return; }
+    width = g_w.load();
+    height = g_h.load();
+}
+bool fullscreen() { return g_fullscreen.load(); }
+
+void set_fullscreen(bool on) {
+    if (!g_win.load()) { g_fullscreen = on; return; }
+    std::lock_guard lk(g_cmd_lock);
+    g_pending_fs = on ? 1 : 0;
+}
+
+void set_window_size(uint32_t width, uint32_t height) {
+    g_w = width ? width : 1;
+    g_h = height ? height : 1;
+    if (!g_win.load()) return;
+    std::lock_guard lk(g_cmd_lock);
+    g_pending_w = width;
+    g_pending_h = height;
+}
+
+bool has_focus() { return g_focus.load(); }
+
+void set_status(const wchar_t* status) {
+    if (!g_win.load()) return;
+    char utf8[256] = {};
+    if (status && *status) {
+        char st[160] = {};
+        std::wcstombs(st, status, sizeof(st) - 1);
+        std::snprintf(utf8, sizeof utf8, "God of War — SuperMedo | %s", st);
+    } else {
+        std::snprintf(utf8, sizeof utf8, "God of War — SuperMedo");
+    }
+    std::lock_guard lk(g_cmd_lock);
+    g_pending_title = utf8;
+    g_title_dirty = true;
+}
+
+void add_message_hook(MessageHook) {}
+void set_close_handler(void (*handler)()) { g_close = handler; }
+
+bool vulkan_instance_extensions(const char* const*& out_exts, uint32_t& out_count) {
+    const sdl3::Api& s = sdl3::api();
+    if (!g_win.load() || !s.ok) return false;
+    out_exts = s.Vulkan_GetInstanceExtensions(&out_count);
+    return out_exts != nullptr && out_count > 0;
+}
+
+bool create_vulkan_surface(void* vk_instance, uint64_t* out_surface) {
+    if (!g_win.load() || !out_surface) return false;
+    std::unique_lock lk(g_cmd_lock);
+    g_surf_inst = vk_instance;
+    g_surf_done = false;
+    g_surf_req = true;
+    g_cmd_cv.wait(lk, [] { return g_surf_done; });
+    *out_surface = g_surf_out;
+    return g_surf_ok;
+}
+
+void* vulkan_get_instance_proc_addr() {
+    const sdl3::Api& s = sdl3::api();
+    return (g_win.load() && s.ok) ? s.Vulkan_GetVkGetInstanceProcAddr() : nullptr;
+}
+
+bool poll_gamepad(LinuxGamepadState& out) {
+    std::lock_guard lk(g_pad_lock);
+    out = g_pad_state;
+    return out.connected;
+}
+
+void set_gamepad_rumble(uint16_t left, uint16_t right) {
+    g_rumble_packed.store(uint32_t(left) | (uint32_t(right) << 16));
+    g_rumble_dirty.store(true);
+}
+#endif
 
 }  // namespace gowc::platform::window

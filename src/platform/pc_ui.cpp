@@ -1,7 +1,12 @@
 // SuperMedo God of War Collection PC - PC feature: CPU drawing, generated art and text (see pc_ui.h).
 #include "platform/pc_ui.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "platform/linux_compat.h"
+#include "platform/linux_font.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -72,6 +77,7 @@ const Glyph& glyph(wchar_t ch, int em) {
     auto it = g_glyphs.find(key);
     if (it != g_glyphs.end()) return it->second;
     Glyph g;
+#ifdef _WIN32
     HDC dc = CreateCompatibleDC(nullptr);
     HFONT f = CreateFontW(-em, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
                           ANTIALIASED_QUALITY, VARIABLE_PITCH, L"Palatino Linotype");
@@ -110,6 +116,16 @@ const Glyph& glyph(wchar_t ch, int em) {
     SelectObject(dc, old);
     DeleteObject(f);
     DeleteDC(dc);
+#else
+    if (!gowc::platform::linux_font::rasterize_glyph(int(ch), em, g.w, g.h, g.ox, g.base, g.adv, g.cov)) {
+        g.w = std::max(4, em / 2);
+        g.h = std::max(4, em);
+        g.ox = 1;
+        g.base = g.h - 2;
+        g.adv = float(g.w);
+        g.cov.assign(size_t(g.w) * g.h, 0);
+    }
+#endif
     return g_glyphs.emplace(key, std::move(g)).first->second;
 }
 

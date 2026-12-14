@@ -11,6 +11,7 @@
 #include "gow1/engine/coll_query.h"
 #include "gow1/engine/frame_registry.h"
 #include "gow1/game/combat_ctl.h"
+#include "gow1/engine/pc_frames.h"
 
 extern "C" {
 // not decompiled yet
@@ -700,7 +701,8 @@ Vec4* creature_rope_climb(Vec4* out, Creature* c, Vec4 d, Vec4 face) {
         }
         be<f32>& push = fld<be<f32>>(c, 0x280);
         const f32 cur = push;
-        const f32 v = std::fmaf(kick - cur, 0.1f, cur);
+        // (PC, issue #62: a tenth of the way per 1/60 s of game time, not per frame: pc_ease)
+        const f32 v = std::fmaf(kick - cur, engine::pc_ease(0.1f), cur);
         push = v;
         rope_set_anchor(r, u32(s32(c->rope_anchor)), Vec4{v * nx, v * ny, v * nz, v * 0.0f});
     } else {

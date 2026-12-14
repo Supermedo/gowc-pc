@@ -3,6 +3,7 @@
 // checked for changes by content hash (once per frame, and again after RSX memory copies); RSX shaders are
 // translated to HLSL and compiled once (cached on disk next to the exe); vertex attributes are pulled in the
 // vertex shader from the raw big-endian bytes.
+#ifdef _WIN32
 #define WIDL_EXPLICIT_AGGREGATE_RETURNS
 #include <windows.h>
 #include <d3d12.h>
@@ -30,6 +31,7 @@
 #include <vector>
 
 #include "gowc/arena.h"
+#include "platform/harness/harness.h"
 #include "platform/rsx/gcm_state.h"
 #include "platform/rsx/rsx.h"
 #include "platform/rsx/shaders.h"
@@ -363,6 +365,15 @@ private:
     HANDLE fence_event = nullptr;
     uint64_t fence_value = 0, frame_fence[FRAMES]{};
     int frame = 0;
+    // PC harness (no PS3 counterpart): per-frame D3D12 GPU timestamp queries (created only when harness::enabled())
+    ComPtr<ID3D12QueryHeap> h_ts_heap;
+    ComPtr<ID3D12Resource> h_ts_buf;
+    const uint64_t* h_ts_ptr = nullptr;
+    uint64_t h_ts_freq = 0;
+    bool h_ts_open = false;
+    bool h_ts_submitted[FRAMES]{};
+    bool h_ts_has_sample[FRAMES]{};
+    double h_ts_accum_ms[FRAMES]{};
     ComPtr<ID3D12Resource> upload;
     uint8_t* upload_ptr = nullptr;
     // Index buffers converted once and reused while the guest bytes are unchanged (checked by hash every
@@ -538,6 +549,22 @@ private:
             UINT64 tf = 0;
             queue->GetTimestampFrequency(&tf);
             ups::init(dev.Get(), [](void* c) { static_cast<D3D12Backend*>(c)->wait_gpu(); }, this, tf);
+            // PC harness: per-frame GPU timestamp query heap + 48-byte readback buffer (off when harness is disabled)
+            if (gowc::harness::enabled() && tf > 0) {
+                D3D12_QUERY_HEAP_DESC qhd{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, UINT(2 * FRAMES), 0};
+                D3D12_HEAP_PROPERTIES rhp{D3D12_HEAP_TYPE_READBACK};
+                D3D12_RESOURCE_DESC qbd = buffer_desc(uint64_t(2 * FRAMES) * sizeof(uint64_t));
+                void* qptr = nullptr;
+                if (SUCCEEDED(dev->CreateQueryHeap(&qhd, IID_PPV_ARGS(&h_ts_heap))) &&
+                    SUCCEEDED(dev->CreateCommittedResource(&rhp, D3D12_HEAP_FLAG_NONE, &qbd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&h_ts_buf))) &&
+                    SUCCEEDED(h_ts_buf->Map(0, nullptr, &qptr))) {
+                    h_ts_ptr = static_cast<const uint64_t*>(qptr);
+                    h_ts_freq = tf;
+                } else {
+                    h_ts_heap.Reset();
+                    h_ts_buf.Reset();
+                }
+            }
         }
         make_blit();
         make_depth_as_color();
@@ -552,7 +579,9 @@ private:
         if (const char* s = std::getenv("GOWC_SHOT")) { char* e; shot_at = strtoull(s, &e, 10); if (*e == 0x3a) shot_n = strtoull(e + 1, nullptr, 10); }
         srv_pos = 0; srv_gen++;
         set_heaps();
+        ts_begin();   // PC harness: start GPU timestamp for frame 0
         gowc::log("[d3d12] ready: %ux%u, tearing %d\n", win_w, win_h, int(tearing));
+        gowc::harness::set_can_shoot(true);   // PC harness: this backend can take screenshots
         return true;
     }
 
@@ -931,12 +960,46 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     D3D12_CPU_DESCRIPTOR_HANDLE srv_gpu_cpu(uint32_t i) { return {srv_gpu->GetCPUDescriptorHandleForHeapStart().ptr + SIZE_T(i) * srv_inc}; }
     D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu_gpu(uint32_t i) { return {srv_gpu->GetGPUDescriptorHandleForHeapStart().ptr + UINT64(i) * srv_inc}; }
 
+    // PC harness: GPU timestamp query helpers (all no-ops when h_ts_ptr is null / harness is off)
+    void ts_begin() {
+        if (h_ts_ptr && !h_ts_open) {
+            cl->EndQuery(h_ts_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(frame * 2));
+            h_ts_open = true;
+        }
+    }
+    void ts_end_and_resolve() {
+        if (h_ts_ptr && h_ts_open) {
+            cl->EndQuery(h_ts_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(frame * 2 + 1));
+            cl->ResolveQueryData(h_ts_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(frame * 2), 2,
+                                 h_ts_buf.Get(), UINT64(frame * 2) * sizeof(uint64_t));
+            h_ts_open = false;
+            h_ts_submitted[frame] = true;
+        }
+    }
+    void ts_read_slot(int slot, bool accumulate_only) {
+        if (h_ts_ptr && h_ts_submitted[slot]) {
+            const uint64_t t0 = h_ts_ptr[slot * 2];
+            const uint64_t t1 = h_ts_ptr[slot * 2 + 1];
+            if (t1 >= t0 && h_ts_freq > 0) {
+                h_ts_accum_ms[slot] += double(t1 - t0) * 1000.0 / double(h_ts_freq);
+                h_ts_has_sample[slot] = true;
+            }
+            h_ts_submitted[slot] = false;
+        }
+        if (!accumulate_only && h_ts_has_sample[slot]) {
+            gowc::harness::on_gpu_frame_ms(h_ts_accum_ms[slot]);
+            h_ts_accum_ms[slot] = 0.0;
+            h_ts_has_sample[slot] = false;
+        }
+    }
+
     bool list_open = true;
     void begin_list() {
         if (list_open) return;
         HR(cl->Reset(alloc[frame].Get(), nullptr));
         list_open = true;
         set_heaps();
+        ts_begin();
     }
     void set_heaps() {
         rec_valid = false;
@@ -945,8 +1008,12 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     }
     // submit everything recorded so far, wait for the GPU, and restart in the same frame slot
     void flush_and_wait() {
-        if (list_open) { HR(cl->Close()); ID3D12CommandList* l[1] = {cl.Get()}; queue->ExecuteCommandLists(1, l); list_open = false; }
+        if (list_open) {
+            ts_end_and_resolve();
+            HR(cl->Close()); ID3D12CommandList* l[1] = {cl.Get()}; queue->ExecuteCommandLists(1, l); list_open = false;
+        }
         wait_gpu();
+        ts_read_slot(frame, true);
         HR(alloc[frame]->Reset());
         upload_pos = 0; srv_pos = 0; srv_gen++;
         begin_list();
@@ -959,6 +1026,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         if (fence->GetCompletedValue() < v) { fence->SetEventOnCompletion(v, fence_event); WaitForSingleObject(fence_event, INFINITE); }
     }
     void end_frame() {
+        ts_end_and_resolve();
         HR(cl->Close());
         ID3D12CommandList* l[1] = {cl.Get()};
         queue->ExecuteCommandLists(1, l);
@@ -968,7 +1036,16 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         frame_fence[frame] = ++fence_value;
         queue->Signal(fence.Get(), fence_value);
         frame = (frame + 1) % FRAMES;
-        if (fence->GetCompletedValue() < frame_fence[frame]) { fence->SetEventOnCompletion(frame_fence[frame], fence_event); WaitForSingleObject(fence_event, INFINITE); }
+        if (fence->GetCompletedValue() < frame_fence[frame]) {
+            const uint64_t wt0 = gowc::harness::enabled() ? rsx_ticks() : 0;   // PC harness
+            fence->SetEventOnCompletion(frame_fence[frame], fence_event);
+            WaitForSingleObject(fence_event, INFINITE);
+            if (wt0) {
+                static const uint64_t qf = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return uint64_t(f.QuadPart); }();
+                if (qf) gowc::harness::on_rsx_wait_ns((rsx_ticks() - wt0) * 1000000000ull / qf);
+            }
+        }
+        ts_read_slot(frame, false);   // PC harness: publish completed GPU frame time (no-op when off)
         HR(alloc[frame]->Reset());
         upload_pos = 0; srv_pos = 0; srv_gen++;
         begin_list();
@@ -1020,7 +1097,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     // (gw, gh: the game's size; PC: scales need not be whole numbers, the resource is scaled(gw, scale) wide)
     static uint32_t scaled(uint32_t n, float s) { return s == 1.0f ? n : uint32_t(std::ceil(double(n) * s - 0.01)); }
     Surface* get_surface(uint32_t addr, uint32_t pitch, uint32_t fmt, bool depth, uint32_t gw, uint32_t gh, float scale = 1) {
-        const uint32_t setting = ups::scale_gen(platform::settings::get(platform::settings::kRenderScale));
+        const uint32_t setting = ups::scale_gen(platform::settings::render_scale_gen());
         const uint32_t w = scaled(gw, scale), h = scaled(gh, scale);
         auto key = std::make_pair(addr, depth);
         auto it = surfaces.find(key);
@@ -1151,7 +1228,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         // (PC: with an upscaler on, ups::target_scale: the render size's scale for the 3D scene, the
         // output's after it)
         const bool large = w >= 600 && h >= 300;
-        const float rs = large ? ups::target_scale(platform::settings::get(platform::settings::kRenderScale)) : 1.0f;
+        const float rs = large ? ups::target_scale(platform::settings::render_scale()) : 1.0f;
         bound_lw = w; bound_lh = h; bound_sx = float(sx) * rs; bound_sy = float(sy) * rs; bound_rs = rs;
         bound_aa = sx * sy; bound_large = large;
         const uint32_t gw = w * sx, gh = h * sy;
@@ -2406,20 +2483,26 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     float present_ux = 1, present_uy = 1;
 
     // sub: the subresource (1: a depth target's stencil plane, one byte a pixel, saved as gray; PC diagnostics)
-    void save_shot(ID3D12Resource* bb, const char* tag = "shot", UINT sub = 0) {
+    bool save_shot_path(ID3D12Resource* bb, const char* path_utf8, UINT sub = 0, uint32_t* out_w = nullptr, uint32_t* out_h = nullptr) {
+        if (!path_utf8 || !*path_utf8) return false;
+        const int wlen = MultiByteToWideChar(CP_UTF8, 0, path_utf8, -1, nullptr, 0);
+        if (wlen <= 1) return false;
+        std::wstring wpath(size_t(wlen - 1), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, path_utf8, -1, wpath.data(), wlen);
         D3D12_RESOURCE_DESC d = bb->GetDesc();
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp; UINT rows; UINT64 rs, total;
         dev->GetCopyableFootprints(&d, sub, 1, 0, &fp, &rows, &rs, &total);
         ComPtr<ID3D12Resource> rb;
         D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
         D3D12_RESOURCE_DESC bd = buffer_desc(total);
-        HR(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&rb)));
+        if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&rb))))
+            return false;
         D3D12_TEXTURE_COPY_LOCATION src{bb, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}; src.SubresourceIndex = sub;
         D3D12_TEXTURE_COPY_LOCATION dst{rb.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT}; dst.PlacedFootprint = fp;
         cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         flush_and_wait();
-        uint8_t* p;
-        rb->Map(0, nullptr, reinterpret_cast<void**>(&p));
+        uint8_t* p = nullptr;
+        if (FAILED(rb->Map(0, nullptr, reinterpret_cast<void**>(&p)))) return false;
         uint32_t w = uint32_t(d.Width), h = d.Height;
         std::vector<uint8_t> bmp(54 + size_t(w) * h * 4);
         uint32_t fsz = uint32_t(bmp.size());
@@ -2432,9 +2515,19 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         else
             for (uint32_t y = 0; y < h; y++) memcpy(&bmp[54 + size_t(y) * w * 4], p + size_t(y) * fp.Footprint.RowPitch, size_t(w) * 4);
         rb->Unmap(0, nullptr);
+        if (out_w) *out_w = w;
+        if (out_h) *out_h = h;
+        FILE* f = _wfopen(wpath.c_str(), L"wb");
+        if (!f) { gowc::log("[d3d12] failed to open %s\n", path_utf8); return false; }
+        const bool wrote = fwrite(bmp.data(), 1, bmp.size(), f) == bmp.size();
+        const bool closed = fclose(f) == 0;
+        if (wrote && closed) gowc::log("[d3d12] saved %s\n", path_utf8);
+        else gowc::log("[d3d12] failed to write %s\n", path_utf8);
+        return wrote && closed;
+    }
+    void save_shot(ID3D12Resource* bb, const char* tag = "shot", UINT sub = 0) {
         char name[96]; snprintf(name, sizeof name, "%s_%llu.bmp", tag, (unsigned long long)g.flip_count.load());
-        std::ofstream(name, std::ios::binary).write(reinterpret_cast<const char*>(bmp.data()), std::streamsize(bmp.size()));
-        gowc::log("[d3d12] saved %s\n", name);
+        save_shot_path(bb, name, sub);
     }
 
     // (PC test aid GOWC_RECORD=<out base>, for the trailer: every shown frame, PC overlay included, goes to ffmpeg
@@ -2631,7 +2724,7 @@ cbuffer Q : register(b0) { float4 dst; float4 src; float4 col; float4 misc; };  
 struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) { V v; float2 u = float2(id & 1, id >> 1); v.p = float4(lerp(dst.x, dst.z, u.x), lerp(dst.y, dst.w, u.y), 0, 1); v.uv = lerp(src.xy, src.zw, u); return v; }
 float4 ps(V v) : SV_Target {
-    if (misc.y > 0.5) return float4(0, 0, 0, col.a);
+    if (misc.y > 0.5) return float4(col.rgb * col.a, col.a);
     const float s = misc.x;
     float4 c;
     if (abs(s - 1.0) < 0.001) {
@@ -2733,8 +2826,8 @@ float4 ps(V v) : SV_Target {
                 cl->ResourceBarrier(1, &br);
                 icon_page_copying[i] = false;
             }
-        platform::overlay::Quad q[64];
-        const int n = platform::overlay::icon_quads(int(pw), int(ph), q, 64);
+        platform::overlay::Quad q[96];
+        const int n = platform::overlay::icon_quads(int(pw), int(ph), q, 96);
         if (n == 0) return;
         if (!icon_pso) make_icon_pso();
         rec_valid = false; cl->SetGraphicsRootSignature(icon_root.Get());
@@ -2973,6 +3066,7 @@ void D3D12Backend::flip(uint32_t id) {
     if (ww != win_w || wh != win_h) {
         end_frame();
         wait_gpu();
+        ts_read_slot(frame, true);   // PC harness
         for (auto& b : backbuf) b.Reset();
         HR(swap->ResizeBuffers(FRAMES, ww, wh, DXGI_FORMAT_B8G8R8A8_UNORM, tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0));
         for (int i = 0; i < FRAMES; i++) { HR(swap->GetBuffer(i, IID_PPV_ARGS(&backbuf[i]))); dev->CreateRenderTargetView(backbuf[i].Get(), nullptr, rtv_heap.at(bb_rtv[i])); }
@@ -3025,6 +3119,13 @@ void D3D12Backend::flip(uint32_t id) {
                 if (sf.depth) { snprintf(tag, sizeof tag, "surf_%08x_s", sf.addr); save_shot(sf.res.Get(), tag, 1); }
             }
     }
+    std::string hp;
+    if (gowc::harness::shot_wanted(hp)) {   // PC harness: screenshot command
+        barrier(backbuf[bbi].Get(), st, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        uint32_t hw = 0, hh = 0;
+        const bool shot_ok = save_shot_path(backbuf[bbi].Get(), hp.c_str(), 0, &hw, &hh);
+        gowc::harness::shot_done(shot_ok, hw, hh);
+    }
     rec_frame(backbuf[bbi].Get(), st, fn);   // (PC test aid GOWC_RECORD)
     barrier(backbuf[bbi].Get(), st, D3D12_RESOURCE_STATE_PRESENT);
     end_frame();
@@ -3055,3 +3156,12 @@ Backend* create_d3d12_backend() {
 }
 
 }  // namespace gowc::rsx
+#else
+#include "gowc/arena.h"
+#include "platform/rsx/rsx.h"
+namespace gowc::rsx {
+Backend* create_d3d12_backend() {
+    return create_vulkan_backend();
+}
+}  // namespace gowc::rsx
+#endif

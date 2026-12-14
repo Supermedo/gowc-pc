@@ -14,13 +14,8 @@ namespace gowc::snd {
 struct VoiceFx {
     be<s32> type;             // 0x00 1 = 3D position (Handler::vec), 2 = distance range; 0 ends the list
     be<s32> size;             // 0x04 bytes to the next entry
-    union {
-        be<u32> range_mode;   // 0x08 type 2
-        struct {
-            u8 _08[2];
-            be<u16> index;    // 0x0a type 1: which position (0..3); skipped if the handler set it itself
-        };
-    };
+    be<u32> range_mode;       // 0x08 type 2; type 1: low 16 bits at 0x0a are index (0..3)
+    u16 fx_index() const { return u16(u32(range_mode) & 0xffffu); }
     be<f32> a;                // 0x0c type 1: y; type 2: range[0]
     be<f32> b;                // 0x10 type 1: z; type 2: range[1]
     be<f32> c;                // 0x14 type 1: x

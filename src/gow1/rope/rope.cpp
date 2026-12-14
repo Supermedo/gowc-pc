@@ -15,6 +15,7 @@
 #include "gow1/vfs/vfs.h"
 #include "gow1/engine/channel_set.h"
 #include "gow1/engine/c4_object.h"
+#include "gow1/engine/pc_frames.h"
 #include <cstdio>
 
 namespace gowc::engine { void actor_root_destruct(void* a); }   // actor_root_b.cpp
@@ -549,7 +550,15 @@ void rope_step(SkinnedRope* r, f32 dt) {
     const f32 seg = r->seg_rest;
     const f32 seg2 = seg + seg;
     const f32 k2 = t->spring_k2, d2 = t->spring_d2;
-    const f32 keep = 1.0f - f32(r->damping);
+    f32 keep = 1.0f - f32(r->damping);
+    // PC (issue #62): the PS3 runs over_sample steps per 1/60 s frame, each keeping (1 - damping) of the speed.
+    // Unlocked, a frame has fewer, shorter steps but more of them a second (rope_simulate rounds the count up),
+    // so the same share a step took far more speed a second: a pumped swing never got as high (at ~240 FPS
+    // 270 units of travel instead of 327; the next rope out of reach). The share for this step's length instead.
+    if (engine::g_pc_frames != 1.0f) {
+        const s32 os = s32(t->over_sample);
+        keep = std::pow(keep, dt * 60.0f * f32(os > 0 ? os : 1));
+    }
     RopePoint* pts = r->points.get();
     const f32 k = t->spring_k, d = t->spring_d;
     s32 last = 0;

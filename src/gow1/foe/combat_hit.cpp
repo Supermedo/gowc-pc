@@ -26,6 +26,7 @@
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
 #include "gow1/vfs/tweak_template.h"
+#include "gow1/harness/harness_gow1.h"
 
 namespace gowc::engine { struct BreakRecord; u32 breakable_attacked(BreakRecord* r, u8* attacker, s32 kind); struct Chest; u32 chest_attacked(Chest* c, u8* attacker, s32 kind); }   // 0x4f6bc breakable.cpp
 extern "C" {
@@ -353,8 +354,8 @@ u32 combat_deal_hit(s32 kind, Instance* attacker, CombatCtl* actl, u16 attacker_
         engine::message_post(sys, victim, &m2);
     }
 
-    // port debug aid: GOWC_PLAYER_DMG=n multiplies the damage of the player's hits (not on the PS3)
-    static const f32 player_dmg = [] { const char* s = std::getenv("GOWC_PLAYER_DMG"); return s ? f32(std::atof(s)) : 1.0f; }();
+    // port debug aid: GOWC_PLAYER_DMG=n / harness var "player_dmg" (percent) multiplies the damage of the player's hits
+    const f32 player_dmg = f32(gowc::harness::g_var_player_dmg.get()) * 0.01f;
     const f32 dmg = f32(e->damage) * combat_damage_scale(actl) *
                     (s32(u32(actl->creature->state)) < 0 ? player_dmg : 1.0f);
     const f32 total = f32(vctl->_64) + dmg;

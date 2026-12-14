@@ -1,0 +1,73 @@
+# Reproducible Windows x86_64 cross-compilation image for gowc-pc (llvm-mingw UCRT + static zlib).
+#
+# Fast build reusing local localhost/gowc-cpp-builder:
+#   podman build --build-arg BASE_IMAGE=localhost/gowc-cpp-builder -t gowc-harness-builder -f tools/harness/build/Containerfile tools/harness/build
+#
+# Standalone build from plain ubuntu:24.04:
+#   podman build -t gowc-harness-builder -f tools/harness/build/Containerfile tools/harness/build
+ARG BASE_IMAGE=ubuntu:24.04
+FROM ${BASE_IMAGE}
+
+ARG LLVM_MINGW_VERSION=20261202
+ARG LLVM_MINGW_URL=https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VERSION}/llvm-mingw-${LLVM_MINGW_VERSION}-ucrt-ubuntu-22.04-x86_64.tar.xz
+ARG ZLIB_VERSION=1.3.1
+ARG ZLIB_URL=https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install host build prerequisites only if missing (idempotent across base images).
+RUN set -eux; \
+    need_apt=0; \
+    for bin in cmake ninja python3 curl xz make tar; do \
+        if ! command -v "$bin" >/dev/null 2>&1; then \
+            need_apt=1; \
+            break; \
+        fi; \
+    done; \
+    if [ "$need_apt" -eq 1 ] || [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then \
+        apt-get update; \
+        apt-get install -y --no-install-recommends \
+            ca-certificates \
+            cmake \
+            curl \
+            make \
+            ninja-build \
+            python3 \
+            tar \
+            xz-utils; \
+        rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# Install llvm-mingw (x86_64-w64-mingw32 UCRT) if not already provided by BASE_IMAGE.
+RUN set -eux; \
+    if [ ! -x /opt/llvm-mingw/bin/x86_64-w64-mingw32-clang++ ]; then \
+        mkdir -p /tmp/llvm-mingw-dl /opt/llvm-mingw; \
+        curl -fsSL "${LLVM_MINGW_URL}" -o /tmp/llvm-mingw-dl/llvm-mingw.tar.xz; \
+        tar -xJf /tmp/llvm-mingw-dl/llvm-mingw.tar.xz --strip-components=1 -C /opt/llvm-mingw; \
+        rm -rf /tmp/llvm-mingw-dl; \
+    fi
+
+ENV PATH="/opt/llvm-mingw/bin:${PATH}"
+
+# Build and install static zlib (libz.a + headers) into the llvm-mingw x86_64 sysroot.
+RUN set -eux; \
+    SYSROOT=/opt/llvm-mingw/x86_64-w64-mingw32; \
+    if [ ! -f "${SYSROOT}/lib/libz.a" ] || [ ! -f "${SYSROOT}/include/zlib.h" ]; then \
+        mkdir -p /tmp/zlib-build; \
+        curl -fsSL "${ZLIB_URL}" -o /tmp/zlib-build/zlib.tar.gz; \
+        tar -xzf /tmp/zlib-build/zlib.tar.gz -C /tmp/zlib-build; \
+        cd "/tmp/zlib-build/zlib-${ZLIB_VERSION}"; \
+        make -f win32/Makefile.gcc \
+            PREFIX=/opt/llvm-mingw/bin/x86_64-w64-mingw32- \
+            CC=/opt/llvm-mingw/bin/x86_64-w64-mingw32-clang \
+            AR=/opt/llvm-mingw/bin/x86_64-w64-mingw32-ar \
+            RC=/opt/llvm-mingw/bin/x86_64-w64-mingw32-windres \
+            LOC="-O2" \
+            -j"$(nproc)" \
+            libz.a; \
+        install -m 0644 libz.a "${SYSROOT}/lib/libz.a"; \
+        install -m 0644 zlib.h zconf.h "${SYSROOT}/include/"; \
+        rm -rf /tmp/zlib-build; \
+    fi
+
+WORKDIR /src

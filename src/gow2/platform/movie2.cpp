@@ -28,6 +28,7 @@
 #include "gow1/scream/play.h"
 #include "gow1/scream/sound_api.h"
 #include "gow1/scream/stream.h"
+#include "gow2/harness/harness_gow2.h"
 #include "gow1/sound/sound_init.h"
 #include "sdk/libc.h"
 #include "sdk/ps3_api.h"
@@ -234,7 +235,8 @@ void movie_run2() {
         movie_clock2();
         movie_draw_pictures2();
         if (g_mt_on) mt = mt_now();
-        if (m.skippable && --skip_wait < 0) {
+        // PC harness (no PS3 counterpart): also honour runtime var movie_skip (off by default, no PS3 change when 0).
+        if ((m.skippable || bool(gowc::harness::g_var_movie_skip)) && --skip_wait < 0) {
             const auto* pad = reinterpret_cast<const be<u32>*>(g_00822544 + 0x28);   // pad 0: held, held before
             const u32 held = pad[0];
             const u32 released = (held ^ u32(pad[1])) & ~held & ~stale;

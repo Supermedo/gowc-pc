@@ -27,6 +27,7 @@
 #include <cstring>
 
 #include "gow2/engine/pc_frames2.h"   // PC: per-frame shares at an unlocked frame rate
+#include "platform/harness/harness.h"
 #include "gow1/core/behavior_types.h"
 #include "gow1/engine/name_hash.h"
 #include "gow1/engine/object.h"
@@ -1272,11 +1273,32 @@ void enemy_ai_fight_step2(u8* a, u8* foe);    // 0x502e8 (below)
 s32 enemy_ai_act2(u8* a);                     // 0x4856c (below)
 s32 enemy_ai_start_action2(u8* a, u8* tl);    // 0x45524 (below)
 
+// PC harness (no PS3 counterpart): runtime variable forms of GOWC_ENEMY_IDLE, GOWC_FOE_HP, GOWC_FOE_HP_HURT
+namespace {
+gowc::harness::Var g_var_enemy_idle("enemy_idle", "GOWC_ENEMY_IDLE", "enemies stand idle (skip AI think)");
+gowc::harness::Var g_var_foe_hp("foe_hp", "GOWC_FOE_HP", "cap every Enemy1 health to N when > 0");
+const bool g_var_foe_hp_env = [] {
+    // PC harness (no PS3 counterpart): match old GOWC_FOE_HP atof parsing (non-numeric/non-positive -> 0; positive floats rounded, min 1).
+    if (const char* s = std::getenv("GOWC_FOE_HP"); s && *s) {
+        const double v = std::atof(s);
+        if (!std::isfinite(v) || v <= 0.0) {
+            g_var_foe_hp.set(0);
+        } else if (v >= 2147483647.0) {
+            g_var_foe_hp.set(2147483647);
+        } else {
+            const long r = std::lround(v);
+            g_var_foe_hp.set(r > 0 ? int(r) : 1);
+        }
+    }
+    return true;
+}();
+gowc::harness::Var g_var_foe_hp_hurt("foe_hp_hurt", "GOWC_FOE_HP_HURT", "apply foe_hp cap as damage so health marks trigger");
+}  // namespace
+
 // the AI's think. GOWC_ENEMY_IDLE=1 (a test option while its steps are being decompiled) skips it: the enemies
 // stand where they are placed.
 void enemy_ai_think2(u8* a) {
-    static const bool idle = std::getenv("GOWC_ENEMY_IDLE") != nullptr;
-    if (idle) return;
+    if (g_var_enemy_idle) return;
     enemy_ai_think_body2(a);
 }
 
@@ -1385,13 +1407,13 @@ HfsmState* enemy1_wait_handle2(HfsmState* self, Hfsm* h, HfsmMsg* msg) {
     };
     switch (u16(msg->type)) {
     case 100: {
-        {   // PC test aid (not PS3 behaviour): GOWC_FOE_HP=<n> caps every Enemy1's health at n
-            static const f32 cap = [] { const char* e = std::getenv("GOWC_FOE_HP"); return e ? f32(std::atof(e)) : 0.0f; }();
+        {   // PC test aid (not PS3 behaviour): GOWC_FOE_HP=<n> / harness var foe_hp caps every Enemy1's health at n
+            const f32 cap = f32(g_var_foe_hp.get());
             u8* c = p8(w(a, 4));
             if (cap > 0.0f && f32(f(c, 0x170)) > cap) {
-                // (GOWC_FOE_HP_HURT=1: the cut taken as damage (slot 10), so the health marks it crosses show their
-                // markers, as a real hit's would)
-                if (std::getenv("GOWC_FOE_HP_HURT")) engine::vcall<s32>(c, 10, f32(f(c, 0x170)) - cap);
+                // (GOWC_FOE_HP_HURT=1 / harness var foe_hp_hurt: the cut taken as damage (slot 10), so the health
+                // marks it crosses show their markers, as a real hit's would)
+                if (g_var_foe_hp_hurt) engine::vcall<s32>(c, 10, f32(f(c, 0x170)) - cap);
                 else f(c, 0x170) = cap;
             }
         }

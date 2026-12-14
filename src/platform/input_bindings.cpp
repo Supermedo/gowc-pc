@@ -1,8 +1,17 @@
 // SuperMedo God of War Collection PC - PC feature: the controls (see input_bindings.h).
 #include "platform/input_bindings.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <xinput.h>
+#else
+#include "platform/linux_compat.h"
+#include "platform/linux_sdl3.h"
+using WORD = uint16_t;
+static inline short GetAsyncKeyState(int vk) {
+    return (vk > 0 && vk < 256 && gowc::platform::sdl3::key_state()[vk]) ? short(0x8000) : 0;
+}
+#endif
 
 #include <atomic>
 #include <cmath>
@@ -10,6 +19,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "platform/harness/harness.h"
 #include "platform/settings.h"
 
 namespace gowc::platform::bindings {
@@ -183,6 +193,11 @@ float pad_value(const RawPad& p, uint8_t input) {
 }
 
 bool key_down(uint16_t vk) { return vk && (GetAsyncKeyState(vk) & 0x8000) != 0; }
+bool key_down(uint16_t vk, bool focused) {
+    if (!vk) return false;
+    if (focused && (GetAsyncKeyState(vk) & 0x8000) != 0) return true;
+    return gowc::harness::injected_key_down(vk);
+}
 
 // (issue #35) The games turn a stick into a push strength: its length times (1 + cos a) / 2, a its angle from the
 // nearest axis, then 0.33..1 stretched to 0..1 (pads.cpp pad_stick_update). That is made for the DualShock's
@@ -210,9 +225,8 @@ Ps3Pad map(const RawPad* pad, bool focused) {
     static bool pad_was_used = false, key_was_used = false;
     bool pad_used = false;
     for (int a = 0; a < kActionCount; ++a) {
-        if (focused)
-            for (uint16_t k : b[a].key)
-                if (key_down(k)) v[a] = 1.0f, any_key = true;
+        for (uint16_t k : b[a].key)
+            if (key_down(k, focused)) v[a] = 1.0f, any_key = true;
         if (pad && b[a].pad) {
             const float pv = pad_value(*pad, b[a].pad);
             if (pv > v[a]) v[a] = pv;

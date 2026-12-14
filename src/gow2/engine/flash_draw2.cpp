@@ -19,6 +19,7 @@
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
 #include "sdk/ps3std/vector.h"
+#include "platform/pc_camera.h"
 
 namespace gowc::render {
 extern u8 g_renderer_state[];   // renderer_state.cpp (GOW2 0x6ba098)
@@ -91,6 +92,7 @@ void model_draw_slot_set_one2(u8* s, const render::ModelDrawLayer* layer, u32 w0
 
 // @gow2 002496b4  (GOW1 flash_slot_draw 0x15575c) one entry of a flash slot list (render::slot_list_each2, list 0 / 1)
 void flash_slot_draw2(u8* entry, s32 list) {
+    if (platform::pc_camera::hud_hidden()) return;   // PC feature: photo mode hides the HUD (platform/pc_camera.h)
     const u32 e = addr_of(entry);
     if (w32(e + 4) != 0) {   // a colour
         const auto* c = ptr<be<u16>>(e + 8);

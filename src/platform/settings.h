@@ -26,11 +26,27 @@ enum Key {
     kUpscaler,        // 0 off, 1 NVIDIA DLSS, 2 AMD FSR
     kUpscaleMode,     // 0 native, 1 quality, 2 balanced, 3 performance, 4 ultra performance
     kSharpness,       // 0..10
+    kShowFps,         // (issue #59) 1: the frame rate at the picture's top left (F3 turns it on / off)
+    kRenderHeight,    // (issue #51) 0: RenderScale; else the render resolution in lines (1080: 1080p, 1.5 x 720p), in
+                      // place of RenderScale (file only: the Options row keeps its three values)
+    // PC feature: the camera (platform/pc_camera.h). All at the game's own by default.
+    kCameraFov,       // the gameplay camera's field of view in percent (its half angle's tangent scaled): 100 the game's
+    kCameraDistance,  // the gameplay camera's distance from the point it looks at, percent: 100 the game's (80..130)
+    kPhotoMode,       // 1: an R3 tap (or F2) in play stops the world for a free camera with the HUD hidden, 0 off
+    kControlPreset,   // the controller preset (platform/pc_camera.h): 0 Classic (the original PS2 controls), 1 Classic+, 2 Modern,
+                      // 3 Southpaw, 4 Custom. In the file by name: ControlPreset=Classic|ClassicPlus|Modern|Southpaw|Custom
+    kCustomButtons,   // the Custom preset's buttons: 3 bits an action (pc_camera.h kRemap order), the button it is on
+    kCustomFlags,     // the Custom preset's extras: bits 0-1 the right stick (0 roll, 1 camera, 2 Southpaw), 2 Rage on R3,
+                      // 3 Circle goes back, 4 Start pauses, 7 set up (copied from the preset it was entered from)
     kKeyCount
 };
 
 int get(Key k);
 inline bool fps_unlocked() { return get(kUnlockedFps) != 0; }
+// (issue #51) the render resolution against 720p (RenderHeight / 720, or RenderScale), and a number that changes
+// with it (render targets made under another one are made again)
+inline float render_scale() { const int h = get(kRenderHeight); return h ? float(h) / 720.0f : float(get(kRenderScale)); }
+inline unsigned render_scale_gen() { const int h = get(kRenderHeight); return h ? 0x10000u + unsigned(h) : unsigned(get(kRenderScale)); }
 void set(Key k, int v);
 // rewrite settings.ini now (PC controls: platform/input_bindings.cpp keeps its "Bind.*" lines in the same file)
 void save_now();
@@ -45,5 +61,9 @@ int menu_var(const char* name);
 
 // the name a key's value is written with in settings.ini (null: written as a number)
 const char* value_name(Key k, int v);
+// the key's own name in settings.ini ("VSync"); null for an out-of-range key
+const char* key_name(Key k);
+// (PC Settings' reset) the key's value when settings.ini does not set it
+int default_value(Key k);
 
 }  // namespace gowc::platform::settings

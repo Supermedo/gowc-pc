@@ -6,13 +6,20 @@
 //
 // PS3 addresses are host addresses, so "offsets" are what the RSX uses: local memory offsets from the local
 // base, io offsets from the io page tables (1 MB pages), exactly like the PS3.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <sched.h>
+#include <unistd.h>
+#endif
 
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <mutex>
 
 #include "gowc/arena.h"
+#include "platform/harness/harness.h"
 #include "platform/rsx/gcm_state.h"
 #include "platform/rsx/rsx.h"
 #include "platform/pc_overlay.h"
@@ -32,9 +39,20 @@ CellGcmContextData g_gcm_user_context;   // @gow1 007fd4f0 @gow2 00826d4c (cellG
 
 namespace gowc::gcm {
 void wait_briefly() {   // libgcm's wait loops sleep 30 us; Windows sleeps 1 ms at least, so yield first
+    const bool track = gowc::harness::enabled();   // PC harness: exclude FIFO wait from game_ms
+    const auto t0 = track ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     static thread_local u32 n = 0;
+#ifdef _WIN32
     if (++n & 31) SwitchToThread();
     else Sleep(1);
+#else
+    if (++n & 31) ::sched_yield();
+    else ::usleep(1000);
+#endif
+    if (track) {
+        const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        if (dt > 0) gowc::harness::on_game_wait_ns(uint64_t(dt));
+    }
 }
 }  // namespace gowc::gcm
 

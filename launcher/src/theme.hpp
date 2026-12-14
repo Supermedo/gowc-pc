@@ -256,10 +256,34 @@ float draw_wrapped_text(
     CanvasView dst, FontCache& fonts, float x, float y, float max_width,
     const std::string& text, float px, const Rgba& color, bool bold = false, float line_spacing = 0.36f);
 
+enum class ActionIcon {
+    None,
+    Folder,
+    Disc,
+    Refresh,
+    Steam,
+    Launch,
+    Settings,
+    Reset,
+};
+
+void draw_action_icon(
+    CanvasView dst, float cx, float cy, float size,
+    ActionIcon icon, const TextPalette& palette, float alpha = 1.0f, float glow_boost = 0.0f);
+
 RectF draw_engraved_action(
     CanvasView dst, FontCache& fonts, float x, float cy,
     const std::string& label, float px = 12.5f, bool hovered = false,
-    bool emphasized = false, bool enabled = true, TextAlign align = TextAlign::Left);
+    bool emphasized = false, bool enabled = true, TextAlign align = TextAlign::Left,
+    ActionIcon icon = ActionIcon::None);
+
+RectF draw_inline_input_box(
+    CanvasView dst, FontCache& fonts, float cx, float cy,
+    float width, float height, const std::string& text, float font_px,
+    bool select_all = false, bool show_caret = true, bool has_error = false);
+
+float measure_stone_keycap_width(
+    FontCache& fonts, const std::string& key_label, float height = 24.0f);
 
 float draw_stone_keycap(
     CanvasView dst, FontCache& fonts, float x, float cy,
@@ -269,5 +293,11 @@ float draw_pad_button(
     CanvasView dst, FontCache& fonts, float x, float cy,
     const std::string& button, const std::string& controller_type,
     float diameter = 24.0f, bool hovered = false, bool enabled = true);
+
+// Draw any PS3/Xbox controller input glyph (Cross..RsRight / A..RsRight) centered at (cx, cy).
+RectF draw_pad_glyph_centered(
+    CanvasView dst, FontCache& fonts, float cx, float cy,
+    const std::string& glyph_id, const std::string& controller_type,
+    float size = 25.0f, bool hovered = false, bool enabled = true);
 
 }  // namespace gowc

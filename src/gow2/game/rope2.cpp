@@ -20,6 +20,7 @@
 #include "gow1/mem/heap.h"
 #include "gow1/render/video.h"
 #include "gow1/engine/object.h"
+#include "gow2/engine/pc_frames2.h"
 #include "engine/game/obj_handles.h"
 #include "gow1/game/actor.h"
 
@@ -80,7 +81,14 @@ void rope_step2(SkinnedRope* r, f32 dt) {
     const f32 seg = r->seg_rest;
     const f32 seg2 = seg + seg;
     const f32 k2 = tweak(r, 0x0c), d2 = tweak(r, 0x10);
-    const f32 keep = 1.0f - f32(r->damping);
+    f32 keep = 1.0f - f32(r->damping);
+    // PC (issue #62, as GOW1's rope_step): unlocked, the share kept for this step's length (the PS3 ran over_sample
+    // steps per 1/60 s frame, each keeping 1 - damping; more steps a second took more speed off a swing)
+    if (engine::g_pc_frames2 != 1.0f) {
+        const u8* tw = ptr<u8>(u32(*reinterpret_cast<const be<u32>*>(reinterpret_cast<const u8*>(r) + 0x2b8)));
+        const s32 os = s32(s8(tw[0x24]));
+        keep = std::pow(keep, dt * 60.0f * f32(os > 0 ? os : 1));
+    }
     RopePoint* pts = r->points.get();
     const f32 k = tweak(r, 0x04), d = tweak(r, 0x08);
     s32 last = 0;

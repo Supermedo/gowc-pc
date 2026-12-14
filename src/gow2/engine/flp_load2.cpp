@@ -968,3 +968,10 @@ ObjHdr* flp_record_load2(ObjClass* cls, RecordHeader* rec, u8* payload) {
 }
 
 }  // namespace gowc::engine
+
+namespace gowc::engine {
+// PC feature: GOW1's static-text hook for the Controller Display's right-stick labels (flash_movie.cpp; the shared
+// flash_text.cpp calls it). GOW2's diagram shows messages instead: src/gow2/game/pc_options2.cpp answers those.
+struct FlpMovie;
+void pc_stick_label_drawn(const u8*, FlpMovie*) {}
+}  // namespace gowc::engine

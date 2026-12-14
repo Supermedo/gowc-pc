@@ -1,0 +1,59 @@
+{
+  // Attach to an already-running GOW1 instance in gameplay, pause it, record
+  // Kratos's starting position, hold left-stick up for 60 stepped ticks, verify
+  // hero_pos moved, and resume cleanly in finally.
+  "name": "gow1 step walk",
+  "description": "Attach to running gow1 in gameplay, pause, step 60 ticks holding ls_up, verify hero_pos changed, and resume.",
+  "game": "gow1",
+  "defaults": {
+    "timeout_ms": 15000
+  },
+  "steps": [
+    { "comment": "Isolate harness pad scripts from real keyboard/controller input" },
+    { "cmd": "input_mode", "args": { "script_only": true }, "expect": { "script_only": true } },
+
+    { "comment": "Pause the game thread" },
+    {
+      "pause": true,
+      "expect": { "paused": true, "parked": true }
+    },
+
+    { "comment": "Verify gameplay is active and save Kratos's starting position" },
+    {
+      "cmd": "game_state",
+      "expect": {
+        "game": "gow1",
+        "flow_state_name": "playing",
+        "hero_present": true,
+        "hero_pos": { "len": 3 }
+      },
+      "save": {
+        "start_pos": "hero_pos"
+      }
+    },
+
+    { "comment": "Queue 60 ticks of left-stick up and step 60 ticks while paused" },
+    { "pad": "0+60:ls_up" },
+    {
+      "step": 60,
+      "expect": { "parked": true }
+    },
+
+    { "comment": "Confirm hero_pos changed after walking" },
+    {
+      "cmd": "game_state",
+      "expect": {
+        "hero_present": true,
+        "hero_pos": { "!=": "$start_pos" }
+      },
+      "save": {
+        "end_pos": "hero_pos"
+      }
+    }
+  ],
+  "finally": [
+    { "cmd": "pad_clear" },
+    { "cmd": "input_mode", "args": { "script_only": false } },
+    { "resume": true }
+  ]
+}

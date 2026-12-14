@@ -41,6 +41,7 @@
 #include "gow1/render/view.h"
 #include "sdk/libc.h"
 #include "gow2/game/follow_cam2.h"
+#include "platform/pc_camera.h"
 #include "gow2/engine/coll2.h"
 #include "gow2/render/effects.h"
 
@@ -2500,9 +2501,26 @@ void follow_cam_update2(u8* s) {
     engine::Mat4 cm;
     render::mat4_mul(&cm, &turn, mat_at(s, 0x50));
     engine::Camera* cam = game_cam(s);
-    cam_local_set2(cam, cm);
-    cam = game_cam(s);
-    cam->fov = f32(f32at(s, 0x40));
+    {
+        // PC feature (no PS3 counterpart): the camera options - field of view, distance, nudge, the debug free
+        // camera (platform/pc_camera.h; all off: nothing changes) about the follow look's point (+0x10), less of
+        // them while a cutscene camera's look is blended in (+0xb0). The told object below keeps the PS3's matrix.
+        float m[16], f = f32(f32at(s, 0x40));
+        for (int i = 0; i < 16; ++i) m[i] = f32(cm.m[i]);
+        const float focus[3] = {f32(f32at(s, 0x10)), f32(f32at(s, 0x14)), f32(f32at(s, 0x18))};
+        const float cut = w32(s, 0xac) ? f32(f32at(s, 0xb0)) : 0.0f;
+        if (platform::pc_camera::gameplay(m, &f, focus, 1.0f - cut)) {
+            engine::Mat4 pc;
+            for (int i = 0; i < 16; ++i) pc.m[i] = m[i];
+            cam_local_set2(cam, pc);
+            cam = game_cam(s);
+            cam->fov = f;
+        } else {
+            cam_local_set2(cam, cm);
+            cam = game_cam(s);
+            cam->fov = f32(f32at(s, 0x40));
+        }
+    }
     cam->dirty = u32(cam->dirty) | 1;
     // the viewport: a fixed 4:3 frame (0x724 / 0x728), else the device's aspect against 4:3
     const f32 fs = f32at(s, 0x44);
@@ -2568,6 +2586,26 @@ void follow_cam_update2(u8* s) {
     s[0] = 0;
     s[0xe4] = 0;
     camera_sway_frame2(ptr<render::CameraSwayFx>(u32(g_0058cd98)));
+}
+
+// PC feature (no PS3 counterpart): photo mode's camera (platform/pc_camera.h), from the playing frame while the
+// world is held: the follow camera's (the one GOW2 shows; cutscene cameras blend into it) is flown, and given back
+// as it was when photo mode ends.
+void pc_photo_camera_frame2() {
+    u8* s = ptr<u8>(u32(g_follow_vols2.state));
+    engine::Camera* c = s ? game_cam(s) : nullptr;
+    if (!c || s16(c->joint) != -1) {
+        platform::pc_camera::photo_abort();
+        return;
+    }
+    float m[16], f = f32(c->fov);
+    for (int i = 0; i < 16; ++i) m[i] = f32(c->local.m[i]);
+    if (!platform::pc_camera::photo_frame(m, &f)) return;
+    engine::Mat4 pc;
+    for (int i = 0; i < 16; ++i) pc.m[i] = m[i];
+    cam_local_set2(c, pc);
+    c->fov = f;
+    c->dirty = u32(c->dirty) | 1;
 }
 
 // @gow2 000596b0  the follow camera's frame: the kept matrix put back, the pad's description set, the frame, the

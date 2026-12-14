@@ -540,11 +540,18 @@ s32 pass_command_size(const u8* data, u32) {
 // @gow1 00229de8 @gow2 0017bcc8  CCompiledShader::ConvertPass
 void convert_pass(EffectTechnique* t, EffectPassBody* body, CompiledPass* out) {
     // the two command buffers (render states / their reset), the constants and the parameter tables
-    static thread_local struct Buffers {
+    // On Linux ELF, thread_local (.tbss) lives above 4 GB; allocate per-thread scratch in the low-4GB arena.
+    struct Buffers {
         be<u32> set[0x800 / 4];
         be<u32> reset[0x800 / 4];
         u8 constants[0x4000];
-    } buf;
+    };
+    struct ArenaBuf {
+        Buffers* p = static_cast<Buffers*>(arena::alloc_block(sizeof(Buffers)));
+        ~ArenaBuf() { arena::free_block(p); }
+    };
+    static thread_local ArenaBuf buf_owner;
+    Buffers& buf = *buf_owner.p;
     CellGcmContextData set_ctx, reset_ctx;
     context_init(&set_ctx, buf.set, 0x800);
     context_init(&reset_ctx, buf.reset, 0x800);

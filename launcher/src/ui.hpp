@@ -1,11 +1,13 @@
 #pragma once
 
+#include "controls.hpp"
 #include "game_copy.hpp"
 #include "game_settings.hpp"
 #include "paths.hpp"
 #include "proton.hpp"
 #include "steam.hpp"
 #include "theme.hpp"
+#include "updater.hpp"
 
 #include <SDL.h>
 
@@ -30,8 +32,10 @@ enum class Screen {
     Main,
     Onboarding,
     OnboardingProton,
+    NativeMigration,
     Options,
     GameSettings,
+    Controls,
 };
 
 struct GuiOptions {
@@ -51,7 +55,8 @@ struct HitBox {
     float w = 0.0f;
     float h = 0.0f;
     bool enabled = true;
-    std::function<void()> on_click;
+    std::function<void()> on_click = nullptr;
+    std::function<void()> on_double_click = nullptr;
 
     bool contains(float px, float py) const {
         return px >= x && px <= x + w && py >= y && py <= y + h;
@@ -92,6 +97,7 @@ private:
     void shutdown_sdl();
     void load_fonts();
     void ensure_crest_loaded();
+    void ensure_game_icons_loaded();
     void apply_window_icon();
     void ensure_bg_cache(int w, int h, int pillar_w);
     void paint_background_direct(CanvasView dst, int pillar_w);
@@ -119,13 +125,28 @@ private:
     void on_choose_iso();
     void on_refresh_runners();
     void on_open_protonplus();
+    void on_choose_native_migration(bool switch_to_native);
+    void apply_preferred_runtime();
     void on_add_to_steam();
     void on_open_game_folder();
     void on_open_game_settings();
+    void on_open_controls();
+    void on_install_update();
     void step_game_setting(const std::string& row_id, int delta);
+    void begin_setting_edit(const std::string& row_id);
+    bool commit_setting_edit();
+    void cancel_setting_edit();
+    void append_setting_edit_text(const char* utf8);
     void on_reset_game_settings();
+    void on_reset_controls();
+    void begin_control_capture(int row_idx, int slot);
+    void apply_captured_vk(uint16_t vk);
+    void apply_captured_pad(PadInput pad);
+    void clear_focused_control_slot();
     void ensure_settings_focus_visible();
     void sync_focus_to_settings_scroll();
+    void ensure_controls_focus_visible();
+    void sync_focus_to_controls_scroll();
     void cycle_runner(int delta);
     void cycle_steam_mode(int delta);
     void cycle_steam_user(int delta);
@@ -137,11 +158,14 @@ private:
     void paint_main_menu(CanvasView dst, const LayoutMetrics& L);
     void paint_onboarding(CanvasView dst, const LayoutMetrics& L);
     void paint_onboarding_proton(CanvasView dst, const LayoutMetrics& L);
+    void paint_native_migration(CanvasView dst, const LayoutMetrics& L);
     void paint_options(CanvasView dst, const LayoutMetrics& L);
     void paint_game_settings(CanvasView dst, const LayoutMetrics& L);
+    void paint_controls(CanvasView dst, const LayoutMetrics& L);
     void paint_footer(CanvasView dst, const LayoutMetrics& L);
 
     bool requires_compat_layer() const;
+    bool using_native_linux() const;
     bool supports_steam_shortcuts() const;
     bool binaries_ready() const;
     bool disc_ready() const;
@@ -157,6 +181,8 @@ private:
     Image bg_cache_;
     Image fallback_canvas_;
     Image crest_img_;
+    Image gow1_icon_img_;
+    Image gow2_icon_img_;
     bool gamepad_inited_ = false;
     bool deferred_init_done_ = false;
     Uint32 discovery_event_type_ = 0;
@@ -183,6 +209,7 @@ private:
     std::string active_game_title_;
     uint64_t active_game_started_ms_ = 0;
     bool active_game_is_umu_ = false;
+    bool active_game_is_native_ = false;
     bool running_steady_drawn_ = false;
 
     Screen screen_ = Screen::Main;
@@ -192,7 +219,9 @@ private:
     int disc_sub_focus_ = 0;               // 0 = Folder, 1 = ISO
 
     // Launcher state
+    LauncherPrefs prefs_;
     bool has_binaries_ = false;
+    bool has_native_binaries_ = false;
     std::optional<std::filesystem::path> configured_disc_;
     bool disc_exists_ = false;
     std::optional<ValidationResult> disc_validation_;
@@ -220,6 +249,24 @@ private:
     float scrollbar_grab_offset_ = 0.0f;
     std::string settings_status_;
     bool settings_status_is_error_ = false;
+    std::string editing_setting_id_;
+    std::string editing_setting_buf_;
+    bool editing_select_all_ = false;
+    bool editing_caret_visible_ = true;
+    uint64_t editing_started_ms_ = 0;
+
+    ControlsConfig controls_;
+    int controls_scroll_ = 0;
+    int controls_slot_ = 0;  // 0 = Key 1, 1 = Key 2, 2 = Controller
+    RectF controls_scrollbar_rect_{};
+    bool dragging_controls_scrollbar_ = false;
+    bool capturing_bind_ = false;
+    int capture_row_idx_ = -1;
+    int capture_slot_ = 0;
+    std::string controls_status_;
+    bool controls_status_is_error_ = false;
+
+    std::string available_update_version_;
 
     std::vector<HitBox> hitboxes_;
     int last_axis_y_ = 0;
