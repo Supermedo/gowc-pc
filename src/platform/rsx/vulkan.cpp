@@ -458,6 +458,7 @@ private:
     std::vector<GarbageItem> graveyard;
     struct Readback { GpuBuffer buf; uint64_t serial; uint32_t addr, pitch, w, h, bpp, unit; };
     std::vector<Readback> readbacks;
+    std::vector<GpuBuffer> rb_pool;
 
     // ---------------------------------------------------------------- helpers
     uint32_t find_memory(uint32_t type_bits, VkFlags req) const {
@@ -733,6 +734,8 @@ private:
             collect_graveyard(true);
             for (auto& r : readbacks) destroy_buffer_now(r.buf);
             readbacks.clear();
+            for (auto& b : rb_pool) destroy_buffer_now(b);
+            rb_pool.clear();
             for (auto& [k, s] : surfaces) {
                 destroy_image_now(s.res, s.depth_srv, s.stencil_srv);
                 destroy_image_now(s.as_color);
@@ -2487,6 +2490,14 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         if (bound_depth) bound_depth->last_write = draw_serial;
     }
 
+    bool create_readback_buffer(GpuBuffer& out, uint64_t size) {
+        if (create_buffer(out, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, true))
+            return true;
+        return create_buffer(out, size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, true);
+    }
+
     // ---------------------------------------------------------------- readbacks & screenshots
     void queue_readbacks() {
         for (auto& [k, sf] : surfaces) {
@@ -2495,8 +2506,15 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             if (bpp != 4 && bpp != 8 && bpp != 16) continue;
             sf.rb_serial = sf.last_write;
             Readback r{};
-            if (!create_buffer(r.buf, uint64_t(sf.w) * sf.h * bpp, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, true))
+            const uint64_t need = uint64_t(sf.w) * sf.h * bpp;
+            for (auto it = rb_pool.begin(); it != rb_pool.end(); ++it) {
+                if (it->size >= need && it->size <= need * 4) {
+                    r.buf = *it;
+                    rb_pool.erase(it);
+                    break;
+                }
+            }
+            if (!r.buf.buf && !create_readback_buffer(r.buf, need))
                 continue;
             VkImageLayout back = sf.res.layout;
             barrier(sf.res, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -2523,7 +2541,8 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
                 if (it->unit == 4) for (uint32_t x = 0; x + 4 <= row; x += 4) { uint32_t val; std::memcpy(&val, s + x, 4); val = __builtin_bswap32(val); std::memcpy(d + x, &val, 4); }
                 else for (uint32_t x = 0; x + 2 <= row; x += 2) { uint16_t val; std::memcpy(&val, s + x, 2); val = __builtin_bswap16(val); std::memcpy(d + x, &val, 2); }
             }
-            defer_free_buffer(it->buf);
+            if (rb_pool.size() < 8) rb_pool.push_back(it->buf);
+            else defer_free_buffer(it->buf);
             it = readbacks.erase(it);
         }
     }
@@ -2711,8 +2730,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         if (!path_utf8 || !*path_utf8 || !w || !h) return false;
         GpuBuffer rb{};
         const uint64_t bytes = uint64_t(w) * h * 4;
-        if (!create_buffer(rb, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, true))
+        if (!create_readback_buffer(rb, bytes))
             return false;
         barrier_raw(img, VK_IMAGE_ASPECT_COLOR_BIT, cur_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 1, 1);
         VkBufferImageCopy bic{};
