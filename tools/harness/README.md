@@ -20,7 +20,7 @@ For usage, setup, cookbook recipes, and full command/variable references, see [d
 | `gowc_harness/__init__.py` | `PROTOCOL` (`1`) and `DEFAULT_PORT` (`28771`) |
 | `gowc_harness/client.py` | Thread-safe TCP JSON-lines `HarnessClient` and `HarnessError` |
 | `gowc_harness/cli.py` | CLI parser and 36 subcommand handlers |
-| `gowc_harness/mcp_server.py` | JSON-RPC 2.0 MCP stdio server exposing 37 `gowc_*` tools |
+| `gowc_harness/mcp_server.py` | JSON-RPC 2.0 MCP stdio server exposing 40 `gowc_*` tools |
 | `gowc_harness/runner.py` | Build, disc discovery, isolated deployment, launch (Proton/umu-run + gamescope), status, and stop (`build/harness/`) |
 | `gowc_harness/paths.py` | Host <-> Wine/game path translation (`Z:\...` and prefix `dosdevices`) |
 | `gowc_harness/png.py` | Pure-Python 24/32-bit BMP to 8-bit RGB PNG encoder with optional integer downscaling |

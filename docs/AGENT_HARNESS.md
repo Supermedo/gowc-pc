@@ -2,7 +2,7 @@
 
 The agent harness lets a coding agent or a developer build, launch, drive, inspect, and verify God of War Collection PC (`gow1.exe`, `gow2.exe`, `gamesel.exe`) without manual interaction. You can pause and step the game tick by tick, send PS3 controller inputs, capture screenshots, read and write game memory and settings, flip debug variables at run time, and query game-specific state such as hero position, enemies, levels, and script variables.
 
-Every feature is exposed over two interfaces: a command-line tool (`tools/harness/gowc-harness`) that prints JSON, and an MCP stdio server (`tools/harness/gowc-harness-mcp`, configured in `.mcp.json`) with 37 `gowc_*` tools. Both speak the same JSON-lines TCP protocol on `127.0.0.1:28771`. The wire protocol and Python module contract are in [AGENT_HARNESS_PROTOCOL.md](AGENT_HARNESS_PROTOCOL.md); the 174 `GOWC_*` environment variables are cataloged in [HARNESS_ENV.md](HARNESS_ENV.md).
+Every feature is exposed over two interfaces: a command-line tool (`tools/harness/gowc-harness`) that prints JSON, and an MCP stdio server (`tools/harness/gowc-harness-mcp`, configured in `.mcp.json`) with 40 `gowc_*` tools. Both speak the same JSON-lines TCP protocol on `127.0.0.1:28771`. The wire protocol and Python module contract are in [AGENT_HARNESS_PROTOCOL.md](AGENT_HARNESS_PROTOCOL.md); the 174 `GOWC_*` environment variables are cataloged in [HARNESS_ENV.md](HARNESS_ENV.md).
 
 ```text
 agent / shell ── MCP (stdio) ──► tools/harness/gowc-harness-mcp (32 gowc_* tools) ─┐
