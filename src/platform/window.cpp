@@ -285,7 +285,7 @@ namespace gowc::platform::window {
 namespace {
 
 std::atomic<sdl3::SDL_Window*> g_win{nullptr};
-std::atomic<bool> g_failed{false}, g_fullscreen{false}, g_focus{false};
+std::atomic<bool> g_failed{false}, g_fullscreen{false}, g_focus{false}, g_minimized{false};
 std::atomic<uint32_t> g_w{1280}, g_h{720};
 std::atomic<void (*)()> g_close{nullptr};
 
@@ -374,13 +374,13 @@ void window_thread(uint32_t width, uint32_t height) {
         g_failed = true;
         return;
     }
-    if (!s.Init(sdl3::kInitVideo | sdl3::kInitGamepad)) {
-        gowc::log("[window] SDL_Init failed: %s\n", s.GetError ? s.GetError() : "?");
+    if (!sdl3::init_subsystem_locked(sdl3::kInitVideo | sdl3::kInitGamepad)) {
+        gowc::log("[window] SDL_InitSubSystem(video|gamepad) failed: %s\n", s.GetError ? s.GetError() : "?");
         g_failed = true;
         return;
     }
     s.Vulkan_LoadLibrary(nullptr);
-    sdl3::SDL_WindowFlags flags = sdl3::kWindowVulkan | sdl3::kWindowResizable;
+    sdl3::SDL_WindowFlags flags = sdl3::kWindowVulkan | sdl3::kWindowResizable | sdl3::kWindowHighPixelDensity;
     sdl3::SDL_Window* w = s.CreateWindow("God of War — SuperMedo", int(width), int(height), flags);
     if (!w) {
         gowc::log("[window] SDL_CreateWindow failed: %s\n", s.GetError ? s.GetError() : "?");
@@ -412,6 +412,15 @@ void window_thread(uint32_t width, uint32_t height) {
                     std::_Exit(0);
                 }
             } else if (ev.type == sdl3::kEventWindowResized || ev.type == sdl3::kEventWindowPixelSizeChanged) {
+                int nw = 0, nh = 0;
+                if (s.GetWindowSizeInPixels(w, &nw, &nh) && nw > 0 && nh > 0) {
+                    g_w = uint32_t(nw);
+                    g_h = uint32_t(nh);
+                }
+            } else if (ev.type == sdl3::kEventWindowMinimized) {
+                g_minimized = true;
+            } else if (ev.type == sdl3::kEventWindowRestored || ev.type == sdl3::kEventWindowShown) {
+                g_minimized = false;
                 int nw = 0, nh = 0;
                 if (s.GetWindowSizeInPixels(w, &nw, &nh) && nw > 0 && nh > 0) {
                     g_w = uint32_t(nw);
@@ -456,6 +465,11 @@ void window_thread(uint32_t width, uint32_t height) {
             }
             if (g_pending_w && g_pending_h) {
                 s.SetWindowSize(w, int(g_pending_w), int(g_pending_h));
+                int nw = 0, nh = 0;
+                if (s.GetWindowSizeInPixels(w, &nw, &nh) && nw > 0 && nh > 0) {
+                    g_w = uint32_t(nw);
+                    g_h = uint32_t(nh);
+                }
                 g_pending_w = g_pending_h = 0;
             }
             if (g_surf_req) {
@@ -489,7 +503,11 @@ bool create(uint32_t width, uint32_t height) {
 
 bool exists() { return g_win.load() != nullptr; }
 void* hwnd() { return g_win.load(); }
-void client_size(uint32_t& width, uint32_t& height) { width = g_w.load(); height = g_h.load(); }
+void client_size(uint32_t& width, uint32_t& height) {
+    if (g_minimized.load()) { width = 0; height = 0; return; }
+    width = g_w.load();
+    height = g_h.load();
+}
 bool fullscreen() { return g_fullscreen.load(); }
 
 void set_fullscreen(bool on) {

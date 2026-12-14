@@ -233,15 +233,13 @@ void do_flip(u32 id) {
 #else
         int max = platform::settings::get(platform::settings::kMaxFps);
         if (max > 0) {
-            static uint64_t next = 0;
-            const uint64_t period = platform::timebase_freq() / uint64_t(max);
-            uint64_t now = platform::timebase();
-            if (next > now && next - now > period) next = now;
-            if (now < next) {
-                std::this_thread::sleep_for(std::chrono::nanoseconds(next - now));
-                now = platform::timebase();
-            }
-            next = std::max(next + period, now > period ? now - period : uint64_t(0));
+            static auto next = std::chrono::steady_clock::now();
+            const auto period = std::chrono::nanoseconds(1000000000ll / max);
+            const auto now = std::chrono::steady_clock::now();
+            if (next - now > period) next = now;
+            if (now < next) std::this_thread::sleep_until(next);
+            const auto after = std::chrono::steady_clock::now();
+            next = std::max(next + period, after - period);
         }
 #endif
         last_flip_vblank = g.vblank_count.load();

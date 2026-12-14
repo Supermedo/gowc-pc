@@ -201,6 +201,7 @@ def main() -> int:
         shutil.rmtree(BUILD_DIR)
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
 
+    is_clang = "clang" in os.path.basename(args.cxx).lower()
     base_flags = [
         "-std=c++20",
         args.opt,
@@ -208,8 +209,10 @@ def main() -> int:
         "-fno-pie",
         "-mcmodel=small",
         "-fno-strict-aliasing",
+        "-fno-strict-overflow",
         "-fno-toplevel-reorder",
         "-fstack-reuse=none",
+        *([] if is_clang else ["-fno-tree-dse", "-fno-dse", "-fno-aggressive-loop-optimizations"]),
         "-Wall",
         "-Wno-unused-variable",
         "-Wno-unused-function",

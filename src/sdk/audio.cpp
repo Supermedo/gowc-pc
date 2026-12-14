@@ -533,7 +533,7 @@ void audio_thread() {
     namespace sdl3 = gowc::platform::sdl3;
     sdl3::SDL_AudioStream* stream = nullptr;
     const sdl3::Api& s = sdl3::api();
-    if (!silent && s.ok && s.InitSubSystem(sdl3::kInitAudio)) {
+    if (!silent && sdl3::init_subsystem_locked(sdl3::kInitAudio)) {
         sdl3::SDL_AudioSpec spec{sdl3::kAudioF32LE, 2, 48000};
         stream = s.OpenAudioDeviceStream(sdl3::kAudioDefaultPlayback, &spec, nullptr, nullptr);
         if (stream) {
@@ -546,16 +546,23 @@ void audio_thread() {
     f32 block[kFrames * 2];
     constexpr int kBlockBytes = int(kFrames * 2 * sizeof(f32));
     while (!g_quit.load()) {
-        if (stream) {
-            // Keep ~3 blocks (16 ms) buffered in SDL3 while staying clock-paced
-            while (!g_quit.load() && s.GetAudioStreamQueued(stream) > kBlockBytes * 4)
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        } else {
+        // Always pace by the 48 kHz steady clock so PipeWire/sink suspension can never stall cellAudio events
+        const auto now = std::chrono::steady_clock::now();
+        if (next > now) {
             std::this_thread::sleep_until(next);
+            next += period;
+        } else if (now - next > period * 4) {
+            next = now + period;
+        } else {
             next += period;
         }
         mix_block_locked(block);
-        if (stream) s.PutAudioStreamData(stream, block, kBlockBytes);
+        if (stream) {
+            const int queued = s.GetAudioStreamQueued(stream);
+            if (queued >= 0 && queued < kBlockBytes * 8) {
+                s.PutAudioStreamData(stream, block, kBlockBytes);
+            }
+        }
     }
     if (stream) s.DestroyAudioStream(stream);
 }

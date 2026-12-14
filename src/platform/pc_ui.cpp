@@ -5,6 +5,7 @@
 #include <windows.h>
 #else
 #include "platform/linux_compat.h"
+#include "platform/linux_font.h"
 #endif
 
 #include <algorithm>
@@ -116,13 +117,14 @@ const Glyph& glyph(wchar_t ch, int em) {
     DeleteObject(f);
     DeleteDC(dc);
 #else
-    // Linux: Windows GDI font rasterizer unavailable; headless/stub glyph metrics (needs FreeType/stb_truetype for GUI).
-    g.w = std::max(4, em / 2);
-    g.h = std::max(4, em);
-    g.ox = 1;
-    g.base = g.h - 2;
-    g.adv = float(g.w);
-    g.cov.assign(size_t(g.w) * g.h, 0);
+    if (!gowc::platform::linux_font::rasterize_glyph(int(ch), em, g.w, g.h, g.ox, g.base, g.adv, g.cov)) {
+        g.w = std::max(4, em / 2);
+        g.h = std::max(4, em);
+        g.ox = 1;
+        g.base = g.h - 2;
+        g.adv = float(g.w);
+        g.cov.assign(size_t(g.w) * g.h, 0);
+    }
 #endif
     return g_glyphs.emplace(key, std::move(g)).first->second;
 }

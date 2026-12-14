@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <cstring>
 #include <dlfcn.h>
+#include <mutex>
+#include <type_traits>
 
 namespace gowc::platform::sdl3 {
 
@@ -27,18 +29,23 @@ constexpr SDL_InitFlags kInitGamepad = 0x00002000u;
 constexpr SDL_WindowFlags kWindowFullscreen = 0x0000000000000001ull;
 constexpr SDL_WindowFlags kWindowHidden = 0x0000000000000008ull;
 constexpr SDL_WindowFlags kWindowResizable = 0x0000000000000020ull;
+constexpr SDL_WindowFlags kWindowMinimized = 0x0000000000000040ull;
 constexpr SDL_WindowFlags kWindowInputFocus = 0x0000000000000200ull;
+constexpr SDL_WindowFlags kWindowHighPixelDensity = 0x0000000000002000ull;
 constexpr SDL_WindowFlags kWindowVulkan = 0x0000000010000000ull;
 
 constexpr SDL_AudioDeviceID kAudioDefaultPlayback = 0xFFFFFFFFu;
 constexpr SDL_AudioFormat kAudioF32LE = 0x8120u;
 
 constexpr uint32_t kEventQuit = 0x100u;
+constexpr uint32_t kEventWindowShown = 0x202u;
 constexpr uint32_t kEventWindowResized = 0x206u;
 constexpr uint32_t kEventWindowPixelSizeChanged = 0x207u;
-constexpr uint32_t kEventWindowCloseRequested = 0x208u;
+constexpr uint32_t kEventWindowMinimized = 0x209u;
+constexpr uint32_t kEventWindowRestored = 0x20Bu;
 constexpr uint32_t kEventWindowFocusGained = 0x20Eu;
 constexpr uint32_t kEventWindowFocusLost = 0x20Fu;
+constexpr uint32_t kEventWindowCloseRequested = 0x210u;
 constexpr uint32_t kEventKeyDown = 0x300u;
 constexpr uint32_t kEventGamepadAdded = 0x653u;
 constexpr uint32_t kEventGamepadRemoved = 0x654u;
@@ -173,6 +180,13 @@ struct Api {
 inline const Api& api() {
     static const Api instance;
     return instance;
+}
+
+inline bool init_subsystem_locked(SDL_InitFlags flags) {
+    static std::mutex mx;
+    std::lock_guard<std::mutex> lk(mx);
+    const Api& s = api();
+    return s.ok && s.InitSubSystem(flags);
 }
 
 // Shared keyboard snapshot updated on the window/event thread, read lock-free from input_bindings.cpp.

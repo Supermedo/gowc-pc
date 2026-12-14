@@ -18,6 +18,7 @@
 #include <windows.h>
 #else
 #include "platform/linux_compat.h"
+#include "platform/linux_font.h"
 #endif
 
 #include <algorithm>
@@ -240,7 +241,18 @@ Mask text_mask(const std::string& s, float cap, float cx, float cy) {
     DeleteObject(f);
     DeleteDC(dc);
 #else
-    (void)cap; (void)cx; (void)cy;
+    int W = 0, Hh = 0, x0 = 0, y0 = 0, x1 = -1, y1 = -1;
+    std::vector<uint8_t> cov;
+    if (gowc::platform::linux_font::rasterize_text(s, cap, W, Hh, x0, y0, x1, y1, cov)) {
+        m.w = W;
+        m.h = Hh;
+        m.a.resize(cov.size());
+        for (size_t i = 0; i < cov.size(); ++i) m.a[i] = float(cov[i]) / 255.0f;
+        m.inkw = float(x1 - x0 + 1);
+        m.inkh = float(y1 - y0 + 1);
+        m.x0 = cx - (float(x0) + m.inkw * 0.5f);
+        m.y0 = cy - (float(y0) + m.inkh * 0.5f);
+    }
 #endif
     return m;
 }
