@@ -1555,6 +1555,7 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
     struct Item {
         std::string id;
         std::string label;
+        std::string subtitle;
         float cy;
         float px;
         bool enabled;
@@ -1572,13 +1573,13 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
     const Image* g1_icon = gow1_icon_img_.empty() ? nullptr : &gow1_icon_img_;
     const Image* g2_icon = gow2_icon_img_.empty() ? nullptr : &gow2_icon_img_;
     std::vector<Item> items = {
-        {"play_gow1", "God of War", 162.0f * s, 27.0f * s, launch_ok, g1_icon, [activate_game]() { activate_game("gow1"); }},
-        {"play_gow2", "God of War II", 218.0f * s, 27.0f * s, launch_ok, g2_icon, [activate_game]() { activate_game("gow2"); }},
-        {"play_gamesel", "Collection Menu", 274.0f * s, 22.5f * s, launch_ok, nullptr, [activate_game]() { activate_game("gamesel"); }},
-        {"open_options", "Options", 332.0f * s, 22.5f * s, !running_game, nullptr, [this, running_game]() { if (!running_game) set_screen(Screen::Options); }},
+        {"play_gow1", "God of War", "", 162.0f * s, 27.0f * s, launch_ok, g1_icon, [activate_game]() { activate_game("gow1"); }},
+        {"play_gow2", "God of War II", "", 218.0f * s, 27.0f * s, launch_ok, g2_icon, [activate_game]() { activate_game("gow2"); }},
+        {"play_gamesel", "Collection Menu", "Bonus Content & Credits", 276.0f * s, 22.5f * s, launch_ok, nullptr, [activate_game]() { activate_game("gamesel"); }},
+        {"open_options", "Options", "", 348.0f * s, 22.5f * s, !running_game, nullptr, [this, running_game]() { if (!running_game) set_screen(Screen::Options); }},
     };
     if (!available_update_version_.empty()) {
-        items.push_back({"update_now", "Update to v" + available_update_version_, 386.0f * s, 19.5f * s,
+        items.push_back({"update_now", "Update to v" + available_update_version_, "", 398.0f * s, 19.5f * s,
                          !running_game, nullptr, [this, running_game]() { if (!running_game) on_install_update(); }});
     }
 
@@ -1607,17 +1608,28 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
                                 TextAlign::Left, true, true, 0.05f, alpha,
                                 (is_focused && it.enabled) ? 1.25f : (it.enabled ? 0.55f : 0.0f), false);
 
+        float extra_h = 0.0f;
+        if (!it.subtitle.empty()) {
+            const float sub_y = it.cy + 20.5f * s;
+            const float sub_alpha = !it.enabled ? 0.50f : ((is_focused || is_hovered) ? 0.92f : 0.72f);
+            RectF sr = draw_gow_text(dst, fonts_, text_x + 1.0f * s, sub_y, it.subtitle, 12.5f * s,
+                                     (is_focused || is_hovered) && it.enabled ? kPaletteOptionValue : kPaletteMuted,
+                                     TextAlign::Left, false, false, 0.02f, sub_alpha, 0.0f, true);
+            r.w = std::max(r.w, (sr.x + sr.w) - r.x);
+            extra_h = 16.0f * s;
+        }
+
         hitboxes_.push_back(HitBox{
             it.id, it.id,
             cursor_x - 8.0f * s, it.cy - it.px * 0.85f,
-            std::max(260.0f * s, (r.x + r.w) - (cursor_x - 8.0f * s) + 28.0f * s), it.px * 1.70f,
+            std::max(260.0f * s, (r.x + r.w) - (cursor_x - 8.0f * s) + 28.0f * s), it.px * 1.70f + extra_h,
             it.enabled || (!running_game && bins_ok && (!disc_ok || !run_ok)),
             it.cb,
         });
     }
 
     // Polished animated launch / running status panel or status whisper zone
-    float whisper_y = available_update_version_.empty() ? (418.0f * s) : (442.0f * s);
+    float whisper_y = available_update_version_.empty() ? (426.0f * s) : (448.0f * s);
     const float bar_right = std::min(L.frame_r - 48.0f * s, menu_x + 420.0f * s);
     if (running_game) {
         const uint64_t elapsed_ms = SDL_GetTicks64() - active_game_started_ms_;
