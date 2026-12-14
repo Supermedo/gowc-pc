@@ -15,6 +15,8 @@
 #include "gow1/sound/sound_init.h"
 #include "gow2/game/follow_cam2.h"
 #include "gow2/game/level_system2.h"
+#include "gow2/harness/harness_gow2.h"
+#include "platform/harness/harness.h"
 #include "sdk/libc.h"
 #include <cstdio>
 #include <cstdlib>
@@ -229,6 +231,16 @@ void game_flow_results_frame2();       // 0xb8f14 below (state 15)
 void game_flow_alt_frame2();           // 0xb8bc0 below (state 16)
 
 namespace {
+
+// PC harness (no PS3 counterpart): runtime variable forms of GOWC_NO_CHECKPOINT and GOWC_NO_LOAD
+gowc::harness::Var g_var_no_checkpoint("no_checkpoint", "GOWC_NO_CHECKPOINT", "skip saving a checkpoint on level entry");
+const bool g_var_no_checkpoint_env = [] {
+    // PC harness (no PS3 counterpart): match old GOWC_NO_CHECKPOINT predicate (first char == '1').
+    if (const char* s = std::getenv("GOWC_NO_CHECKPOINT"); s && *s)
+        g_var_no_checkpoint.set(s[0] == '1' ? 1 : 0);
+    return true;
+}();
+gowc::harness::Var g_var_no_load("no_load", "GOWC_NO_LOAD", "treat menu Load choice as New Game");
 
 // the flow's frame by state (the jump table at 0xb9868; 18: nothing)
 void (*const kStateFrame2[21])() = {
@@ -1009,6 +1021,7 @@ void game_flow_shell_frame2() {
     g_00577df0 = 1;
     gowc::render::g_video.mode = u32(gowc::render::g_video.mode) | 0x20u;
     g_00577e28 = 0;
+    gowc::harness::gow2_clear_level_load_flags();   // PC harness (no PS3 counterpart): clear any stale menu level_load flags
     viewports_set_far2(-10000.0f);   // TOC 0x53af30
     g_00577ce0 = 0;
     const u32 rel = u32(g_00576790) + 0x408;
@@ -1052,6 +1065,10 @@ void game_flow_hero_wait_frame2() {
     else
         game_levels_start2(reinterpret_cast<const char*>(g_005436a0 + 0x50), nullptr, 0);
     level_start2(u32(g_00577e1c) == 0 ? 1u : 0u, 1);
+    // PC harness (no PS3 counterpart): clear g_00577e28 once a harness menu level_load has launched so later
+    // state-9 entries (checkpoint_reload) do not re-run story_flags_set_all2/rage_counters_clear (game_flow2.cpp:1243)
+    // and death does not suppress the easy-mode offer (game_flow2.cpp:1845). PS3 uses of g_00577e28 are untouched.
+    if (gowc::harness::gow2_consume_menu_level_load()) g_00577e28 = 0u;
 }
 
 // @gow2 000b5f10  state 7: the game unpaused, the game object's +0x38c cleared and its prompts redrawn, +0x394
@@ -1255,10 +1272,8 @@ void game_flow_level_in_frame2() {
     if (u32(g_00577e98) != 0) {
         g_00577e98 = 0;
         if (u32(g_00577dec) != 0) play_time_clear2();
-        // (PC test option GOWC_NO_CHECKPOINT=1: the checkpoint save is skipped while its writers (0xcab5c / 0xf6314)
-        // are not decompiled; off by default)
-        static const bool test_no_cp = std::getenv("GOWC_NO_CHECKPOINT") && std::getenv("GOWC_NO_CHECKPOINT")[0] == '1';
-        if (!test_no_cp) {
+        // (PC test option GOWC_NO_CHECKPOINT=1 / harness var no_checkpoint: skip the checkpoint save; off by default)
+        if (!g_var_no_checkpoint) {
             checkpoint_save2();
             extern bool g_gowc_start_save2;   // (save_stream2.cpp; PC test aid, n1)
             g_gowc_start_save2 = true;
@@ -1440,9 +1455,8 @@ void game_flow_menu_frame2() {
     at(g, 0x1d8) = 0;
     g = ptr<u8>(u32(g_005761f4));
     s32 choice = s32(u32(at(g, 0x390)));
-    // (PC test aid, not PS3 code: GOWC_NO_LOAD=1 takes a Load pick as New Game, so the scripted
-    // menu presses of the play-test routes never land in the not yet decompiled load flow)
-    if (choice == 2 && std::getenv("GOWC_NO_LOAD")) choice = 1;
+    // (PC test aid GOWC_NO_LOAD=1 / harness var no_load, not PS3 code: takes a Load pick as New Game)
+    if (choice == 2 && g_var_no_load) choice = 1;
     if (choice == 2) {
         if (u32(g_00576670) == 0) return;
         save_status_reset_for_load2();

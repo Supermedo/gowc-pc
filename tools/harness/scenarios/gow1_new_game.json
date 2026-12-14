@@ -1,0 +1,114 @@
+{
+  // Launch GOW1 with deterministic fixed_step, wait for the title screen and
+  // renderer readiness, start a New Game, skip through the intro movies using
+  // frame waits, verify gameplay starts with hero_health > 0, take a shot, and stop.
+  "name": "gow1 new game",
+  "description": "Launch gow1, navigate title screen to New Game, skip intro movies, verify gameplay and capture a screenshot.",
+  "game": "gow1",
+  "launch": {
+    "game": "gow1",
+    "headless": false,
+    "fixed_step": true,
+    "paused": false,
+    "restart": true,
+    "timeout": 180
+  },
+  "defaults": {
+    "timeout_ms": 30000
+  },
+  "steps": [
+    { "comment": "Isolate harness pad scripts from real keyboard/controller input" },
+    { "cmd": "input_mode", "args": { "script_only": true }, "expect": { "script_only": true } },
+
+    { "comment": "Wait until the D3D12 renderer is initialized and can capture screenshots" },
+    {
+      "label": "wait for renderer ready",
+      "until": { "cmd": "status", "expect": { "can_shoot": true } },
+      "timeout_ms": 60000,
+      "every_ms": 250
+    },
+
+    { "comment": "Wait for the title screen menu (R_Shell)" },
+    {
+      "label": "wait for title screen menu",
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "flow_state_name": "menu",
+          "level": "R_Shell"
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 90000,
+      "every_ms": 500
+    },
+
+    { "comment": "Select New Game and confirm difficulty with frame waits between presses" },
+    { "wait": { "frames": 30 }, "timeout_ms": 30000 },
+    { "label": "press cross (New Game)", "press": ["cross"], "ticks": 6 },
+    { "wait": { "frames": 45 }, "timeout_ms": 30000 },
+    { "label": "press cross (difficulty)", "press": ["cross"], "ticks": 6 },
+
+    { "comment": "Pass intro movies using frame waits (movies poll the pad thousands of times per frame)" },
+    { "wait": { "frames": 120 }, "timeout_ms": 60000 },
+    {
+      "label": "skip intro movies",
+      "repeat": {
+        "times": 6,
+        "steps": [
+          {
+            "if": {
+              "cmd": "game_state",
+              "expect": { "flow_state_name": { "!=": "playing" } },
+              "allow_error": true
+            },
+            "then": [
+              { "press": ["start"], "ticks": 6 },
+              { "wait": { "frames": 60 }, "timeout_ms": 60000 },
+              { "press": ["cross"], "ticks": 6 },
+              { "wait": { "frames": 120 }, "timeout_ms": 60000 }
+            ]
+          }
+        ]
+      }
+    },
+
+    { "comment": "Wait for gameplay to begin in the opening level (Athn01B)" },
+    {
+      "label": "wait for gameplay",
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "flow_state_name": "playing",
+          "hero_present": true,
+          "level": { "len": { ">": 0 } }
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 500,
+      "save": {
+        "start_level": "level"
+      }
+    },
+
+    {
+      "shot": "new_game_start",
+      "expect": {
+        "width": { ">": 0 },
+        "height": { ">": 0 }
+      }
+    },
+
+    {
+      "cmd": "game_state",
+      "expect": {
+        "flow_state_name": "playing",
+        "hero_present": true,
+        "hero_health": { ">": 0 },
+        "level": { "len": { ">": 0 } }
+      }
+    }
+  ],
+  "stop": true
+}

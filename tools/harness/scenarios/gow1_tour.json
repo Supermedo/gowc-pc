@@ -1,0 +1,660 @@
+{
+  "name": "gow1 tour",
+  "description": "Jump through every GOW1 chapter with level_load, play and skip each chapter's story movie, open the pause menu and frame-step a magic effect, with a screenshot at each stop.",
+  "game": "gow1",
+  "launch": {
+    "game": "gow1",
+    "fixed_step": true,
+    "restart": true,
+    "timeout": 180
+  },
+  "defaults": {
+    "timeout_ms": 30000
+  },
+  "steps": [
+    {
+      "comment": "Movies poll the pad thousands of times a frame and end on a released face button: skip with a frame-timed press (f0+4:cross), not a tick-timed one"
+    },
+    {
+      "comment": "Wait for playable (ready + controls unlocked + no camera fly-in), then shoot; not_black re-shoots a frame that is still black"
+    },
+    {
+      "comment": "Only harness pad scripts drive the pad; PlayStation button prompts"
+    },
+    {
+      "cmd": "input_mode",
+      "args": {
+        "script_only": true
+      },
+      "expect": {
+        "script_only": true
+      }
+    },
+    {
+      "until": {
+        "cmd": "status",
+        "expect": {
+          "can_shoot": true
+        }
+      },
+      "timeout_ms": 60000,
+      "every_ms": 250
+    },
+    {
+      "label": "title menu",
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "flow_state_name": "menu"
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 90000,
+      "every_ms": 200
+    },
+    {
+      "cmd": "button_icons",
+      "args": {
+        "mode": "ps"
+      },
+      "expect": {
+        "shown": "ps"
+      }
+    },
+    {
+      "wait": {
+        "frames": 60
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "shot": "00_title",
+      "expect_brightness": {
+        ">": 25
+      },
+      "retry": {
+        "times": 10,
+        "wait_frames": 15
+      }
+    },
+    {
+      "comment": "Aegean Sea: load athn01b straight from wherever the game is"
+    },
+    {
+      "label": "load athn01b",
+      "cmd": "level_load",
+      "args": {
+        "name": "athn01b"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "athn01b",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "athn01b playable"
+    },
+    {
+      "wait": {
+        "frames": 3
+      }
+    },
+    {
+      "shot": "01_athn01b",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "label": "cutscene a01mp01",
+      "cmd": "movie_play",
+      "args": {
+        "name": "a01mp01"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "movie_playing": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 20000,
+      "every_ms": 50
+    },
+    {
+      "wait": {
+        "frames": 90
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "shot": "01_athn01b_cutscene_a01mp01",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "label": "skip a01mp01",
+      "pad": "f0+4:cross"
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "athn01b",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "back in athn01b"
+    },
+    {
+      "comment": "Athens: load athn04a straight from wherever the game is"
+    },
+    {
+      "label": "load athn04a",
+      "cmd": "level_load",
+      "args": {
+        "name": "athn04a"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "athn04a",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "athn04a playable"
+    },
+    {
+      "wait": {
+        "frames": 3
+      }
+    },
+    {
+      "shot": "02_athn04a",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "label": "cutscene a04mp01",
+      "cmd": "movie_play",
+      "args": {
+        "name": "a04mp01"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "movie_playing": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 20000,
+      "every_ms": 50
+    },
+    {
+      "wait": {
+        "frames": 90
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "shot": "02_athn04a_cutscene_a04mp01",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "label": "skip a04mp01",
+      "pad": "f0+4:cross"
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "athn04a",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "back in athn04a"
+    },
+    {
+      "comment": "Desert of Lost Souls: load dest01 straight from wherever the game is"
+    },
+    {
+      "label": "load dest01",
+      "cmd": "level_load",
+      "args": {
+        "name": "dest01"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "dest01",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "dest01 playable"
+    },
+    {
+      "wait": {
+        "frames": 3
+      }
+    },
+    {
+      "shot": "03_dest01",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "label": "cutscene d01mp01",
+      "cmd": "movie_play",
+      "args": {
+        "name": "d01mp01"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "movie_playing": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 20000,
+      "every_ms": 50
+    },
+    {
+      "wait": {
+        "frames": 90
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "shot": "03_dest01_cutscene_d01mp01",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "label": "skip d01mp01",
+      "pad": "f0+4:cross"
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "dest01",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "back in dest01"
+    },
+    {
+      "comment": "Pandora's Temple: load pand01a straight from wherever the game is"
+    },
+    {
+      "label": "load pand01a",
+      "cmd": "level_load",
+      "args": {
+        "name": "pand01a"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "pand01a",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "pand01a playable"
+    },
+    {
+      "wait": {
+        "frames": 3
+      }
+    },
+    {
+      "shot": "04_pand01a",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "label": "cutscene p01mp01",
+      "cmd": "movie_play",
+      "args": {
+        "name": "p01mp01"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "movie_playing": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 20000,
+      "every_ms": 50
+    },
+    {
+      "wait": {
+        "frames": 90
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "shot": "04_pand01a_cutscene_p01mp01",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "label": "skip p01mp01",
+      "pad": "f0+4:cross"
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "pand01a",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "back in pand01a"
+    },
+    {
+      "comment": "Hades: load hdes01a straight from wherever the game is"
+    },
+    {
+      "label": "load hdes01a",
+      "cmd": "level_load",
+      "args": {
+        "name": "hdes01a"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "hdes01a",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "hdes01a playable"
+    },
+    {
+      "wait": {
+        "frames": 3
+      }
+    },
+    {
+      "shot": "05_hdes01a",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "label": "cutscene h01mp03",
+      "cmd": "movie_play",
+      "args": {
+        "name": "h01mp03"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "movie_playing": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 20000,
+      "every_ms": 50
+    },
+    {
+      "wait": {
+        "frames": 90
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "shot": "05_hdes01a_cutscene_h01mp03",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "label": "skip h01mp03",
+      "pad": "f0+4:cross"
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "hdes01a",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "back in hdes01a"
+    },
+    {
+      "comment": "Mount Olympus: load olymp01 straight from wherever the game is"
+    },
+    {
+      "label": "load olymp01",
+      "cmd": "level_load",
+      "args": {
+        "name": "olymp01"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "level": "olymp01",
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "olymp01 playable"
+    },
+    {
+      "wait": {
+        "frames": 3
+      }
+    },
+    {
+      "shot": "06_olymp01",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "comment": "Menu: the pause / Power Up menu over the game"
+    },
+    {
+      "press": [
+        "start"
+      ],
+      "ticks": 4,
+      "wait": false
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "flow_state_name": "menu_over_game"
+        }
+      },
+      "timeout_ms": 10000
+    },
+    {
+      "wait": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "07_menu",
+      "not_black": true,
+      "retry": {
+        "times": 10,
+        "wait_frames": 5
+      }
+    },
+    {
+      "press": [
+        "cross"
+      ],
+      "ticks": 4
+    },
+    {
+      "wait": {
+        "frames": 10
+      }
+    },
+    {
+      "press": [
+        "triangle"
+      ],
+      "ticks": 4
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "playable": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "menu closed"
+    },
+    {
+      "comment": "Effect: grant Poseidon's Rage, keep magic full, cast (L2), frame-step through it"
+    },
+    {
+      "cmd": "give_item",
+      "args": {
+        "item": "poseidon"
+      }
+    },
+    {
+      "var": {
+        "magic": 1
+      }
+    },
+    {
+      "pause": true
+    },
+    {
+      "press": [
+        "l2"
+      ],
+      "ticks": 20,
+      "wait": false
+    },
+    {
+      "step": 16
+    },
+    {
+      "shot": "08_magic_a"
+    },
+    {
+      "step": 16
+    },
+    {
+      "shot": "08_magic_b"
+    },
+    {
+      "resume": true
+    },
+    {
+      "cmd": "game_state",
+      "expect": {
+        "flow_state_name": "playing",
+        "hero_health": {
+          ">": 0
+        }
+      }
+    }
+  ],
+  "finally": [
+    {
+      "var": {
+        "magic": 0
+      },
+      "allow_error": true
+    }
+  ],
+  "stop": true
+}

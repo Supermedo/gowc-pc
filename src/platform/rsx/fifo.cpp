@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "gowc/arena.h"
+#include "platform/harness/harness.h"
 #include "platform/rsx/gcm_state.h"
 #include "platform/rsx/rsx.h"
 #include "platform/settings.h"
@@ -143,6 +144,22 @@ void do_flip(u32 id) {
         if (const char* e = std::getenv("GOWC_FPS_CAP")) return e[0] != '0';
         return !std::getenv("GOWC_PADSCRIPT") && !std::getenv("GOWC_PADFILE") && !std::getenv("GOWC_HEADLESS");
     }();
+    // PC harness / test aid GOWC_FPS_LIMIT ("fps_limit"): no more than this many frames a second, on top of the
+    // pacing below (0, the default: nothing changes)
+    if (const int limit = gowc::harness::fps_limit(); limit && !gowc::harness::loading_now()) {
+        static LARGE_INTEGER lqf{}, lnext{};
+        if (!lqf.QuadPart) QueryPerformanceFrequency(&lqf);
+        const LONGLONG period = lqf.QuadPart / limit;
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        if (lnext.QuadPart - now.QuadPart > period) lnext = now;   // the limit changed or the clock jumped
+        while (now.QuadPart < lnext.QuadPart) {
+            if (lnext.QuadPart - now.QuadPart > lqf.QuadPart / 500) Sleep(1);
+            else SwitchToThread();
+            QueryPerformanceCounter(&now);
+        }
+        lnext.QuadPart = std::max(lnext.QuadPart + period, now.QuadPart - period);
+    }
     if (platform::settings::fps_unlocked()) {
         // PC: unlocked frame rate (the games step by each frame's real time then; see frame_timing_update), held
         // to settings.ini's MaxFPS, by default the refresh rate of the monitor showing the window (more frames than
@@ -193,6 +210,7 @@ void do_flip(u32 id) {
     st32_rel(labels_addr() + 16 * FLIP_LABEL, 0);   // the flip is on screen (cellGcmSetWaitFlip)
     g.flip_status = 0;
     uint64_t n = ++g.flip_count;
+    gowc::harness::on_flip(n);   // PC harness: track shown frames and wake wait/screenshot callers
     if (n <= 3 || (n & (n - 1)) == 0) gowc::log("[rsx] flip %llu -> buffer %u\n", (unsigned long long)n, id & 7);
     if (Handler h = g.flip_handler.load()) queue_callback(h, 1);   // head 1 (CELL_GCM_DISPLAY_HEAD_B), as the PS3 passed it
 }

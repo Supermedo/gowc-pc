@@ -53,9 +53,9 @@ State g;
 
 const char* const kIconModes[4] = {"Auto", "Xbox", "Keyboard", "PlayStation"};
 
-bool any_key_down() {
+bool any_key_down(bool focused) {
     for (int vk = 8; vk < 0xff; ++vk)
-        if (vk > 6 && (GetAsyncKeyState(vk) & 0x8000)) return true;
+        if (vk > 6 && bd::key_down(uint16_t(vk), focused)) return true;
     return false;
 }
 bool any_pad_down(const bd::RawPad* p) {
@@ -69,7 +69,7 @@ struct Nav { bool up, down, left, right, ok, back, clear, menu; };
 
 Nav read_nav(const bd::RawPad* p, bool focused) {
     Nav n{};
-    auto k = [&](int vk) { return focused && (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    auto k = [&](int vk) { return bd::key_down(uint16_t(vk), focused); };
     n.up = k(VK_UP);
     n.down = k(VK_DOWN);
     n.left = k(VK_LEFT);
@@ -128,10 +128,10 @@ void close_menu() {
 }
 
 // a key bound by the capture: the generic Shift / Ctrl / Alt codes are left for their left / right ones
-int captured_key() {
+int captured_key(bool focused) {
     for (int vk = 8; vk < 0xff; ++vk) {
         if (vk == VK_ESCAPE || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LWIN || vk == VK_RWIN) continue;
-        if (GetAsyncKeyState(vk) & 0x8000) return vk;
+        if (bd::key_down(uint16_t(vk), focused)) return vk;
     }
     return 0;
 }
@@ -140,19 +140,19 @@ void run(const bd::RawPad* p, bool focused) {
     const Nav raw = read_nav(p, focused);
     if (g.capture) {
         ++g.capture_frames;
-        const bool anything = (focused && any_key_down()) || any_pad_down(p);
+        const bool anything = any_key_down(focused) || any_pad_down(p);
         if (!g.armed) {
             if (!anything) g.armed = true;
             g_edges.step(raw);
             return;
         }
-        if (focused && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {   // cancel
+        if (bd::key_down(VK_ESCAPE, focused)) {   // cancel
             g.capture = 0;
             g_edges.step(raw);
             return;
         }
         if (g.capture == 1 || g.capture == 3) {
-            const int vk = focused ? captured_key() : 0;
+            const int vk = captured_key(focused);
             if (vk) {
                 if (g.capture == 3) {
                     bd::set_menu_key(uint16_t(vk));
@@ -253,13 +253,13 @@ bool is_open() {
 
 bool poll(const bd::RawPad* pad, bool focused) {
     static bool menu_was = false;
-    const bool menu_now = focused && (GetAsyncKeyState(bd::menu_key()) & 0x8000) != 0;
+    const bool menu_now = bd::key_down(bd::menu_key(), focused);
     const bool menu_edge = menu_now && !menu_was;
     menu_was = menu_now;
     std::unique_lock lk(g_lock);
     if (!g.open) {
         if (g.guard) {   // just closed: idle until everything is let go
-            if ((focused && any_key_down()) || any_pad_down(pad)) return true;
+            if (any_key_down(focused) || any_pad_down(pad)) return true;
             g.guard = 0;
         }
         if (!menu_edge) return false;

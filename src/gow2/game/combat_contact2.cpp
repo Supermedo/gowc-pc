@@ -26,6 +26,23 @@
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
 #include "gow2/engine/coll2.h"
+#include "platform/harness/harness.h"
+
+namespace {
+// PC harness (no PS3 counterpart): runtime variable form of GOWC_PLAYER_DMG
+// (in percent, as GOW1's: 100 = normal. The environment variable is a multiplier that may have a fraction, "2.5")
+gowc::harness::Var g_var_player_dmg("player_dmg", "GOWC_PLAYER_DMG", "player hit damage scale in percent (100 = normal)", 100);
+const bool g_var_player_dmg_env = [] {
+    if (const char* s = std::getenv("GOWC_PLAYER_DMG"); s && *s) {
+        const double v = std::atof(s) * 100.0;
+        if (std::isfinite(v) && v >= -2147483647.0 && v <= 2147483647.0)
+            g_var_player_dmg.set(int(std::lround(v)));
+        else
+            g_var_player_dmg.set(100);
+    }
+    return true;
+}();
+}  // namespace
 
 extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long, unsigned long, void**, unsigned long*);   // (b183 test aid)
 extern "C" {
@@ -401,11 +418,9 @@ u32 combat_deal_hit2(s32 mkind, u8* attacker, u8* A, u16 /*attacker_joint*/, u8*
     be<f32> limit_back = 0.0f;
     if (u8* o = p8(w(vc, 0x1c8)))   // (the PS3 leaves r4 as it was; the attacker here)
         dmg = engine::vcall<f32>(o, 3, dmg, addr_of(attacker), hv_move_no(A), at<Vec4>(attacker, 0x50), &limit_back);
-    // (PC test aid GOWC_PLAYER_DMG=k, not PS3 behaviour: the player's hits do k times the damage,
-    // as GOW1's GOWC_PLAYER_DMG; for boss fights from a warp start, where the hero has no upgrades)
-    if (static const f32 pd = [] { const char* s = std::getenv("GOWC_PLAYER_DMG"); return s ? f32(std::atof(s)) : 1.0f; }();
-        pd != 1.0f && is_player_set(A))
-        dmg = dmg * pd;
+    // (PC test aid GOWC_PLAYER_DMG=k / harness var player_dmg, not PS3 behaviour: the player's hits do k times the
+    // damage, as GOW1's GOWC_PLAYER_DMG; for boss fights from a warp start, where the hero has no upgrades)
+    if (const int pd = g_var_player_dmg.get(); pd != 100 && is_player_set(A)) dmg = dmg * (f32(pd) * 0.01f);
     if (static const bool fh = std::getenv("GOWC_FOEHIT") != nullptr; fh && is_player_set(A))   // (test log, b196)
         std::fprintf(stderr, "[foehit] dmg %.1f base %.1f hp %.1f\n", dmg, f32(half(at<be<u16>>(e, 0x16))), f32(health));
     if (u32(g_00576778) != 0 && is_player_set(A) && dmg != 0.0f && dmg < health)

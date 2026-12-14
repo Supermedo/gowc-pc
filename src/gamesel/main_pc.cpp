@@ -35,6 +35,7 @@
 #include "gamesel/updater.h"
 #include "gowc/arena.h"
 #include "platform/game_copy.h"
+#include "platform/harness/harness.h"
 #include "platform/input_bindings.h"
 #include "platform/pc_menu.h"
 #include "platform/pc_overlay.h"
@@ -324,9 +325,10 @@ Input read_input(Menu& m) {
         in.update = edge(d1 & 0x01, was_select);        // (PC feature) select: update the port
     }
     const HWND w = HWND(gowc::platform::window::hwnd());
-    const bool focus = w && GetForegroundWindow() == w;
+    const bool focus = !gowc::harness::script_only() && w && GetForegroundWindow() == w;
     // (PC feature) Esc closes the controls screen when it is open (platform/pc_menu.cpp), not the launcher
-    const bool esc = focus && (GetAsyncKeyState(VK_ESCAPE) & 0x8000);
+    // PC harness: bindings::key_down(VK_ESCAPE, focus) also honours injected Esc when unfocused / script_only
+    const bool esc = gowc::platform::bindings::key_down(VK_ESCAPE, focus);
     if (gowc::platform::pc_menu::is_open()) was_esc = true;
     in.quit_key = edge(esc, was_esc);
     if (g_input_resync) {   // (a key or button still down from the dialogs starts nothing)
@@ -341,7 +343,18 @@ Input read_input(Menu& m) {
 
 std::vector<u8> g_music;
 
+// PC test aid GOWC_MUTE=1 / GOWC_HEADLESS, as sdk/audio.cpp's: no sound device is touched (the harness runner sets
+// GOWC_MUTE for its runs). Off: nothing changes.
+bool music_muted() {
+    static const bool muted = [] {
+        const char* mute = std::getenv("GOWC_MUTE");
+        return std::getenv("GOWC_HEADLESS") != nullptr || (mute && *mute && *mute != '0');
+    }();
+    return muted;
+}
+
 void start_music() {
+    if (music_muted()) return;
     if (!read_file(std::string(kData) + "bootloader.wav", g_music)) {
         std::fprintf(stderr, "gamesel: no data/bootloader.wav, no music\n");
         return;
@@ -350,6 +363,7 @@ void start_music() {
 }
 
 void set_music_volume(float v) {   // the PS3 set SCREAM groups 1 and 6 to (1 - |black|) * 1024
+    if (music_muted()) return;
     const DWORD q = DWORD(std::clamp(v, 0.0f, 1.0f) * 0xffff);
     waveOutSetVolume(nullptr, q | q << 16);
 }
@@ -435,6 +449,7 @@ void flip(Display& d) {
 
 int main(int, char**) {
     gowc::arena::init();
+    gowc::harness::start(0);   // PC harness: TCP control server when GOWC_HARNESS is set
     gowc::log("[gamesel] version %s\n", gowc::updater::version());
     gowc::updater::clean_old();     // (PC feature) what the last update left behind
     gowc::updater::start_check();   // (PC feature) a newer release? (in the background)

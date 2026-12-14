@@ -1,0 +1,452 @@
+{
+  "name": "ultrawide gow1 ${size}",
+  "description": "Parameterized GOW1 ultrawide set (default 3440x1440 / 21:9; override with --set size=5120x1440 for 32:9 or --set all_chapters=false for the 2-chapter subset), AspectRatio=Auto: title, chapters, Power Up menu, a01mp01 FMV mid-play.",
+  "game": "gow1",
+  "vars": {
+    "size": "3440x1440",
+    "all_chapters": true
+  },
+  "launch": {
+    "game": "gow1",
+    "fixed_step": true,
+    "restart": true,
+    "size": "$size",
+    "timeout": 180
+  },
+  "defaults": {
+    "timeout_ms": 30000
+  },
+  "steps": [
+    {
+      "comment": "Off-screen gamescope output and game window are both set by launch.size; screenshots come out at that size"
+    },
+    {
+      "comment": "AspectRatio exists only in the ultrawide build: allow_error keeps the same file usable on a pre-ultrawide build for before/after pairs"
+    },
+    {
+      "cmd": "input_mode",
+      "args": {
+        "script_only": true
+      },
+      "expect": {
+        "script_only": true
+      }
+    },
+    {
+      "until": {
+        "cmd": "status",
+        "expect": {
+          "can_shoot": true
+        }
+      },
+      "timeout_ms": 60000,
+      "every_ms": 250
+    },
+    {
+      "label": "AspectRatio=Auto",
+      "cmd": "settings_set",
+      "args": {
+        "name": "AspectRatio",
+        "value": "Auto"
+      },
+      "allow_error": true
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "flow_state_name": "menu"
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 90000,
+      "every_ms": 200,
+      "label": "title menu"
+    },
+    {
+      "cmd": "button_icons",
+      "args": {
+        "mode": "ps"
+      },
+      "expect": {
+        "shown": "ps"
+      }
+    },
+    {
+      "comment": "Let the title fade in fully"
+    },
+    {
+      "wait": {
+        "frames": 120
+      }
+    },
+    {
+      "shot": "gow1_00_title",
+      "size": "$size",
+      "not_black": true,
+      "retry": {
+        "times": 3,
+        "wait_frames": 10
+      }
+    },
+    {
+      "comment": "Aegean Sea ship: load athn01b from wherever the game is"
+    },
+    {
+      "label": "load athn01b",
+      "cmd": "level_load",
+      "args": {
+        "name": "athn01b"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "ready": true,
+          "level": "athn01b"
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "athn01b ready"
+    },
+    {
+      "comment": "ready + 3 frames is sometimes still black (seen on pand01a); olymp01 starts with a camera fly-in, so settle longer there"
+    },
+    {
+      "wait": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "gow1_01_athn01b",
+      "size": "$size",
+      "not_black": true,
+      "retry": {
+        "times": 3,
+        "wait_frames": 10
+      }
+    },
+    {
+      "comment": "Athens: load athn04a from wherever the game is"
+    },
+    {
+      "label": "load athn04a",
+      "cmd": "level_load",
+      "args": {
+        "name": "athn04a"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "ready": true,
+          "level": "athn04a"
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "athn04a ready"
+    },
+    {
+      "wait": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "gow1_02_athn04a",
+      "size": "$size",
+      "not_black": true,
+      "retry": {
+        "times": 3,
+        "wait_frames": 10
+      }
+    },
+    {
+      "label": "remaining chapters (when all_chapters=true)",
+      "if": {
+        "expect": {
+          "all_chapters": true
+        }
+      },
+      "then": [
+        {
+          "comment": "Desert of Lost Souls: load dest01 from wherever the game is"
+        },
+        {
+          "label": "load dest01",
+          "cmd": "level_load",
+          "args": {
+            "name": "dest01"
+          }
+        },
+        {
+          "until": {
+            "cmd": "game_state",
+            "expect": {
+              "ready": true,
+              "level": "dest01"
+            },
+            "allow_error": true
+          },
+          "timeout_ms": 120000,
+          "every_ms": 100,
+          "label": "dest01 ready"
+        },
+        {
+          "wait": {
+            "frames": 30
+          }
+        },
+        {
+          "shot": "gow1_03_dest01",
+          "size": "$size",
+          "not_black": true,
+          "retry": {
+            "times": 3,
+            "wait_frames": 10
+          }
+        },
+        {
+          "comment": "Pandora's Temple: load pand01a from wherever the game is"
+        },
+        {
+          "label": "load pand01a",
+          "cmd": "level_load",
+          "args": {
+            "name": "pand01a"
+          }
+        },
+        {
+          "until": {
+            "cmd": "game_state",
+            "expect": {
+              "ready": true,
+              "level": "pand01a"
+            },
+            "allow_error": true
+          },
+          "timeout_ms": 120000,
+          "every_ms": 100,
+          "label": "pand01a ready"
+        },
+        {
+          "wait": {
+            "frames": 30
+          }
+        },
+        {
+          "shot": "gow1_04_pand01a",
+          "size": "$size",
+          "not_black": true,
+          "retry": {
+            "times": 3,
+            "wait_frames": 10
+          }
+        },
+        {
+          "comment": "Hades: load hdes01a from wherever the game is"
+        },
+        {
+          "label": "load hdes01a",
+          "cmd": "level_load",
+          "args": {
+            "name": "hdes01a"
+          }
+        },
+        {
+          "until": {
+            "cmd": "game_state",
+            "expect": {
+              "ready": true,
+              "level": "hdes01a"
+            },
+            "allow_error": true
+          },
+          "timeout_ms": 120000,
+          "every_ms": 100,
+          "label": "hdes01a ready"
+        },
+        {
+          "wait": {
+            "frames": 30
+          }
+        },
+        {
+          "shot": "gow1_05_hdes01a",
+          "size": "$size",
+          "not_black": true,
+          "retry": {
+            "times": 3,
+            "wait_frames": 10
+          }
+        },
+        {
+          "comment": "Olympus: load olymp01 from wherever the game is"
+        },
+        {
+          "label": "load olymp01",
+          "cmd": "level_load",
+          "args": {
+            "name": "olymp01"
+          }
+        },
+        {
+          "until": {
+            "cmd": "game_state",
+            "expect": {
+              "ready": true,
+              "level": "olymp01"
+            },
+            "allow_error": true
+          },
+          "timeout_ms": 120000,
+          "every_ms": 100,
+          "label": "olymp01 ready"
+        },
+        {
+          "wait": {
+            "frames": 180
+          }
+        },
+        {
+          "shot": "gow1_06_olymp01",
+          "size": "$size",
+          "not_black": true,
+          "retry": {
+            "times": 3,
+            "wait_frames": 10
+          }
+        }
+      ]
+    },
+    {
+      "label": "remember current level before menu and FMV",
+      "cmd": "game_state",
+      "save": {
+        "return_level": "level"
+      }
+    },
+    {
+      "comment": "Power Up menu over the game (start); the first open shows a Power Up Info popup, dismissed with cross"
+    },
+    {
+      "press": [
+        "start"
+      ],
+      "ticks": 4,
+      "wait": false
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "flow_state_name": "menu_over_game"
+        },
+        "allow_error": false
+      },
+      "timeout_ms": 10000,
+      "every_ms": 100
+    },
+    {
+      "wait": {
+        "frames": 30
+      }
+    },
+    {
+      "press": [
+        "cross"
+      ],
+      "ticks": 4
+    },
+    {
+      "wait": {
+        "frames": 30
+      }
+    },
+    {
+      "shot": "gow1_07_powerup_menu",
+      "size": "$size",
+      "not_black": true,
+      "retry": {
+        "times": 3,
+        "wait_frames": 10
+      }
+    },
+    {
+      "press": [
+        "triangle"
+      ],
+      "ticks": 4
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "flow_state_name": "playing"
+        },
+        "allow_error": false
+      },
+      "timeout_ms": 10000,
+      "every_ms": 100
+    },
+    {
+      "comment": "FMV mid-play: a01mp01 ~90 frames in, then skip with a frame-timed cross (movies poll the pad thousands of times a frame)"
+    },
+    {
+      "label": "cutscene a01mp01",
+      "cmd": "movie_play",
+      "args": {
+        "name": "a01mp01"
+      }
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "movie_playing": true
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 20000,
+      "every_ms": 50
+    },
+    {
+      "wait": {
+        "frames": 90
+      },
+      "timeout_ms": 30000
+    },
+    {
+      "shot": "gow1_08_fmv_a01mp01",
+      "size": "$size",
+      "not_black": true,
+      "retry": {
+        "times": 3,
+        "wait_frames": 10
+      }
+    },
+    {
+      "label": "skip a01mp01",
+      "pad": "f0+4:cross"
+    },
+    {
+      "until": {
+        "cmd": "game_state",
+        "expect": {
+          "ready": true,
+          "level": "$return_level"
+        },
+        "allow_error": true
+      },
+      "timeout_ms": 120000,
+      "every_ms": 100,
+      "label": "back in play"
+    }
+  ],
+  "stop": true
+}

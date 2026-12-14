@@ -15,6 +15,7 @@
 #include "gow1/engine/object.h"
 #include "gow1/engine/world_level.h"
 #include "gow1/engine/coll_query.h"
+#include "gow1/harness/harness_gow1.h"
 
 // not decompiled yet
 extern "C" {
@@ -329,7 +330,7 @@ void countdowns_frame() {
     for (u32 i = 0; i < 4; ++i) {
         const u8 flags = v.countdown_flags[i];
         if (flags == 0) continue;
-        static const bool hold = std::getenv("GOWC_CD_HOLD") != nullptr;   // port debug aid: GOWC_CD_HOLD=1, the countdowns stand still
+        const bool hold = harness::g_var_countdown_hold.get() != 0;   // port debug aid: GOWC_CD_HOLD=1 / countdown_hold, the countdowns stand still
         if (!(flags & kCountdownPaused) && !hold) v.countdown[i] = f32(v.countdown[i]) - f32(g_0052b750);
         const f32 left = v.countdown[i];
         if (left <= 0.0f) {

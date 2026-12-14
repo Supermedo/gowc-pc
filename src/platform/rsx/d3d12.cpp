@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "gowc/arena.h"
+#include "platform/harness/harness.h"
 #include "platform/rsx/gcm_state.h"
 #include "platform/rsx/rsx.h"
 #include "platform/rsx/shaders.h"
@@ -553,6 +554,7 @@ private:
         srv_pos = 0; srv_gen++;
         set_heaps();
         gowc::log("[d3d12] ready: %ux%u, tearing %d\n", win_w, win_h, int(tearing));
+        gowc::harness::set_can_shoot(true);   // PC harness: this backend can take screenshots
         return true;
     }
 
@@ -2406,20 +2408,26 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     float present_ux = 1, present_uy = 1;
 
     // sub: the subresource (1: a depth target's stencil plane, one byte a pixel, saved as gray; PC diagnostics)
-    void save_shot(ID3D12Resource* bb, const char* tag = "shot", UINT sub = 0) {
+    bool save_shot_path(ID3D12Resource* bb, const char* path_utf8, UINT sub = 0, uint32_t* out_w = nullptr, uint32_t* out_h = nullptr) {
+        if (!path_utf8 || !*path_utf8) return false;
+        const int wlen = MultiByteToWideChar(CP_UTF8, 0, path_utf8, -1, nullptr, 0);
+        if (wlen <= 1) return false;
+        std::wstring wpath(size_t(wlen - 1), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, path_utf8, -1, wpath.data(), wlen);
         D3D12_RESOURCE_DESC d = bb->GetDesc();
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp; UINT rows; UINT64 rs, total;
         dev->GetCopyableFootprints(&d, sub, 1, 0, &fp, &rows, &rs, &total);
         ComPtr<ID3D12Resource> rb;
         D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
         D3D12_RESOURCE_DESC bd = buffer_desc(total);
-        HR(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&rb)));
+        if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&rb))))
+            return false;
         D3D12_TEXTURE_COPY_LOCATION src{bb, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}; src.SubresourceIndex = sub;
         D3D12_TEXTURE_COPY_LOCATION dst{rb.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT}; dst.PlacedFootprint = fp;
         cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         flush_and_wait();
-        uint8_t* p;
-        rb->Map(0, nullptr, reinterpret_cast<void**>(&p));
+        uint8_t* p = nullptr;
+        if (FAILED(rb->Map(0, nullptr, reinterpret_cast<void**>(&p)))) return false;
         uint32_t w = uint32_t(d.Width), h = d.Height;
         std::vector<uint8_t> bmp(54 + size_t(w) * h * 4);
         uint32_t fsz = uint32_t(bmp.size());
@@ -2432,9 +2440,19 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         else
             for (uint32_t y = 0; y < h; y++) memcpy(&bmp[54 + size_t(y) * w * 4], p + size_t(y) * fp.Footprint.RowPitch, size_t(w) * 4);
         rb->Unmap(0, nullptr);
+        if (out_w) *out_w = w;
+        if (out_h) *out_h = h;
+        FILE* f = _wfopen(wpath.c_str(), L"wb");
+        if (!f) { gowc::log("[d3d12] failed to open %s\n", path_utf8); return false; }
+        const bool wrote = fwrite(bmp.data(), 1, bmp.size(), f) == bmp.size();
+        const bool closed = fclose(f) == 0;
+        if (wrote && closed) gowc::log("[d3d12] saved %s\n", path_utf8);
+        else gowc::log("[d3d12] failed to write %s\n", path_utf8);
+        return wrote && closed;
+    }
+    void save_shot(ID3D12Resource* bb, const char* tag = "shot", UINT sub = 0) {
         char name[96]; snprintf(name, sizeof name, "%s_%llu.bmp", tag, (unsigned long long)g.flip_count.load());
-        std::ofstream(name, std::ios::binary).write(reinterpret_cast<const char*>(bmp.data()), std::streamsize(bmp.size()));
-        gowc::log("[d3d12] saved %s\n", name);
+        save_shot_path(bb, name, sub);
     }
 
     // (PC test aid GOWC_RECORD=<out base>, for the trailer: every shown frame, PC overlay included, goes to ffmpeg
@@ -3024,6 +3042,13 @@ void D3D12Backend::flip(uint32_t id) {
                 save_shot(sf.res.Get(), tag);
                 if (sf.depth) { snprintf(tag, sizeof tag, "surf_%08x_s", sf.addr); save_shot(sf.res.Get(), tag, 1); }
             }
+    }
+    std::string hp;
+    if (gowc::harness::shot_wanted(hp)) {   // PC harness: screenshot command
+        barrier(backbuf[bbi].Get(), st, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        uint32_t hw = 0, hh = 0;
+        const bool shot_ok = save_shot_path(backbuf[bbi].Get(), hp.c_str(), 0, &hw, &hh);
+        gowc::harness::shot_done(shot_ok, hw, hh);
     }
     rec_frame(backbuf[bbi].Get(), st, fn);   // (PC test aid GOWC_RECORD)
     barrier(backbuf[bbi].Get(), st, D3D12_RESOURCE_STATE_PRESENT);

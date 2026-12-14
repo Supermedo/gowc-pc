@@ -1,0 +1,41 @@
+{
+  // Launch GOW1 with rendering enabled (not headless), wait for frames to present,
+  // and capture a PNG screenshot of the title screen.
+  "name": "screenshot title gow1",
+  "description": "Launch gow1 in rendering mode, wait for rendered frames, and capture a screenshot.",
+  "game": "gow1",
+  "launch": {
+    "game": "gow1",
+    "headless": false,
+    "fixed_step": true,
+    "paused": false,
+    "restart": true,
+    "timeout": 180
+  },
+  "defaults": {
+    "timeout_ms": 30000
+  },
+  "steps": [
+    {
+      "cmd": "info",
+      "expect": { "game": "gow1", "headless": false }
+    },
+    { "comment": "Wait until the D3D12 renderer is ready for screenshots" },
+    {
+      "until": { "cmd": "status", "expect": { "can_shoot": true } },
+      "timeout_ms": 30000,
+      "every_ms": 200
+    },
+    { "comment": "Wait for the boot sequence to present enough frames" },
+    { "wait": { "frames": 180 }, "timeout_ms": 60000 },
+    {
+      "shot": "title",
+      "expect": {
+        "width": { ">": 0 },
+        "height": { ">": 0 },
+        "frame": { ">=": 180 }
+      }
+    }
+  ],
+  "stop": true
+}

@@ -30,6 +30,7 @@
 
 #include "gowc/arena.h"
 #include "sdk/ps3_api.h"
+#include "platform/harness/harness.h"
 #include "platform/settings.h"
 #include "platform/window.h"
 
@@ -306,8 +307,11 @@ void mix_block(f32* mix) {
 }
 
 void mix_block_locked(f32* mix) {
-    std::lock_guard<std::mutex> g(g_lock);
-    mix_block(mix);
+    {
+        std::lock_guard<std::mutex> g(g_lock);
+        mix_block(mix);
+    }
+    if (gowc::harness::mute_now()) std::memset(mix, 0, kFrames * 2 * sizeof(f32));   // PC harness: silence while paused
 }
 
 // the COM GUIDs (spelled out: the MinGW import libraries do not carry all of them)

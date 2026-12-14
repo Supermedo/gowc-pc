@@ -22,6 +22,7 @@
 #include "gow1/vfs/tweak_template.h"
 #include "gow1/game/combat_ctl.h"
 #include "gow1/game/game_object.h"
+#include "gow1/harness/harness_gow1.h"
 
 extern "C" {
 // not decompiled yet
@@ -150,13 +151,10 @@ void both_play(void* ctl, void* partner, u16 move) {
 void repeat_press_run(C4Obj* o);
 void repeat_press_release(C4Obj* o);
 
-// port debug aid: GOWC_AUTOQTE=1 plays the button events for the player: a RepeatPress gets
+// port debug aid: GOWC_AUTOQTE=1 / harness var "auto_qte" plays the button events for the player: a RepeatPress gets
 // its button pressed every 10 frames (that passes Ares's grab in ~3 s), a TimedPress its right button (a stick
 // sequence: done) 6 frames after the prompt. Only the input is made up; the events' own rules run as usual.
-bool auto_qte() {
-    static const bool on = std::getenv("GOWC_AUTOQTE") != nullptr;
-    return on;
-}
+bool auto_qte() { return gowc::harness::g_var_auto_qte.get() != 0; }
 u32 g_auto_qte_frames = 0;
 f32 g_press_hold = 0.0f;   // PC: what is left of the 1/60 s of the last RepeatPress press (see repeat_press_run)
 void timed_press_run(C4Obj* o);

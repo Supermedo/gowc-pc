@@ -108,6 +108,8 @@ void save() {
 
 }  // namespace
 
+const char* key_name(Key k) { return k >= 0 && k < kKeyCount ? kDefs[k].name : nullptr; }
+
 const char* value_name(Key k, int v) {
     const char* const* names = nullptr;
     const int count = value_count(k, &names);

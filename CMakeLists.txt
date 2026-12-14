@@ -73,8 +73,9 @@ endif()
 add_library(gowc_platform STATIC ${PLATFORM_SRC} ${SDK_SRC})
 target_include_directories(gowc_platform PUBLIC include src)
 # xinput1_4: the XInput every Windows 8/10/11 has (plain "xinput" is 1_3, which needs the old DirectX runtime);
-# hid + setupapi: PlayStation controllers read directly (src/platform/ps_pad.cpp)
-target_link_libraries(gowc_platform PUBLIC d3d12 dxgi d3dcompiler xinput1_4 hid setupapi ole32 uuid shell32 synchronization winmm z)
+# hid + setupapi: PlayStation controllers read directly (src/platform/ps_pad.cpp); ws2_32: the agent harness's
+# local TCP server (src/platform/harness)
+target_link_libraries(gowc_platform PUBLIC d3d12 dxgi d3dcompiler xinput1_4 hid setupapi ole32 uuid shell32 synchronization winmm ws2_32 z)
 # development builds only: a game copy found without gowc.ini (src/platform/game_copy.cpp)
 set(GOWC_DEV_COPY "" CACHE STRING "folder of a game copy built into development exes (empty for releases)")
 if(GOWC_DEV_COPY)

@@ -1457,6 +1457,9 @@ template <class F> void each_script_obj(F f) {
 }
 }  // namespace
 
+// PC harness (no PS3 counterpart): exposes lso_type_name for the "scripts" command
+const char* level_script_type_name2(const LevelScriptObj* o) { return lso_type_name(o); }
+
 void script_entities_dump2(s32 id);   // (PC test aid, script_spawn2.cpp)
 engine::Mat4* grapple_point_matrix2(engine::Mat4* out, u32 pt);   // 0x10f45c (game_systems2.cpp; n1 "grapples")
 u32 grapple_point_active2(u32 pt);                                 // 0x10f5c0 (game_systems2.cpp)

@@ -13,10 +13,12 @@
 # what the games write next to the exes
 gowc.ini
 gowc.log
+gowc_harness.json
 settings.ini
 userdata/
 cache/
 shot_*.bmp
+harness_shot_*.bmp
 
 __pycache__/
 *.pyc

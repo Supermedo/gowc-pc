@@ -3,7 +3,9 @@
 // At startup the arena reserves every large free address range below 4 GB (Windows places its own heaps
 // and some DLLs there, so the free space is fragmented). Blocks are committed on demand.
 #include "gowc/arena.h"
+#include "platform/crash_report.h"
 #include "platform/exit_trace.h"
+#include "platform/harness/harness.h"
 
 #include <windows.h>
 
@@ -22,7 +24,31 @@ void log(const char* fmt, ...) {
     if (!g_log) g_log = std::fopen("gowc.log", "w");
     va_list ap;
     va_start(ap, fmt);
-    if (g_log) {
+    // PC harness: also feed log lines to the in-memory rings for log_tail and the crash report
+    if (harness::enabled() || platform::crash_report::wanted()) {
+        char buf[2048];
+        va_list ap2;
+        va_copy(ap2, ap);
+        const int n = std::vsnprintf(buf, sizeof buf, fmt, ap);
+        if (n >= 0 && size_t(n) < sizeof buf) {
+            if (g_log) {
+                std::fwrite(buf, 1, size_t(n), g_log);
+                std::fflush(g_log);
+            }
+            harness::on_log(buf);
+            platform::crash_report::on_log(buf);
+        } else if (n >= 0) {
+            std::vector<char> big(size_t(n) + 1);
+            std::vsnprintf(big.data(), big.size(), fmt, ap2);
+            if (g_log) {
+                std::fwrite(big.data(), 1, size_t(n), g_log);
+                std::fflush(g_log);
+            }
+            harness::on_log(big.data());
+            platform::crash_report::on_log(big.data());
+        }
+        va_end(ap2);
+    } else if (g_log) {
         std::vfprintf(g_log, fmt, ap);
         std::fflush(g_log);
     }

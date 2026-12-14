@@ -53,6 +53,8 @@ struct RawPad {
 // how strongly a controller input is pressed: 0..1 (sticks by their deflection in that direction)
 float pad_value(const RawPad& p, uint8_t input);
 bool key_down(uint16_t vk);   // GetAsyncKeyState (the caller checks the window focus)
+// PC harness: real key when `focused`, or harness-injected raw key (even unfocused / script_only)
+bool key_down(uint16_t vk, bool focused);
 
 // the PS3 view of one read: digital buttons, pressures and the stick bytes
 struct Ps3Pad {

@@ -50,6 +50,7 @@
 #include "gow1/vfs/tweak_template.h"
 #include "gow1/game/listener.h"
 #include "gow1/foe/fight_grid.h"
+#include "gow1/harness/harness_gow1.h"
 
 extern "C" { extern gowc::bep<gowc::vfs::TweakTemplate> g_0053b63c; }   // the OrbEmitter template (PC k11 orbs aid)
 namespace gowc::game { void player_ctl_destruct(PlayerCtl* p); }
@@ -494,13 +495,11 @@ static u32 g_warp_landing_skip = 0;   // port debug aid (work/a_warp.txt warps)
 void player_brain_after(PlayerBrain* b, rope::Creature* c) {
     const u32 st = c->state;
     const u32 fl = c->flags;
-    static const bool hero_log = std::getenv("GOWC_HEROLOG") != nullptr;   // port debug aid: the hero's state
+    // PC harness (no PS3 counterpart): GOWC_HEROLOG / hero_log, GOWC_GOD / god, GOWC_MAGIC / magic
+    const int hero_log_cfg = harness::g_var_hero_log.get();
+    const bool hero_log = hero_log_cfg > 0;
     static u32 hero_log_n = 0;
-    static const u32 hero_log_every = [] {   // GOWC_HEROLOG=n: every n-th frame (no number: 30)
-        const char* e = std::getenv("GOWC_HEROLOG");
-        const u32 n = e ? u32(std::atoi(e)) : 0;
-        return n >= 1 ? n : 30u;
-    }();
+    const u32 hero_log_every = hero_log ? u32(hero_log_cfg) : 30u;
     // port debug aid: GOWC_KILLHERO=n sets the hero's health (+0x164) to 0 once, at the n-th brain frame
     static const s32 kill_at = [] { const char* e = std::getenv("GOWC_KILLHERO"); return e ? std::atoi(e) : -1; }();
     static u32 brain_n = 0;
@@ -508,15 +507,13 @@ void player_brain_after(PlayerBrain* b, rope::Creature* c) {
         *reinterpret_cast<be<f32>*>(reinterpret_cast<u8*>(c) + 0x164) = 0.0f;
         std::fprintf(stderr, "killhero: health 0 at brain frame %d\n", kill_at);
     }
-    // port debug aid: GOWC_GOD=1 fills the hero's health back up (actor_set_164 to +0x168) below 30
-    static const bool god = std::getenv("GOWC_GOD") != nullptr;
-    if (god && f32(*reinterpret_cast<const be<f32>*>(reinterpret_cast<const u8*>(c) + 0x164)) < 30.0f &&
+    // port debug aid: GOWC_GOD=1 / harness var "god" fills the hero's health back up (actor_set_164 to +0x168) below 30
+    if (harness::g_var_god.get() && f32(*reinterpret_cast<const be<f32>*>(reinterpret_cast<const u8*>(c) + 0x164)) < 30.0f &&
         f32(*reinterpret_cast<const be<f32>*>(reinterpret_cast<const u8*>(c) + 0x164)) > 0.0f)
         engine::actor_set_164(reinterpret_cast<engine::Actor*>(c), f32(c->_168));
-    // port debug aid: GOWC_MAGIC=1 fills the magic (+0x3f0 = g_0053aaa4 +0x5c) back to its top
+    // port debug aid: GOWC_MAGIC=1 / harness var "magic" fills the magic (+0x3f0 = g_0053aaa4 +0x5c) back to its top
     // (the stats' +0x14 + 4 * the magic level +0x40b) when it is below half
-    static const bool magic_fill = std::getenv("GOWC_MAGIC") != nullptr;
-    if (magic_fill) {
+    if (harness::g_var_magic.get()) {
         auto& m = *reinterpret_cast<be<f32>*>(g_0053aaa4 + 0x5c);
         const f32 top = *reinterpret_cast<const be<f32>*>(stats() + 0x14 + 4 * u32(g_0053aaa4[0x77]));
         if (f32(m) < top * 0.5f) m = top;
@@ -530,6 +527,42 @@ void player_brain_after(PlayerBrain* b, rope::Creature* c) {
     static f32 glide[6];
     static s32 glide_n = 0, glide_i = 0;
     static f32 glide_at[3];
+    // PC harness (no PS3 counterpart): apply queued hero_warp / hero_glide requests on the same safe path
+    auto apply_warp = [&](f32 x, f32 y, f32 z) {
+        // as player_place_at 0x282a8 does it: the basis (+8) set, then the actor's slot 5 (placed)
+        auto* a = reinterpret_cast<u8*>(c);
+        engine::Mat4 place;
+        std::memcpy(&place, a + 0x48, sizeof place);
+        place.m[12] = x;
+        place.m[13] = y;
+        place.m[14] = z;
+        std::memcpy(a + 8, &place, sizeof place);
+        engine::vcall<void>(a, 5, &place);
+        // out of the water states (0x80..0x200) into a plain fall, still: a warp from the water would
+        // otherwise keep the swim's buoyancy and rise for ever
+        c->vel = engine::Vec4{0.0f, 0.0f, 0.0f, 0.0f};
+        if (st & 0x380) rope::creature_stand(c, 2);
+        g_warp_landing_skip = 3;   // the placed hero has no ground material yet (+0x220 0)
+    };
+    {
+        // PC harness (no PS3 counterpart): cancel an in-progress glide when a level transition begins.
+        static u32 motion_cancel_seen = 0;
+        if (const u32 gen = harness::gow1_motion_cancel_gen(); gen != motion_cancel_seen) {
+            motion_cancel_seen = gen;
+            glide_n = glide_i = 0;
+        }
+        f32 gl_pts[6];
+        int gl_frames = 0;
+        if (harness::gow1_take_glide(gl_pts, gl_frames)) {
+            for (int k = 0; k < 6; ++k) glide[k] = gl_pts[k];
+            glide_n = s32(gl_frames);
+            glide_i = 0;
+        }
+    }
+    if (f32 wx = 0.0f, wy = 0.0f, wz = 0.0f; harness::gow1_take_warp(wx, wy, wz)) {
+        glide_n = glide_i = 0;
+        apply_warp(wx, wy, wz);
+    }
     if (glide_i > 0 && glide_i < glide_n) {
         // the game put the hero somewhere else (a level swap's player_place_at, a checkpoint): the glide stops
         const engine::Mat4& gl = c->instance->local;
@@ -876,21 +909,8 @@ void player_brain_after(PlayerBrain* b, rope::Creature* c) {
                 std::fprintf(stderr, "lset LD slot %u = %d\n", ls, vv);
             } else if (std::strcmp(buf, last) != 0 && std::sscanf(buf, "%f %f %f", &x, &y, &z) == 3) {
                 std::strcpy(last, buf);
-                // as player_place_at 0x282a8 does it: the basis (+8) set, then the actor's slot 5 (placed)
-                auto* a = reinterpret_cast<u8*>(c);
-                engine::Mat4 place;
-                std::memcpy(&place, a + 0x48, sizeof place);
-                place.m[12] = x;
-                place.m[13] = y;
-                place.m[14] = z;
-                std::memcpy(a + 8, &place, sizeof place);
-                engine::vcall<void>(a, 5, &place);
-                // out of the water states (0x80..0x200) into a plain fall, still: a warp from the water would
-                // otherwise keep the swim's buoyancy and rise for ever
-                c->vel = engine::Vec4{0.0f, 0.0f, 0.0f, 0.0f};
-                if (st & 0x380) rope::creature_stand(c, 2);
+                apply_warp(x, y, z);
                 std::fprintf(stderr, "warp: hero to %.1f %.1f %.1f\n", x, y, z);
-                g_warp_landing_skip = 3;   // the placed hero has no ground material yet (+0x220 0)
             }
         }
     }
@@ -1703,8 +1723,8 @@ void player_frame(PlayerCtl* p, u32 arg) {
         mz = -f32(c->xf.m[10]);
         mw = 0.0f;
     }
-    {   // port debug aid (GOWC_HEROLOG): the pad's left stick bytes, the controls' stick and move
-        static const bool hero_log = std::getenv("GOWC_HEROLOG") != nullptr;
+    {   // port debug aid (GOWC_HEROLOG / harness var "hero_log"): the pad's left stick bytes, the controls' stick and move
+        const bool hero_log = harness::g_var_hero_log.get() > 0;
         static u32 n = 0;
         if (hero_log && (n++ % 30) == 0) {
             const u8* pad = ptr<u8>(u32(at<be<u32>>(js, 4)));

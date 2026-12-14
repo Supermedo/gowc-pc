@@ -36,6 +36,7 @@
 #include "gow1/mem/heap.h"
 #include "gow2/engine/dyna_desc.h"
 #include "gow2/game/follow_cam2.h"
+#include "platform/harness/harness.h"
 #include "sdk/cxxrt.h"
 
 extern "C" {
@@ -100,7 +101,30 @@ namespace gowc::game { gowc::u32 script_instance_end2(gowc::engine::Instance* in
 namespace gowc::game { void script_test_command2(const char* cmd); }   // (PC test aid, script_handlers2.cpp)
 namespace gowc::game { bool g_warp_rearm2 = false; }   // (PC test aid: set at a GOWC_START_LEVEL start point, script_spawn2.cpp)
 namespace gowc::game { extern char g_b196_sethp_name[32]; extern gowc::f32 g_b196_sethp; }   // (PC test aid, b196: "sethp", creature_update2.cpp)
-namespace gowc::game { bool g_god2 = std::getenv("GOWC_GOD") != nullptr; }   // (PC test aid GOWC_GOD, b183: switchable)
+namespace gowc::game {
+// PC harness (no PS3 counterpart): runtime debug variables and queued hero warp from hero_warp.
+namespace {
+harness::Var g_var_god("god", "GOWC_GOD", "keep the hero's health up");
+harness::Var g_var_magic("magic", "GOWC_MAGIC", "keep the hero's magic full");
+harness::Var g_var_herolog("hero_log", "GOWC_HEROLOG", "print hero debug log every N player frames (0: off)");
+const bool g_var_herolog_env = [] {
+    // PC harness (no PS3 counterpart): match old GOWC_HEROLOG atoi parsing (non-numeric -> 0 / off).
+    if (const char* s = std::getenv("GOWC_HEROLOG"); s && *s) g_var_herolog.set(std::atoi(s));
+    return true;
+}();
+struct HarnessWarp2 {
+    bool pending = false;
+    bool has_facing = false;
+    f32 x = 0.0f, y = 0.0f, z = 0.0f;
+    f32 fx = 0.0f, fz = 0.0f;
+};
+HarnessWarp2 g_harness_warp2;
+}  // namespace
+void hero_warp_queue2(f32 x, f32 y, f32 z, bool has_facing, f32 fx, f32 fz) {
+    g_harness_warp2 = {true, has_facing, x, y, z, fx, fz};
+}
+void hero_warp_clear2() { g_harness_warp2.pending = false; }
+}  // namespace gowc::game
 namespace gowc::game {
 void player_context2(u8* p);   // 0x92838 (player_steps2.cpp)
 void group_link_set2(u8* l, u8* g);   // 0xe194c (creature2.cpp)
@@ -581,7 +605,8 @@ void player_frame2(PlayerCtl2* pc, s32 how) {
     }
     {   // (PC test aid GOWC_HEROLOG=n: every n-th player frame the flow state, health, motion state +0x168, velocity y
         // and world position; found the flying hero with it)
-        static const u32 every = [] { const char* e = std::getenv("GOWC_HEROLOG"); return e ? u32(std::atoi(e)) : 0u; }();
+        const int ev = g_var_herolog.get();
+        const u32 every = ev > 0 ? u32(ev) : 0u;
         static u32 n = 0;
         if (every && n++ % every == 0) {
             u8* node = ptr<u8>(u32(at<be<u32>>(c, 4)));
@@ -664,9 +689,36 @@ void player_frame2(PlayerCtl2* pc, s32 how) {
             }
         }
     }
-    {   // (PC test aid GOWC_WARP=<file>, as GOW1's: whenever the file's text changes to "x y z" the
-        // hero is placed there once (its slot 5 with its own basis, the velocity +0xe0 cleared); checked every 60
-        // player frames)
+    {   // (PC test aid GOWC_WARP=<file> and PC harness hero_warp: place the hero via vcall slot 5 with his
+        // own basis and velocity +0xe0 cleared)
+        auto apply_warp = [](u8* cr, f32 x, f32 y, f32 z, bool turn, f32 fx, f32 fz) {
+            engine::Mat4 place;
+            std::memcpy(&place, cr + 0x50, sizeof place);   // his frame (b153: was +0x60, a shifted basis)
+            if (turn && (fx != 0.0f || fz != 0.0f)) {
+                // the facing is -row 2: rows 0 and 2 turned in xz so that -row 2 points along (fx, fz)
+                const f32 cl = std::sqrt(f32(place.m[8]) * f32(place.m[8]) + f32(place.m[10]) * f32(place.m[10]));
+                const f32 wl = std::sqrt(fx * fx + fz * fz);
+                if (cl > 1e-6f && wl > 1e-6f) {
+                    const f32 cx = f32(place.m[8]) / cl, cz = f32(place.m[10]) / cl, wx = -fx / wl, wz = -fz / wl;
+                    const f32 co = cx * wx + cz * wz, si = cx * wz - cz * wx;
+                    for (int r : {0, 8}) {
+                        const f32 rx = place.m[r], rz = place.m[r + 2];
+                        place.m[r] = co * rx - si * rz;
+                        place.m[r + 2] = si * rx + co * rz;
+                    }
+                }
+            }
+            place.m[12] = x;
+            place.m[13] = y;
+            place.m[14] = z;
+            engine::vcall<void>(cr, 5, &place);
+            for (u32 i = 0; i < 4; i++) at<be<f32>>(cr, 0xe0 + 4 * i) = 0.0f;
+        };
+        if (g_harness_warp2.pending) {
+            const HarnessWarp2 wq = g_harness_warp2;
+            g_harness_warp2.pending = false;
+            apply_warp(c, wq.x, wq.y, wq.z, wq.has_facing, wq.fx, wq.fz);
+        }
         static const char* warp = std::getenv("GOWC_WARP");
         static u32 n = 0;
         static const u32 every = [] { const char* e = std::getenv("GOWC_WARP_EVERY"); const int v = e ? std::atoi(e) : 0; return u32(v > 0 ? v : 60); }();   // (n1: GOWC_WARP_EVERY=<frames>)
@@ -687,8 +739,8 @@ void player_frame2(PlayerCtl2* pc, s32 how) {
                 const int got = timed ? 4 : std::sscanf(buf, "%f %f %f %f %f", &x, &y, &z, &fx, &fz);
                 if (std::strncmp(buf, "god ", 4) == 0 && std::strcmp(buf, last) != 0) {   // (b183: "god 1" / "god 0")
                     std::strcpy(last, buf);
-                    g_god2 = std::atoi(buf + 4) != 0;
-                    std::fprintf(stderr, "warp: god %d\n", int(g_god2));
+                    g_var_god.set(std::atoi(buf + 4) != 0 ? 1 : 0);
+                    std::fprintf(stderr, "warp: god %d\n", g_var_god.get());
                 } else if (std::strncmp(buf, "hero", 4) == 0 && std::strcmp(buf, last) != 0) {
                     // (b184 test aid) "hero [items_or rage]": print the hero state's items (+0x54), rage meter (+0x68)
                     // and flags (+0xa0); with values, OR the items in and set the meter
@@ -814,25 +866,7 @@ void player_frame2(PlayerCtl2* pc, s32 how) {
                     }
                 } else if (std::strcmp(buf, last) != 0 && (timed ? n >= at_n : got >= 3)) {
                     std::strcpy(last, buf);
-                    engine::Mat4 place;
-                    std::memcpy(&place, c + 0x50, sizeof place);   // his frame (b153: was +0x60, a shifted basis)
-                    if (got == 5 && (fx != 0.0f || fz != 0.0f)) {
-                        // the facing is -row 2: rows 0 and 2 turned in xz so that -row 2 points along (fx, fz)
-                        const f32 cl = std::sqrt(f32(place.m[8]) * f32(place.m[8]) + f32(place.m[10]) * f32(place.m[10]));
-                        const f32 wl = std::sqrt(fx * fx + fz * fz);
-                        const f32 cx = f32(place.m[8]) / cl, cz = f32(place.m[10]) / cl, wx = -fx / wl, wz = -fz / wl;
-                        const f32 co = cx * wx + cz * wz, si = cx * wz - cz * wx;
-                        for (int r : {0, 8}) {
-                            const f32 rx = place.m[r], rz = place.m[r + 2];
-                            place.m[r] = co * rx - si * rz;
-                            place.m[r + 2] = si * rx + co * rz;
-                        }
-                    }
-                    place.m[12] = x;
-                    place.m[13] = y;
-                    place.m[14] = z;
-                    engine::vcall<void>(c, 5, &place);
-                    for (u32 i = 0; i < 4; i++) at<be<f32>>(c, 0xe0 + 4 * i) = 0.0f;
+                    apply_warp(c, x, y, z, got == 5, fx, fz);
                     std::fprintf(stderr, "warp: hero to %.1f %.1f %.1f\n", x, y, z);
                 }
             }
@@ -871,7 +905,18 @@ void player_frame2(PlayerCtl2* pc, s32 how) {
             last_hp = hp;
         }
         // (b189: not once he is dead, so a lethal fall or kill volume still runs the death flow below)
-        if (g_god2 && f32(at<be<f32>>(c, 0x170)) > 0.0f && f32(at<be<f32>>(c, 0x170)) < 50.0f) at<be<f32>>(c, 0x170) = 100.0f;
+        if (g_var_god && f32(at<be<f32>>(c, 0x170)) > 0.0f && f32(at<be<f32>>(c, 0x170)) < 50.0f) at<be<f32>>(c, 0x170) = 100.0f;
+        // PC harness (no PS3 counterpart): GOWC_MAGIC / var "magic" refills hero magic (+0x60) to the level cap below half
+        if (g_var_magic) {
+            if (u8* glob = ptr<u8>(u32(g_00576790))) {
+                const u32 off = at<be<u32>>(glob + 4, 0);
+                if (off) {
+                    u8* tab = glob + 4 + (s32(off) >> 12);
+                    const f32 cap = f32(s16(u16(*reinterpret_cast<be<u16>*>(tab + u32(g_005775b8[0x87]) * 2))));
+                    if (cap > 0.0f && f32(at<be<f32>>(g_005775b8, 0x60)) < cap * 0.5f) at<be<f32>>(g_005775b8, 0x60) = cap;
+                }
+            }
+        }
         if (f32(at<be<f32>>(c, 0x170)) <= 0.0f) {
             const f32 wait = at<be<f32>>(p, 0xc);
             if (f32(at<be<f32>>(ptr<u8>(u32(g_00576790)), 0x18)) < wait || (u32(at<be<u32>>(c, 0x16c)) & 0x10000)) {

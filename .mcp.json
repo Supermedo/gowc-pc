@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gowc-harness": {
+      "command": "tools/harness/gowc-harness-mcp",
+      "args": []
+    }
+  }
+}

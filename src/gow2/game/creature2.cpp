@@ -301,6 +301,9 @@ static_assert(sizeof k_actor_vt2 == 38 * sizeof(VFn) && sizeof k_phys_actor_vt2 
               sizeof k_creature_vt2 == sizeof k_actor_vt2);
 }  // namespace
 
+// PC harness (no PS3 counterpart): identifies Creature objects in the actor handle table (g_00577518)
+bool is_creature_vt2(u32 vt) { return vt == addr_of(k_creature_vt2); }
+
 // @gow2 00061ffc  the actor's state words: vectors +0xe0 / +0xf0 zero, scales 1, -1 markers
 void actor_fields_clear2(u8* a) {
     w(a, 0x16c) = 0u;

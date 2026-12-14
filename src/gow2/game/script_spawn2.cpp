@@ -21,6 +21,7 @@
 #include "gow1/render/view.h"
 #include "gow2/engine/coll2.h"
 #include "gow2/game/level_system2.h"
+#include "gow2/harness/harness_gow2.h"
 #include "sdk/libc.h"
 
 extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long, unsigned long, void**, unsigned long*);
@@ -853,13 +854,31 @@ void player_entity_thaw2(const char* name) {
     char buf[0x80];
     std::strcpy(buf, name);
     if (char* cut = std::strstr(buf, "_clean")) *cut = 0;
-    const u32 obj = start_point_find2(buf);
+    u32 obj = start_point_find2(buf);
     if (std::getenv("GOWC_START_LEVEL")) {   // (PC test aid: the start point taken; n1: GOWC_WARP again)
         std::fprintf(stderr, "start: point %s of %s\n", obj ? ptr<const char>(u32(*ptr<be<u32>>(obj + 0x58))) : "(none)", buf);
         extern bool g_warp_rearm2;   // player2.cpp
         g_warp_rearm2 = true;
     }
     hero_stats_start2(ptr<u8>(u32(g_00577968)));
+    // PC harness (no PS3 counterpart): when a harness level_load targets a WAD with no start point (pick mode 1),
+    // fall back to an entry point (pick mode 2, level_warp2.cpp:97-112) in that level, then any loaded start point,
+    // or leave the hero in place instead of dereferencing obj+0xa8 on null. PS3 path is untouched otherwise.
+    if (gowc::harness::gow2_consume_level_load_thaw() && !obj) {
+        ListHead* list = reinterpret_cast<ListHead*>(g_0057524c + 0x28);
+        for (ListHead* n = list->next.get(); n != list; n = n->next.get()) {
+            const u32 o = *ptr<be<u32>>(addr_of(n) + 8);
+            if (u16(*ptr<be<u16>>(o + 0x4c)) == 2 && sdk::stricmp(handler_level_name2(o), buf) == 0) {
+                obj = o;
+                break;
+            }
+        }
+        if (!obj) obj = start_point_find2(nullptr);
+        if (!obj) {
+            std::fprintf(stderr, "[harness] level_load: no start or entry point in %s; leaving hero in place\n", buf);
+            return;
+        }
+    }
     auto& at = *ptr<be<s32>>(obj + 0xa8);
     if (s32(at) != -1) {
         g_00572178 = obj;

@@ -6,6 +6,8 @@
 //   - exit() / return from main: an atexit handler registered first thing (so it runs last);
 //   - a crash: the unhandled-exception filter (code, address, stack);
 //   - fatal(), the window's WM_CLOSE and sys_process_exit print their own lines.
+// With the agent harness on or GOWC_CRASHDUMP=1, a crash also writes gowc_crash.json + gowc_crash.dmp beside the exe
+// first (platform/crash_report.cpp, PC harness).
 // A run that ends with none of these lines was terminated from outside (TerminateProcess:
 // `taskkill /F /IM gow1.exe` gives exit code 1, Stop-Process gives 255, Task Manager 1).
 #include "platform/exit_trace.h"
@@ -16,6 +18,7 @@
 #include <cstdlib>
 
 #include "gowc/arena.h"
+#include "platform/crash_report.h"
 
 namespace gowc::platform::exit_trace {
 namespace {
@@ -101,6 +104,7 @@ void on_exit() {
 }
 
 LONG WINAPI on_unhandled(EXCEPTION_POINTERS* ep) {
+    const bool reported = crash_report::write(ep);   // PC harness: only with GOWC_HARNESS / GOWC_CRASHDUMP
     const EXCEPTION_RECORD* r = ep->ExceptionRecord;
     char buf[200];
     HMODULE mod = nullptr;
@@ -115,6 +119,7 @@ LONG WINAPI on_unhandled(EXCEPTION_POINTERS* ep) {
     line(buf);
     print_stack(0);
     print_context_stack(*ep->ContextRecord);
+    if (reported) crash_report::finish(ep);   // PC harness: "[crash] report written to ..."
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -124,6 +129,7 @@ void install() {
     static bool done = false;
     if (done) return;
     done = true;
+    crash_report::install();   // PC harness: notes GOWC_CRASHDUMP / GOWC_HARNESS (nothing else when both are off)
     char buf[64];
     std::snprintf(buf, sizeof buf, "[proc] pid %lu\n", GetCurrentProcessId());
     gowc::log("%s", buf);

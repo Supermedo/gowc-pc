@@ -45,5 +45,7 @@ int menu_var(const char* name);
 
 // the name a key's value is written with in settings.ini (null: written as a number)
 const char* value_name(Key k, int v);
+// the key's own name in settings.ini ("VSync"); null for an out-of-range key
+const char* key_name(Key k);
 
 }  // namespace gowc::platform::settings

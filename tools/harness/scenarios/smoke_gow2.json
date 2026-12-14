@@ -1,0 +1,69 @@
+{
+  // Headless smoke test for God of War 2: launch, verify core info/status,
+  // round-trip a setting and a runtime variable, then stop cleanly.
+  "name": "smoke gow2 headless",
+  "description": "Launch gow2 headless, wait for ticks, verify info/status, settings round-trip, and var round-trip.",
+  "game": "gow2",
+  "launch": {
+    "game": "gow2",
+    "headless": true,
+    "fixed_step": true,
+    "paused": false,
+    "restart": true,
+    "timeout": 180
+  },
+  "defaults": {
+    "timeout_ms": 30000
+  },
+  "steps": [
+    { "cmd": "ping", "expect": { "pong": true } },
+    {
+      "cmd": "info",
+      "expect": {
+        "protocol": 1,
+        "game": "gow2",
+        "headless": true,
+        "pid": { ">": 0 }
+      }
+    },
+    { "wait": { "ticks": 30 } },
+    {
+      "cmd": "status",
+      "expect": {
+        "tick": { ">=": 30 },
+        "paused": false
+      }
+    },
+
+    { "comment": "Round-trip Sharpness setting" },
+    {
+      "cmd": "settings_get",
+      "args": { "name": "Sharpness" },
+      "save": { "orig_sharpness": "settings.Sharpness" }
+    },
+    { "set": { "Sharpness": 5 }, "expect": { "value": 5 } },
+    {
+      "cmd": "settings_get",
+      "args": { "name": "Sharpness" },
+      "expect": { "settings.Sharpness": 5 }
+    },
+    { "set": { "Sharpness": "$orig_sharpness" }, "expect": { "value": "$orig_sharpness" } },
+
+    { "comment": "Round-trip mute_paused variable" },
+    {
+      "cmd": "var_get",
+      "args": { "name": "mute_paused" },
+      "save": { "orig_mute": "value" }
+    },
+    { "var": { "mute_paused": 0 }, "expect": { "value": 0 } },
+    {
+      "cmd": "var_get",
+      "args": { "name": "mute_paused" },
+      "expect": { "value": 0 }
+    },
+    { "var": { "mute_paused": "$orig_mute" }, "expect": { "value": "$orig_mute" } },
+
+    { "cmd": "quit", "args": { "code": 0 } }
+  ],
+  "stop": true
+}
