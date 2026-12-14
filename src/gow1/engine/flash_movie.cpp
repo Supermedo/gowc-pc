@@ -841,6 +841,12 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
             alt->text = want;
             alt->code = rp(e + 0x18);
             alt->len = ru32(e + 0x14);
+            // highlighted: the style record's colour (bit 2: b g r a after the font's 4 bytes, as flash_text_update
+            // reads them) set to the highlight
+            if (u8* c = alt->code; c[0] & 4) {
+                u8* bgr = c + 1 + (c[0] & 8 ? 4 : 0);
+                bgr[0] = pc::kHighlight[2], bgr[1] = pc::kHighlight[1], bgr[2] = pc::kHighlight[0];
+            }
         }
         if (alt) code = alt->code, len = alt->len;
     }

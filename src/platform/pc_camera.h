@@ -7,17 +7,16 @@
 //     the designers' angles.
 //   - Controller presets (ControlPreset, 0 Classic), set on the games' own Controller Display screen (the controller
 //     diagram in Options), whose labels and hints follow the preset:
-//       Classic      the original PS2 controls (which the PS3 collection kept), with none of the PC additions.
+//       Classic      the original PS2 controls (which the PS3 collection kept).
 //       Classic+     the original sticks and buttons in play; Circle goes back in menus (Triangle still does) and Start
 //                    pauses (Select opens the menus) in the game and its menus.
 //       Modern       Classic+, and: the right stick looks around (the camera orbits its point by a few degrees and
 //                    springs back), L1 held then the left stick tilted rolls (sent to the game as the right stick),
 //                    R3 alone is Rage (sent as L3 + R3), L3 + R3 together is photo mode.
 //       Southpaw     Modern with the sticks swapped in play.
-//   - Photo mode (PhotoMode, 0 off; also on the Controller Display): not in Classic, which has none of the PC
-//     additions. In play an R3 tap (Classic+; its L3 + R3 is still Rage) or L3 + R3 (Modern, Southpaw), or F2: the
-//     world stops, the HUD is hidden and the camera flies freely; the same again (or Circle) gives the game back as
-//     it was.
+//   - Photo mode (PhotoMode, 0 off; also on the Controller Display): in play an R3 tap (Classic, Classic+, whose
+//     L3 + R3 is still Rage) or L3 + R3 (Modern, Southpaw), or F2: the world stops, the HUD is hidden and the camera
+//     flies freely; the same again (or Circle) gives the game back as it was.
 //   - The debug free camera (GOWC_FREECAM=1, or 2 for always on; never in the player's menu): the photo
 //     camera without stopping the world or hiding the HUD.
 //
@@ -52,8 +51,10 @@ int preset();
 bool back_is_circle();
 // the Controller Display's labels the preset changes: the text to show instead of the game's (null: the game's own).
 // `compact`: GOW2's spacing ("Block/Roll"). The labels other than the right stick's change only while the screen is up.
+// A changed label is drawn highlighted (GOW1: kHighlight's colour; GOW2: its texts' style 1, the same red).
 enum Label { kLabelRightStick, kLabelLeftStick, kLabelL1, kLabelSelect, kLabelStart };
 const char* diagram_label(Label which, bool compact);
+constexpr uint8_t kHighlight[3] = {0xd8, 0x5a, 0x30};   // r g b
 // photo mode is on: the world must stay stopped (the game holds its pause without a menu) and the HUD hidden
 bool photo_active();
 // the HUD is not drawn (photo mode)

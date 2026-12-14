@@ -209,8 +209,7 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
     const ULONGLONG now_ms = GetTickCount64();
     const bool in_play = g_reads - g_play_read <= 3;
     // the games' Controller Display is up (and the game is not in play): d-pad left / right step through the presets,
-    // Square switches photo mode (not in Classic, which has none of the PC additions; the screen itself has only Back).
-    // Those buttons are kept from the game while it is up.
+    // Square switches photo mode (the screen itself has only Back). Those buttons are kept from the game while it is up.
     // (by time: the front end reads the pad more than once a frame)
     if (now_ms - g_ctl_ms.load() < 150 && !in_play) {
         static uint32_t was1 = 0, was2 = 0;
@@ -218,13 +217,10 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
         was1 = p.d1, was2 = p.d2;
         if (e1 & kD1Right) st::set(st::kControlPreset, (preset() + 1) % 4);
         if (e1 & kD1Left) st::set(st::kControlPreset, (preset() + 3) % 4);
+        if (e2 & kD2Square) st::set(st::kPhotoMode, st::get(st::kPhotoMode) ? 0 : 1);
         p.d1 &= ~(kD1Left | kD1Right);
-        p.press[0] = p.press[1] = 0;   // (right, left pressures)
-        if (preset() != kClassic) {
-            if (e2 & kD2Square) st::set(st::kPhotoMode, st::get(st::kPhotoMode) ? 0 : 1);
-            p.d2 &= ~kD2Square;
-            p.press[7] = 0;            // (square)
-        }
+        p.d2 &= ~kD2Square;
+        p.press[0] = p.press[1] = p.press[7] = 0;   // (right, left, square pressures)
         // (the screen's Back: the preset's Circle too)
         if (preset() != kClassic && (p.d2 & kD2Circle)) {
             p.d2 = (p.d2 & ~kD2Circle) | kD2Triangle;
@@ -236,7 +232,7 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
     const int pre = preset();
     const bool modern = pre == kModern || pre == kSouthpaw;   // (the right stick, R3 Rage, L3 + R3 photo mode)
     const bool menus_modern = pre != kClassic;                  // (Circle Back, Start pause)
-    const bool photo_on = st::get(st::kPhotoMode) != 0 && pre != kClassic;   // (Classic: no photo mode)
+    const bool photo_on = st::get(st::kPhotoMode) != 0;
     const int free_var = free_cam_var();
     // (all off: the pad is left as it is)
     if (!photo_on && !free_var && pre == kClassic && g_photo == kOff && g_free == kOff && !g_guard) {
@@ -532,13 +528,12 @@ void draw_ctl_row(ui::Canvas& c) {
     const int set = bd::icon_set();
     const float ih = 30 * k, tpx = 19 * k, gap = 8 * k, between = 48 * k, y = 588 * k;
     static const char* const kNames[4] = {"Classic", "Classic+", "Modern", "Southpaw"};
-    static const char* const kNotes[4][2] = {
-        {"The original PlayStation 2 controls.", ""},
-        {"Circle goes back in menus. Start pauses. R3 tap: photo mode.", ""},
-        {"Right stick: camera. Hold L1 and tilt the left stick to roll. R3: Rage.",
-         "L3 + R3: photo mode. Circle goes back in menus, Start pauses."},
-        {"Modern with the sticks swapped: the right stick moves, the left one looks.",
-         "Hold L1 and tilt the right stick to roll. R3: Rage. L3 + R3: photo mode."},
+    // (what each preset is, in a line: the diagram above shows what it changes, highlighted)
+    static const char* const kNotes[4] = {
+        "The original PlayStation 2 controls.",
+        "The classic controls with a few modern additions.",
+        "The full modern layout, like today's action games.",
+        "The modern layout with the sticks swapped, for left-handed play.",
     };
     const int pre = preset();
     const bool photo = st::get(st::kPhotoMode) != 0;
@@ -547,7 +542,7 @@ void draw_ctl_row(ui::Canvas& c) {
         {{bd::kLeft, bd::kRight}, "Controls:", kNames[pre]},
         {{bd::kSquare, -100}, "Photo mode:", photo ? "On" : "Off"},
     };
-    const int n_items = pre == kClassic ? 1 : 2;   // (Classic: no photo mode)
+    const int n_items = 2;
     auto pass = [&](bool draw_it, float x) {
         for (int n = 0; n < n_items; ++n) {
             const Item& it = items[n];
@@ -564,8 +559,7 @@ void draw_ctl_row(ui::Canvas& c) {
     };
     const float w = pass(false, 0.0f);
     pass(true, (float(c.w) - w) * 0.5f);
-    for (int l = 0; l < 2; ++l)
-        if (*kNotes[pre][l]) text(c, float(c.w) * 0.5f, y + (24 + 17 * l) * k, kNotes[pre][l], 13 * k, kDim, 1);
+    text(c, float(c.w) * 0.5f, y + 24 * k, kNotes[pre], 13 * k, kDim, 1);
 }
 }  // namespace
 
