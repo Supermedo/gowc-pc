@@ -2,6 +2,7 @@
 // Each object is a vtable pointer. Slot 0 (0x1d7f1c) builds a payload; slot 1 (0x1d7230) allocates one.
 // boot/data_static_init.cpp stores them (c30_factory.h) into g_006d16c8 +0x3c..+0x70.
 // Eleven factories share the 0xa4-byte object (swap the header twice, swap +0x84..+0xe0, construct).
+#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>

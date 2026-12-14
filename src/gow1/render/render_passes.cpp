@@ -2,6 +2,8 @@
 // (0x14e5e4). The renderer state block holds, per pass, a draw callback (three arguments) and a setup
 // callback (five arguments), each stored as {function, invoker, 0}: the invoker (0x3827e0 / 0x382824)
 // calls the function with the arguments that follow the callback pointer.
+#include <cmath>
+
 #include "gowc/game.h"
 #include "gow1/core/crc32.h"
 #include "gow1/core/int_format.h"

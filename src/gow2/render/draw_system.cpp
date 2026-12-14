@@ -3,6 +3,7 @@
 // screen effects in the rings instead (Bloom, FSWarp, the spare-target command, CameraFilter, Fog), each named in the
 // current frame ("RFX_<name>") with a script type ("SCR_<name>"); the four kinds' effects are also kept in
 // 0x7f0e78. The pass lists are made inline with GOW2's tables, the per-frame counters are 0x34 bytes.
+#include <cmath>
 #include <cstdio>
 #include <initializer_list>
 

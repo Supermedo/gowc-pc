@@ -3,6 +3,7 @@
 #include "gow1/render/draw_list.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "gow1/engine/stopwatch.h"

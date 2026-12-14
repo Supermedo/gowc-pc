@@ -23,9 +23,5 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 # which hides Win8+ APIs like GetCurrentThreadStackLimits used in src/sdk/ps3_sync.cpp).
 add_compile_definitions(_WIN32_WINNT=0x0A00 WINVER=0x0A00)
 
-# Clang 23's modularized libc++ does not transitively pull <cmath> / <cstdlib> into a handful
-# of game translation units (c30_factory.cpp, draw_list.cpp, render_passes.cpp, draw_system.cpp,
-# camera_object2.cpp) that rely on MSYS2 CLANG64's transitive includes for std::fma/fmaf/getenv.
-string(APPEND CMAKE_CXX_FLAGS_INIT " -include cmath -include cstdlib")
 
 
