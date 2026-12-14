@@ -43,7 +43,7 @@ void print_help() {
         "  --sync [--force]          Sync bundled Native Linux / Windows binaries and icons\n"
         "  --setup <path>            Validate and configure a PS3 folder or .iso in gowc.ini\n"
         "  --launch [target]         Launch gow1, gow2, or gamesel (default: gow1 if native, else gamesel)\n"
-        "  --native                  Force Native Linux (Vulkan) runtime when launching\n"
+        "  --native                  Force Native Linux runtime when launching\n"
         "  --proton <name>           Force Proton runner name or compat tool ID\n"
         "  --add-steam <mode>        Add Steam shortcuts (separate | launcher | appimage)\n"
         "  --smoke-test-gui          Render one GUI frame and exit 0\n"
@@ -133,7 +133,7 @@ int cmd_status(const gowc::AppPaths& paths, bool as_json) {
         appimg.c_str(),
         gdir.c_str(),
         pdir.c_str(),
-        has_native ? "Ready (Vulkan)" : "Missing",
+        has_native ? "Ready" : "Missing",
         has_bins ? "Ready" : "Missing");
 
     if (!disc) {
@@ -149,7 +149,7 @@ int cmd_status(const gowc::AppPaths& paths, bool as_json) {
     }
 
     if (has_native) {
-        std::printf("  Default runtime:  Native Linux (Vulkan) [Recommended]\n");
+        std::printf("  Default runtime:  Native Linux [Recommended]\n");
     }
     if (runners.empty()) {
         std::printf("  Proton runners:   None detected\n");

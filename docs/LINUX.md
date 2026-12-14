@@ -24,11 +24,11 @@ This guide covers running **God of War Collection PC** on Linux desktops and the
 
 ---
 
-## 2. Runtime Selection: Native Linux (Vulkan) & Proton
+## 2. Runtime Selection: Native Linux & Proton
 
-When bundled native Linux binaries (`gow1` and `gow2`) are present, the launcher automatically selects **`Native Linux (Vulkan)`** as the default recommended runtime. It runs directly on Linux with SDL3 and Vulkan 1.3 (zero Wine, Proton, or Steam required) while sharing the exact same `gowc.ini`, `settings.ini`, and `userdata/` saves in `~/.local/share/gowc-pc/game/` as the Windows build.
+When bundled native Linux binaries (`gow1` and `gow2`) are present, the launcher automatically selects **`Native Linux`** as the default recommended runtime. It runs directly on Linux (zero Wine, Proton, or Steam required) while sharing the exact same `gowc.ini`, `settings.ini`, and `userdata/` saves in `~/.local/share/gowc-pc/game/` as the Windows build.
 
-You can switch between **`Native Linux (Vulkan)`** and any installed **Proton-GE / Proton-CachyOS / umu** build at any time under **Options -> Runtime** (when Windows `.exe` binaries are also present).
+You can switch between **`Native Linux`** and any installed **Proton-GE / Proton-CachyOS / umu** build at any time under **Options -> Runtime** (when Windows `.exe` binaries are also present).
 
 ### Optional: Install Proton-GE or Proton-CachyOS via ProtonPlus
 
