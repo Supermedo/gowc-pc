@@ -113,6 +113,13 @@ bool mute_now();
 // (the RSX thread; platform/rsx/fifo.cpp do_flip, after the flip count was raised): a frame was shown
 // (also with the null backend of GOWC_HEADLESS, which shows nothing).
 void on_flip(uint64_t flip_count);
+// PC harness (no PS3 counterpart): per-frame timing hooks (no-op when the harness is off).
+// on_game_wait_ns: blocking wait time on the game thread (flip semaphore, FIFO wait, usleep).
+// on_rsx_wait_ns: non-work wait time on the RSX thread (FIFO idle, semaphore/hole wait, pacing, GPU fence).
+// on_gpu_frame_ms: completed D3D12 frame GPU duration from timestamp query readback.
+void on_game_wait_ns(uint64_t ns);
+void on_rsx_wait_ns(uint64_t ns);
+void on_gpu_frame_ms(double ms);
 
 // (the RSX thread; the backend's flip, once the frame is complete in the back buffer, overlay included, before
 // Present) true: a picture of this frame is wanted; `path` is the file to write, a 32-bit BMP (UTF-8, absolute

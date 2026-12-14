@@ -1,6 +1,6 @@
 # Environment variables
 
-The port has 173 `GOWC_*` environment variables: the agent harness switches, the game copy override, and the
+The port has 174 `GOWC_*` environment variables: the agent harness switches, the game copy override, and the
 debug and test aids left in the source while decompiling both games. The machine-readable copy of this catalog
 is [tools/harness/env_catalog.json](../tools/harness/env_catalog.json).
 
@@ -70,6 +70,7 @@ Where output goes:
 |---|---|---|---|
 | `GOWC_HARNESS` | gow1, gow2, gamesel | port (`1..65535`, `1` = 28771) or `0` | Starts the TCP JSON-line harness server on `127.0.0.1:<port>` and writes `gowc_harness.json` beside the exe. |
 | `GOWC_HARNESS_PAUSED` | gow1, gow2, gamesel | `1` (non-zero; `0` off) | With `GOWC_HARNESS`, parks the game thread at its first pad tick so a tool can attach before anything runs. |
+| `GOWC_OFFSCREEN` | gow1, gow2, gamesel | `1` (non-zero; `0` off) | Only with `GOWC_HARNESS`: the window is shown right of every monitor, without a taskbar button or Alt+Tab entry, and never active, so a test run on a Windows desktop is never seen and gets no keyboard input; Direct3D 12 presents and screenshots work as usual. Fullscreen and window sizes stay off-screen (any size up to 16384), message boxes are skipped. `gowc-harness launch` sets it on Windows hosts unless `--visible` / `--headless`. |
 | `GOWC_CRASHDUMP` | gow1, gow2, gamesel | `1` (non-zero; `0` off) \| `full` | On a crash, writes `gowc_crash.json` (exception, faulting module+offset, registers, stack, recent log lines and harness commands) and the minidump `gowc_crash.dmp` (`full`: all memory) beside the exe. Always on with `GOWC_HARNESS`; read it with `gowc-harness crash`. |
 
 ## Start

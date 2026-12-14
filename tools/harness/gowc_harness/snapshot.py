@@ -166,6 +166,7 @@ def save_snapshot(
     notes: str = "",
     game: str | None = None,
     root: str | os.PathLike[str] | None = None,
+    faithful: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Capture the running game's full save-data snapshot and write its JSON sidecar."""
     nm = validate_name(name)
@@ -203,6 +204,8 @@ def save_snapshot(
         meta["hero_costume"] = save_reply["hero_costume"]
     if "hero_index" in save_reply:
         meta["hero_index"] = save_reply["hero_index"]
+    if faithful:
+        meta["faithful"] = dict(faithful)
 
     _write_json_atomic(meta_path, meta)
     return {
@@ -238,7 +241,17 @@ def load_snapshot(
     gm = detect_game(client, game)
     bin_path, meta_path = snapshot_paths(nm, gm, root=root)
     if not bin_path.is_file():
-        raise HarnessError(f"snapshot not found for {gm}: {nm!r} (expected {bin_path})")
+        gdir = bin_path.parent
+        existing = list(gdir.glob("*.bin")) if gdir.is_dir() else []
+        if not existing:
+            raise HarnessError(
+                f"snapshot not found for {gm}: {nm!r} (snapshot library is empty; "
+                f"run `tools/harness/gowc-harness snapshot rebuild --game {gm}` to build it)"
+            )
+        raise HarnessError(
+            f"snapshot not found for {gm}: {nm!r} (expected {bin_path}; "
+            f"run `tools/harness/gowc-harness snapshot list --game {gm}` or `snapshot rebuild --game {gm}`)"
+        )
 
     meta = _read_sidecar(meta_path)
     load_reply = client.request("snapshot_load", path=paths.to_game_path(str(bin_path)))
@@ -333,13 +346,20 @@ def list_snapshots(
                         entry[k] = meta[k]
             entries.append(entry)
 
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "action": "list",
         "root": str(base),
         "count": len(entries),
         "snapshots": entries,
     }
+    if not entries:
+        hint_cmd = f"tools/harness/gowc-harness snapshot rebuild --game {game}" if game else "tools/harness/gowc-harness snapshot rebuild"
+        out["hint"] = (
+            f"No snapshots found. Run `{hint_cmd}` (or MCP gowc_snapshot with action='rebuild') "
+            f"to build the snapshot library from tools/harness/snapshots/library.json."
+        )
+    return out
 
 
 def delete_snapshot(

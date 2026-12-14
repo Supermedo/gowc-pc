@@ -54,7 +54,8 @@ with `the game thread is not ticking`. Commands marked **any** answer at once fr
 | `ping` | any | | `pong: true` |
 | `help` | any | | `commands: [{name, where: "any"/"game", help}]` (every command, each game's own included) |
 | `info` | any | | `protocol`, `game` (`"gow1"`, `"gow2"`, `"gamesel"`), `pid`, `port`, `exe`, `cwd`, `headless` (bool) |
-| `status` | any | | `tick`, `frame`, `paused`, `parked` (the game thread is waiting in the harness now), `fps` (frames shown in the last second), `uptime_ms`, `script_only`, `can_shoot`, `window_w`, `window_h`, `fullscreen`, `focused` |
+| `status` | any | | `tick`, `frame`, `paused`, `parked` (the game thread is waiting in the harness now), `fps` (frames shown in the last second), `uptime_ms`, `script_only`, `can_shoot`, `window_w`, `window_h`, `fullscreen`, `focused`, `offscreen` (the window is kept off every screen: `GOWC_OFFSCREEN`, Windows harness launches) |
+| `frame_stats` | any | `frames` = 0 (all in ring, up to 4096), `reset` = false, `hitch_ms` = 33.333 | per-frame timing summary over the last `frames` flips: `frame`, `ring_capacity`, `count`, `hitch_ms`, `hitches`, `fps`, and `{count, min, mean, median, p95, p99, max}` for `frame_ms`, `game_ms`, `rsx_ms`, `gpu_ms` (nulls when GPU timestamps unavailable). With `reset: true`: clears the ring and replies `{reset: true, frame, ring_capacity, count: 0}` |
 | `pause` | any | `timeout_ms` = 5000 | asks for a pause, cancels any in-flight `step` budget, and waits until the game thread parks at its next tick: `paused`, `parked` (false when no tick came in time; the pause still holds unless `resume` raced), `tick`, `frame` |
 | `resume` | any | | `paused: false`, `tick`, `frame` |
 | `step` | any | `ticks` = 1 (`>= 0`), `timeout_ms` = 10000 | pauses if not paused, lets `ticks` ticks run (`0` just parks) and waits until the game is parked again: `tick`, `frame`, `parked`. A concurrent `pause` or `resume` cancels the remaining budget instead of hanging |
@@ -158,6 +159,9 @@ def launch(game="gow1", port=DEFAULT_PORT, env=None, headless=False, visible=Fal
            fixed_step=False, wait=True, timeout=180.0) -> dict              # {"pid", "port", "run_dir", "log", "game", "display"}
 def stop(port=DEFAULT_PORT, force=False) -> bool
 def running(port=DEFAULT_PORT) -> dict | None                               # the state of the instance started by launch()
+def find_windows_toolchain(env=None) -> dict   # the MSYS2 CLANG64 tools a Windows build uses: {"ok", "source", "bin_dir",
+                                               # "tools": {"clang++", "cmake", "ninja", "windres", "zlib"}, "target",
+                                               # "missing", "searched", "notes", "error"}; any host
 
 # png.py
 def bmp_to_png(bmp_path: str, png_path: str | None = None, max_width=None) -> str   # writes the PNG, returns its path

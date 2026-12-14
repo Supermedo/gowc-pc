@@ -4,10 +4,21 @@ God of War Collection PC is a hand-written C++ source port of the PS3 **God of W
 on a Direct3D 12 renderer. There is no emulator: the PS3 code is decompiled by hand. The games read the player's own
 PS3 disc dump, read only.
 
+## Platforms
+
+The games are Windows programs, and development works from Windows or Linux:
+- **Windows:** you build natively with MSYS2's CLANG64 toolchain and run the games directly.
+- **Linux:** the build cross-compiles the Windows exes, and the games run under Proton.
+
+The agent harness hides the difference: the same commands build, launch, control and stop the games on both. Run
+`tools/harness/gowc-harness doctor` to see what this machine still needs.
+
 ## Rules
 
-- **Never write to the player's install, saves or disc dump.** That means the installed copy and its data
-  (`~/.local/share/gowc-pc` on Linux) and the PS3 game copy. Do your work in the repository and `build/`.
+- **Never write to the player's own copy of the port, their saves or their disc dump.** The player's copy is the
+  folder they installed or unzipped the port into, with its `userdata` saves, settings and `gowc.ini`; the disc dump
+  is wherever `gowc.ini` points. The harness builds, runs and saves only under `build/harness/` in the repository.
+  Work there and in the source tree.
 - **Match the PS3 in decompiled code.** Write it by hand, keep the PS3 address tag comments on decompiled
   functions and globals, and keep big-endian game data and 32-bit game pointers in the repo's own types. See
   [docs/DECOMP_GUIDE.md](docs/DECOMP_GUIDE.md).
@@ -29,8 +40,21 @@ it's done when you've seen it work in the game.
 - **Go straight to what you need** (a level, a save point, a cutscene, a menu, an input) instead of playing up to it.
 - **Make checks repeatable.** Write what you verified as a scenario in `tools/harness/scenarios/`, so others can run
   it again.
-- **Be a good guest on the user's machine.** Run off-screen by default, and show a window only when a person asks
-  to watch. Run as few game instances as the task needs, each on its own port. Always stop what you launch.
+- **Be a good guest on the user's machine.** Use the harness's default mode, where test games don't show on screen
+  or take focus, and show a window only when a person asks to watch. Run as few game instances as the task needs,
+  each on its own port. Always stop what you launch.
+
+## Skills
+
+Step-by-step playbooks for common jobs (verifying a change, extending the harness, debugging a crash, checking what
+the game draws, writing scenarios, and more) are in `.agents/skills/<name>/SKILL.md`.
+- **Use the matching skill** before you start one of those jobs, instead of improvising.
+- **Write a new skill** when you work out a workflow others will repeat, or update the existing one when a workflow
+  changes.
+
+Claude Code reads the same files through the `.claude/skills` link. Git checks that link out as a real link only
+where symbolic links are enabled; on Windows that means Developer Mode plus `git config core.symlinks true`.
+Otherwise point your tool at `.agents/skills` directly.
 
 ## Extend the harness when it falls short
 

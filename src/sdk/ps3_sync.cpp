@@ -15,6 +15,7 @@
 #include "gowc/arena.h"
 #include "platform/exit_trace.h"
 #include "platform/time.h"
+#include "platform/harness/harness.h"
 #include "sdk/ps3_api.h"
 
 // fn(arg) called with the stack pointer moved to `top` (rounded down to 16 bytes); back on the old stack after
@@ -376,7 +377,13 @@ s32 sys_ppu_thread_join(u64 thread_id, be<u64>* exit_value) {
 
 // @sdk sys_timer_usleep
 s32 sys_timer_usleep(u64 usec) {
+    const bool track = gowc::harness::enabled();   // PC harness: exclude usleep from game_ms
+    const auto t0 = track ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     std::this_thread::sleep_for(std::chrono::microseconds(usec));
+    if (track) {
+        const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        if (dt > 0) gowc::harness::on_game_wait_ns(uint64_t(dt));
+    }
     return CELL_OK;
 }
 

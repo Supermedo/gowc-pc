@@ -314,7 +314,8 @@ void fill_window_fields(Reply& out) {
     out.set_int("window_w", int64_t(w))
        .set_int("window_h", int64_t(h))
        .set_bool("fullscreen", has_win && window::fullscreen())
-       .set_bool("focused", has_win && window::has_focus());
+       .set_bool("focused", has_win && window::has_focus())
+       .set_bool("offscreen", has_win && window::offscreen());   // GOWC_OFFSCREEN: shown, but off every screen
 }
 
 // ---------------------------------------------------------------- command implementations
@@ -1064,6 +1065,7 @@ void register_core_commands() {
     add_command("call", kGameThread, cmd_call, "call a native x64 function on the game thread");
     add_command("quit", kAnyThread, cmd_quit, "reply, remove discovery file, and exit the process");
     register_input_inject_commands();
+    register_frame_stats_commands();
     platform::crash_report::register_harness_commands();   // crash_test
 }
 

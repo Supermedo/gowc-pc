@@ -24,6 +24,12 @@ bool find_command(std::string_view name, CommandEntry& out);
 std::vector<CommandEntry> list_commands();
 void register_core_commands();
 void register_input_inject_commands();
+void register_frame_stats_commands();
+
+// PC harness: frame_stats.cpp hooks called from harness.cpp when enabled()
+void frame_stats_on_game_tick_enter();
+void frame_stats_on_game_tick_exit();
+void frame_stats_on_flip(uint64_t flip_count);
 
 // ---------------------------------------------------------------- variable registry
 struct VarInfo {

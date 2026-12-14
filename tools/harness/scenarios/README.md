@@ -408,3 +408,4 @@ An expectation entry is either direct equality `{"path": value}` or an operator 
 - [gow1_step_walk.json](gow1_step_walk.json) — Attach to a running GOW1 game in play, pause, save `hero_pos`, step 60 ticks holding `ls_up`, verify `hero_pos` changed, and resume in `finally`.
 - [ultrawide_gow1.json](ultrawide_gow1.json) — Parameterized GOW1 ultrawide scenario (`--set size=3440x1440` or `5120x1440`, `--set all_chapters=true|false`) with `size` and `not_black` shot assertions.
 - [ultrawide_gow2.json](ultrawide_gow2.json) — Parameterized GOW2 ultrawide scenario (`--set size=3440x1440` or `5120x1440`) with `size` and `not_black` shot assertions.
+- [windows_offscreen.json](windows_offscreen.json) — Windows hosts only: a default launch keeps the window off every screen and never focused (`GOWC_OFFSCREEN`) through a 3440x1440 resize, fullscreen and back, with a non-black screenshot at each size.

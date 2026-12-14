@@ -19,7 +19,9 @@ from typing import Any, Callable, Iterator
 
 from . import DEFAULT_PORT
 from . import input_inject as _input_inject
+from . import benchmark as _benchmark
 from . import crash as _crash
+from . import doctor as _doctor
 from . import paths as harness_paths
 from . import symbols as _symbols_helpers
 from .client import HarnessClient, HarnessError, resolve_port
@@ -917,7 +919,55 @@ def _cmd_snapshot(args: argparse.Namespace) -> dict[str, Any]:
                 shot=args.shot,
                 timeout=args.wait_timeout,
             )
+    if action == "rebuild":
+        from . import snapshot_library as _snap_lib
+
+        with _redirect_stdout_to_stderr():
+            return _snap_lib.rebuild_library(
+                game=args.game,
+                only=args.only,
+                host=args.host,
+                port=resolve_port(args.port),
+                timeout=args.wait_timeout,
+                launch_timeout=args.launch_timeout,
+                headless=args.headless,
+                shots_dir=args.shots_dir,
+            )
     raise _UsageError(f"unknown snapshot action: {action!r}")
+
+
+def _cmd_upgrade(args: argparse.Namespace) -> dict[str, Any]:
+    req: dict[str, Any] = {}
+    for attr, wire in (
+        ("blades", "blades"),
+        ("lightning", "lightning"),
+        ("poseidon", "poseidon"),
+        ("medusa", "medusa"),
+        ("euryale", "euryale"),
+        ("thunderbolt", "thunderbolt"),
+        ("zeus", "zeus"),
+        ("raise_dead", "raise_dead"),
+        ("hades", "hades"),
+        ("berserk", "berserk"),
+        ("artemis", "artemis"),
+        ("cronos", "cronos"),
+        ("electric", "electric"),
+        ("typhon", "typhon"),
+        ("wind", "wind"),
+        ("atlas", "atlas"),
+        ("earth", "earth"),
+        ("spear", "spear"),
+        ("bone", "bone"),
+        ("hammer", "hammer"),
+        ("olympus", "olympus"),
+    ):
+        val = getattr(args, attr, None)
+        if val is not None:
+            req[wire] = val
+    if not req:
+        raise _UsageError("specify at least one upgrade flag (e.g. --blades 2 --poseidon 1)")
+    with _make_client(args) as client:
+        return client.request("hero_upgrade", **req)
 
 
 def _cmd_hero(args: argparse.Namespace) -> dict[str, Any]:
@@ -1434,20 +1484,50 @@ def _add_goto(sub: argparse.ArgumentParser) -> None:
 def _add_snapshot(sub: argparse.ArgumentParser) -> None:
     sub.add_argument(
         "snapshot_action",
-        choices=("save", "load", "list", "delete"),
+        choices=("save", "load", "list", "delete", "rebuild"),
         metavar="ACTION",
-        help="snapshot operation: save, load, list, or delete",
+        help="snapshot operation: save, load, list, delete, or rebuild",
     )
     sub.add_argument("name", nargs="?", default=None, help="snapshot name (required for save, load, delete)")
     sub.add_argument("--game", default=None, choices=("gow1", "gow2"), help="game folder (default: auto-detect)")
+    sub.add_argument("--only", nargs="+", default=None, metavar="NAME", help="rebuild only these snapshot names (rebuild only)")
     sub.add_argument("--notes", default="", help="notes stored in the JSON sidecar (save only)")
     sub.add_argument(
         "--settle", type=int, default=3, metavar="FRAMES", help="frames to let pass once ready (load only, default 3)"
     )
     sub.add_argument("--shot", default=None, metavar="PNG", help="capture a screenshot after loading (load only)")
+    sub.add_argument("--shots-dir", dest="shots_dir", default=None, metavar="DIR", help="save verification PNGs here (rebuild only)")
+    sub.add_argument("--headless", action="store_true", help="launch headless during rebuild (skips non-black frame check)")
     sub.add_argument(
-        "--wait-timeout", type=float, default=120.0, metavar="S", help="seconds to wait for ready (load only)"
+        "--wait-timeout", type=float, default=120.0, metavar="S", help="seconds to wait for ready/playable (load/rebuild)"
     )
+    sub.add_argument(
+        "--launch-timeout", type=float, default=180.0, metavar="S", help="seconds to wait for game launch (rebuild only)"
+    )
+
+
+def _add_upgrade(sub: argparse.ArgumentParser) -> None:
+    sub.add_argument("--blades", type=int, default=None, help="0-based blades level (0..5)")
+    sub.add_argument("--lightning", type=int, default=None, help="GOW1/GOW2 Poseidon's Rage level (0..2; GOW2 clamped to 2)")
+    sub.add_argument("--poseidon", type=int, default=None, help="alias for --lightning")
+    sub.add_argument("--medusa", type=int, default=None, help="Medusa's Gaze / Head of Euryale level (0..2)")
+    sub.add_argument("--euryale", type=int, default=None, help="GOW2 alias for --medusa")
+    sub.add_argument("--thunderbolt", type=int, default=None, help="GOW1 Zeus' Fury level (0..2)")
+    sub.add_argument("--zeus", type=int, default=None, help="GOW1 alias for --thunderbolt")
+    sub.add_argument("--raise-dead", dest="raise_dead", type=int, default=None, help="GOW1 Army of Hades level (0..2)")
+    sub.add_argument("--hades", type=int, default=None, help="GOW1 alias for --raise-dead")
+    sub.add_argument("--berserk", type=int, default=None, help="GOW1 Blade of Artemis level (0..2)")
+    sub.add_argument("--artemis", type=int, default=None, help="GOW1 alias for --berserk")
+    sub.add_argument("--cronos", type=int, default=None, help="GOW2 Cronos' Rage level (0..2)")
+    sub.add_argument("--electric", type=int, default=None, help="GOW2 alias for --cronos")
+    sub.add_argument("--typhon", type=int, default=None, help="GOW2 Typhon's Bane level (0..2)")
+    sub.add_argument("--wind", type=int, default=None, help="GOW2 alias for --typhon")
+    sub.add_argument("--atlas", type=int, default=None, help="GOW2 Atlas Quake level (0..2)")
+    sub.add_argument("--earth", type=int, default=None, help="GOW2 alias for --atlas")
+    sub.add_argument("--spear", type=int, default=None, help="GOW2 Spear of Destiny level (0..2)")
+    sub.add_argument("--bone", type=int, default=None, help="GOW2 alias for --spear")
+    sub.add_argument("--hammer", type=int, default=None, help="GOW2 Barbarian Hammer level (0..2)")
+    sub.add_argument("--olympus", type=int, default=None, help="GOW2 Blade of Olympus level (0..2)")
 
 
 def _add_hero(sub: argparse.ArgumentParser) -> None:
@@ -1683,12 +1763,13 @@ _SUBCOMMANDS: list[
     ),
     (
         "snapshot",
-        "save, load, list, or delete saved game snapshots",
+        "save, load, list, delete, or rebuild saved game snapshots",
         None,
         _add_snapshot,
         _cmd_snapshot,
     ),
     ("hero", "set hero health, magic, or red orbs", None, _add_hero, _cmd_hero),
+    ("upgrade", "set hero blades and magic/weapon upgrade levels (0-based)", None, _add_upgrade, _cmd_upgrade),
     ("window", "query or resize the game window", None, _add_window, _cmd_window),
     ("quit", "ask the game to exit cleanly", None, _add_quit, _cmd_quit),
     ("build", "build game targets via runner", None, _add_build, _cmd_build),
@@ -1700,7 +1781,21 @@ _SUBCOMMANDS: list[
     ("run", "execute a scripted scenario JSON file", None, _add_run, _cmd_run),
     ("suite", "run multiple scenarios on per-scenario ports with aggregate reports", None, _add_suite, _cmd_suite),
     ("record", "record a frame-accurate PNG sequence (and optional MP4)", None, _add_record, _cmd_record),
+    (
+        "benchmark",
+        "run performance benchmark scenes, save baselines, or compare for regressions",
+        None,
+        _benchmark.add_cli_arguments,
+        _benchmark.cli_command,
+    ),
     ("env", "list GOWC_* environment variables from catalog", None, _add_env, _cmd_env),
+    (
+        "doctor",
+        "check host setup for building, launching, and testing",
+        None,
+        _doctor.add_cli_arguments,
+        _doctor.cli_command,
+    ),
 ]
 
 
@@ -1770,7 +1865,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _crash_note(args: argparse.Namespace | None) -> dict[str, Any]:
     """PC harness: when a command fails because the game is gone, say if it crashed and where its report is."""
-    if args is None or getattr(args, "subcommand", None) in ("crash", "build", "sym", "env", "launch", "stop"):
+    if args is None or getattr(args, "subcommand", None) in ("crash", "build", "sym", "env", "launch", "stop", "doctor"):
         return {}
     try:
         runner = _lazy_import("runner")

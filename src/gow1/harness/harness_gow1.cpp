@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -65,6 +66,7 @@ void death_timer_clear();                                      // src/gow1/game/
 void movie_play(const char* name, s32 mode, u32 wait);         // src/gow1/game/script_start.cpp 0x1ef44
 u8 player_stat_get(PlayerCtl* p, u32 stat);                    // src/gow1/game/player_stats_b.cpp 0x71560
 u32 player_stat_max(PlayerCtl* p, u32 stat);                   // src/gow1/game/player_stats_b.cpp 0x7161c
+void player_hud_sync(PlayerCtl* p);                            // src/gow1/game/player.cpp 0x714ac
 }  // namespace gowc::game
 
 namespace gowc::harness {
@@ -806,14 +808,127 @@ void cmd_give_item(const Args& in, Reply& out) {
     const u32 cap = game::player_stat_max(h.ctl, stat);
     const u32 room = (cur < cap) ? (cap - cur) : 0u;
     const s32 add = static_cast<s32>(std::min<int64_t>(count, static_cast<int64_t>(room)));
+    const bool quiet = in.boolean("quiet", false);
     if (add > 0) {
         // Same path as GOWC_WARP "give STAT N" (player.cpp:603-609).
         game::player_item_add(h.ctl, stat, add, 0);
+        // PC harness (no PS3 counterpart): when quiet=true, drop the held pickup banner queued into
+        // g_page_stack by player_item_add (Gorgon Eye / Phoenix Feather / Muse Key) before the next frame
+        // opens it and locks controls.
+        if (quiet) {
+            game::page_stack_reset();
+        }
     }
     out.set_int("item", stat);
     out.set_int("level", game::player_item_level(h.ctl, stat));
     out.set_int("count", game::player_stat_get(h.ctl, stat));
     out.set_hex("items_owned", u16(*reinterpret_cast<const be<u16>*>(game::player_block_at(0x416))));
+}
+
+// 7b. hero_upgrade {blades?, lightning|poseidon?, medusa?, thunderbolt|zeus?, raise_dead|hades?, berserk|artemis?}
+// PC harness (no PS3 counterpart): set weapon/magic upgrade levels (0-based, matching game_state and Game vars
+// +0x1ec..+0x200) the same way the Power Up menu does: update player state bytes (+0x40c..+0x411), clear partial
+// invested orb counts (+0x3fe..+0x408), sync to the Game object via player_hud_sync(), mark HUD redraw, and trigger
+// player_items_frame() when playing so blade/magic WADs (R_Wpn*, R_Lghtn*, R_Medhd*, R_Thblt*, R_Rdead*, R_Brsrk*)
+// reload to match.
+void cmd_hero_upgrade(const Args& in, Reply& out) {
+    if (movie_active()) {
+        out.fail("cannot run while a movie is playing");
+        return;
+    }
+    const s32 flow = current_flow_state();
+    if ((flow != 11 && flow != 12 && flow != 13) || s32(game::g_checkpoint_load_step) >= 0) {
+        out.fail("cannot upgrade hero while loading or outside gameplay (flow_state " + std::to_string(flow) + ")");
+        return;
+    }
+    const HeroRef h = find_hero();
+    if (!h.valid()) {
+        out.fail("no hero present");
+        return;
+    }
+    if (!game::g_game_statics.game) {
+        out.fail("game object not initialized");
+        return;
+    }
+    if (!game::g_level_system.levels[0] || !game::g_level_system.items[0]) {
+        out.fail("level system not initialized");
+        return;
+    }
+
+    struct SlotSpec {
+        const char* key;
+        const char* alias;
+        u32 level_off;   // player_block_at offset (0x40c..0x411)
+        u32 orb_off;     // partial invested orbs u16 (0x3fe..0x408)
+        int64_t max_lv;  // 5 for blades (0..4 Chaos Lv1..5, 5 Athena), 2 for magics/Artemis (Lv1..3)
+    };
+    static const SlotSpec kSpecs[] = {
+        {"lightning",   "poseidon", 0x40c, 0x3fe, 2},
+        {"medusa",      nullptr,    0x40d, 0x400, 2},
+        {"thunderbolt", "zeus",     0x40e, 0x402, 2},
+        {"raise_dead",  "hades",    0x40f, 0x404, 2},
+        {"berserk",     "artemis",  0x410, 0x406, 2},
+        {"blades",      nullptr,    0x411, 0x408, 5},
+    };
+
+    bool present[6] = {};
+    u8 target[6] = {};
+    bool any = false;
+    bool clamped = false;
+    for (size_t i = 0; i < 6; ++i) {
+        const bool has_k = in.has(kSpecs[i].key);
+        const bool has_a = kSpecs[i].alias && in.has(kSpecs[i].alias);
+        if (has_k && has_a) {
+            out.fail(std::string("specify only one of ") + kSpecs[i].key + " or " + kSpecs[i].alias);
+            return;
+        }
+        if (!has_k && !has_a) continue;
+        const char* used = has_k ? kSpecs[i].key : kSpecs[i].alias;
+        const int64_t raw = in.i64(used, INT64_MIN);
+        if (raw == INT64_MIN) {
+            out.fail(std::string(used) + " must be an integer");
+            return;
+        }
+        int64_t v = raw;
+        if (v < 0) {
+            v = 0;
+            clamped = true;
+        } else if (v > kSpecs[i].max_lv) {
+            v = kSpecs[i].max_lv;
+            clamped = true;
+        }
+        present[i] = true;
+        target[i] = static_cast<u8>(v);
+        any = true;
+    }
+    if (!any) {
+        out.fail("hero_upgrade requires at least one of blades, lightning/poseidon, medusa, thunderbolt/zeus, "
+                 "raise_dead/hades, berserk/artemis");
+        return;
+    }
+
+    for (size_t i = 0; i < 6; ++i) {
+        if (!present[i]) continue;
+        *game::player_block_at(kSpecs[i].level_off) = target[i];
+        *reinterpret_cast<be<u16>*>(game::player_block_at(kSpecs[i].orb_off)) = 0u;
+    }
+    // Sync to Game object variables (+0x1d4..+0x200) so Power Up menu, move list, and player_items_frame agree.
+    game::player_hud_sync(h.ctl);
+    at<be<u32>>(h.ctl, 0x1b0) = 1u;
+    if (flow == 11) {
+        game::player_items_frame(h.ctl);
+    }
+
+    out.set_int("blades_level", *game::player_block_at(0x411));
+    std::string mlv = "{";
+    mlv += "\"lightning\":" + std::to_string(*game::player_block_at(0x40c));
+    mlv += ",\"medusa\":" + std::to_string(*game::player_block_at(0x40d));
+    mlv += ",\"thunderbolt\":" + std::to_string(*game::player_block_at(0x40e));
+    mlv += ",\"raise_dead\":" + std::to_string(*game::player_block_at(0x40f));
+    mlv += ",\"berserk\":" + std::to_string(*game::player_block_at(0x410));
+    mlv += "}";
+    out.set_raw("magic_levels", mlv);
+    out.set_bool("clamped", clamped);
 }
 
 // 8. creatures {filter?, include_dead?, alive_only?, limit?}
@@ -1625,7 +1740,10 @@ void register_game_commands() {
     add_command("give_orbs", Where::kGameThread, cmd_give_orbs,
                 "add {amount} red orbs to the hero (clamped to 0..60000)");
     add_command("give_item", Where::kGameThread, cmd_give_item,
-                "grant {item} (name or stat id 3..7,9,10,11,14) with optional {count=1}");
+                "grant {item} (name or stat id 3..7,9,10,11,14) with optional {count=1, quiet=false}");
+    add_command("hero_upgrade", Where::kGameThread, cmd_hero_upgrade,
+                "set 0-based upgrade levels: {blades(0..5), lightning|poseidon, medusa, thunderbolt|zeus, "
+                "raise_dead|hades, berserk|artemis (0..2)}");
     add_command("creatures", Where::kGameThread, cmd_creatures,
                 "list AI enemies matching optional {filter, include_dead=false, limit=100}");
     add_command("instances", Where::kGameThread, cmd_instances,

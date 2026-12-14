@@ -6,6 +6,7 @@
 #include "platform/crash_report.h"
 #include "platform/exit_trace.h"
 #include "platform/harness/harness.h"
+#include "platform/window.h"
 
 #include <windows.h>
 
@@ -63,7 +64,9 @@ void fatal(const char* fmt, ...) {
     va_end(ap);
     log("FATAL: %s\n", buf);
     std::fprintf(stderr, "FATAL: %s\n", buf);
-    if (!std::getenv("GOWC_HEADLESS")) MessageBoxA(nullptr, buf, "God of War Collection - fatal error", MB_ICONERROR);
+    // (no box headless, nor in an off-screen harness run: PC harness GOWC_OFFSCREEN, see window::offscreen())
+    if (!std::getenv("GOWC_HEADLESS") && !platform::window::offscreen())
+        MessageBoxA(nullptr, buf, "God of War Collection - fatal error", MB_ICONERROR);
     ExitProcess(1);
 }
 

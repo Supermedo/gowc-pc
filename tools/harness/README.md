@@ -9,10 +9,10 @@ For usage, setup, cookbook recipes, and full command/variable references, see [d
 | Path | Purpose |
 |---|---|
 | `gowc-harness` | Executable CLI entry point (`gowc_harness.cli:main`) |
-| `gowc-harness.cmd` | Windows batch wrapper for `gowc-harness` (untested) |
+| `gowc-harness.cmd` | Windows batch wrapper for `gowc-harness` |
 | `gowc-harness-mcp` | Executable MCP stdio server entry point (`gowc_harness.mcp_server:main`), wired in repo-root `.mcp.json` |
-| `gowc-harness-mcp.cmd` | Windows batch wrapper for `gowc-harness-mcp` (untested) |
-| `env_catalog.json` | Machine-readable catalog of all 173 `GOWC_*` environment variables (human doc: [docs/HARNESS_ENV.md](../../docs/HARNESS_ENV.md)) |
+| `gowc-harness-mcp.cmd` | Windows batch wrapper for `gowc-harness-mcp` |
+| `env_catalog.json` | Machine-readable catalog of all 174 `GOWC_*` environment variables (human doc: [docs/HARNESS_ENV.md](../../docs/HARNESS_ENV.md)) |
 | `harness.local.json` *(optional, untracked)* | Local override for the PS3 game copy path: `{"disc": "/path/to/BCUS98229"}` |
 | `build/build.sh` | Cross-compiles `gow1`, `gow2`, `gamesel` on Linux inside podman (`build/harness/cmake/`) |
 | `build/Containerfile` | `gowc-harness-builder` image definition (`llvm-mingw` UCRT + static `zlib`) |

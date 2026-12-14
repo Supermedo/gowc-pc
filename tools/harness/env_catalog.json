@@ -2022,6 +2022,29 @@
     ]
   },
   {
+    "name": "GOWC_OFFSCREEN",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "harness",
+    "value": "1 (or non-zero; 0 off)",
+    "description": "Only with GOWC_HARNESS: shows the game window right of every monitor, without a taskbar button or Alt+Tab entry (WS_EX_TOOLWINDOW) and never active (WS_EX_NOACTIVATE), so a test run on a Windows desktop is never seen, never takes the focus and gets no keyboard input, while Direct3D 12 still presents and screenshots work. Moves (fullscreen, window sizes) stay off-screen and any size up to 16384 is allowed; message boxes are skipped as with GOWC_HEADLESS. gowc-harness launch sets it on Windows hosts unless --visible or --headless. Without GOWC_HARNESS it does nothing.",
+    "where": [
+      "src/platform/window.cpp",
+      "src/platform/arena.cpp",
+      "src/sdk/msgdialog.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HARNESS",
+      "GOWC_NOACTIVATE",
+      "GOWC_HEADLESS",
+      "GOWC_SCRIPT_ONLY"
+    ]
+  },
+  {
     "name": "GOWC_OTHER_MONITOR",
     "games": [
       "gow1",

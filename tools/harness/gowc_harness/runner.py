@@ -8,6 +8,10 @@ Public API:
            fps=DEFAULT_FPS, audio=False) -> dict
     stop(port=28771, force=False) -> bool
     running(port=28771) -> dict | None
+    find_windows_toolchain(env=None) -> dict   (the MSYS2 CLANG64 tools a Windows build uses)
+
+Linux hosts build in a podman container and run the games under Proton inside headless gamescope. Windows hosts
+build with MSYS2 CLANG64 (clang++, cmake, ninja) and run the exe directly, in an off-screen window (GOWC_OFFSCREEN).
 
 Python 3.9+, standard library only.
 """
@@ -51,7 +55,8 @@ LOCAL_CONFIG_PATH = HARNESS_DIR / "harness.local.json"
 BUILD_SCRIPT_PATH = HARNESS_DIR / "build" / "build.sh"
 
 DEFAULT_PORT = 28771
-# Off-screen gamescope output and seeded game window size (launch(size=...) overrides both).
+# Off-screen output (gamescope on Linux, the off-screen window on Windows) and seeded game window size
+# (launch(size=...) overrides both).
 DEFAULT_SIZE = (1280, 720)
 DEFAULT_SETTINGS_INI = (
     "; God of War Collection PC settings\r\n"
@@ -130,10 +135,14 @@ def _xdg_data_home(env: Mapping[str, str] | None = None) -> Path:
     return Path.home() / ".local" / "share"
 
 
+# The gowc.ini of a Windows developer's own build (README: the exes and the game copy choice live in build/).
+DEV_GOWC_INI_PATH = REPO_ROOT / "build" / "gowc.ini"
+
+
 def _launcher_gowc_ini_path(env: Mapping[str, str] | None = None) -> Path:
     env_map = os.environ if env is None else env
     if _is_windows():
-        # Untested on Windows: check %LOCALAPPDATA% then %APPDATA% for installed launcher gowc.ini.
+        # %LOCALAPPDATA% then %APPDATA% for an installed launcher's gowc.ini.
         for var in ("LOCALAPPDATA", "APPDATA"):
             base = env_map.get(var, "").strip()
             if base:
@@ -165,8 +174,15 @@ def _parse_gowc_ini_disc(ini_path: Path) -> str | None:
         if key.strip().lower() == "disc":
             val = val.strip()
             if val:
-                return val
+                return _resolve_ini_disc(val, ini_path.parent)
     return None
+
+
+def _resolve_ini_disc(val: str, ini_dir: Path) -> str:
+    """A gowc.ini disc= path relative to the exe's folder ("disc=GOWC") made absolute; others are kept as written."""
+    if _WIN_DRIVE_PREFIX_RE.match(val) or val.startswith(("/", "\\")) or os.path.isabs(val):
+        return val
+    return str(ini_dir / val)
 
 
 def discover_disc(
@@ -174,15 +190,20 @@ def discover_disc(
     env: Mapping[str, str] | None = None,
     local_config: Path | None = None,
     launcher_ini: Path | None = None,
+    dev_ini: Path | None = None,
 ) -> str:
     """Discover the player's PS3 game copy path in strict priority order:
     1. $GOWC_HARNESS_DISC
     2. tools/harness/harness.local.json {"disc": "..."}
-    3. Installed launcher's ~/.local/share/gowc-pc/game/gowc.ini (disc=...)
+    3. Windows hosts only: build/gowc.ini, the disc= the developer's own build (README) keeps
+    4. Installed launcher's ~/.local/share/gowc-pc/game/gowc.ini (disc=...); on Windows %LOCALAPPDATA%\\gowc-pc
+    All of them are only read.
     """
     env_map = os.environ if env is None else env
     cfg_path = LOCAL_CONFIG_PATH if local_config is None else local_config
     ini_path = _launcher_gowc_ini_path(env_map) if launcher_ini is None else launcher_ini
+    if dev_ini is None and _is_windows():
+        dev_ini = DEV_GOWC_INI_PATH
 
     from_env = env_map.get("GOWC_HARNESS_DISC", "").strip()
     if from_env:
@@ -198,15 +219,23 @@ def discover_disc(
             if isinstance(disc_val, str) and disc_val.strip():
                 return disc_val.strip()
 
+    if dev_ini is not None:
+        from_dev = _parse_gowc_ini_disc(dev_ini)
+        if from_dev:
+            return from_dev
+
     from_ini = _parse_gowc_ini_disc(ini_path)
     if from_ini:
         return from_ini
 
+    ini_hint = f"  3. A disc=... entry in {ini_path}"
+    if dev_ini is not None:
+        ini_hint = f"  3. A disc=... entry in {dev_ini} (your own build's) or {ini_path}"
     raise RuntimeError(
         "Could not locate a God of War Collection PS3 game copy. Configure one via:\n"
         "  1. Environment variable GOWC_HARNESS_DISC=/path/to/BCUS98229\n"
         f"  2. {cfg_path} containing {{\"disc\": \"/path/to/BCUS98229\"}}\n"
-        f"  3. A disc=... entry in {ini_path}"
+        f"{ini_hint}"
     )
 
 
@@ -549,8 +578,9 @@ def parse_size(value: Any) -> tuple[int, int]:
 def window_size_for(size: tuple[int, int] | None, visible: bool) -> tuple[int, int] | None:
     """The window size a launch writes into the run dir's settings.ini (None: leave it as it is).
 
-    Off-screen the game window must match the gamescope output, so a plain launch after a --size one goes back to
-    the default size; a visible window keeps whatever settings.ini says unless a size is given."""
+    Off-screen the game window must match the gamescope output (Linux; on Windows it is the picture size), so a
+    plain launch after a --size one goes back to the default size; a visible window keeps whatever settings.ini
+    says unless a size is given."""
     if size is not None:
         return size
     return None if visible else DEFAULT_SIZE
@@ -653,9 +683,22 @@ def _remove_state(port: int) -> None:
         pass
 
 
+# Windows process access rights and codes (winnt.h / winbase.h)
+_PROCESS_TERMINATE = 0x0001
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+_SYNCHRONIZE = 0x00100000
+_STILL_ACTIVE = 259
+
+
 def _win_kernel32():
-    """Return kernel32 WinDLL with explicit 64-bit-safe argtypes/restype (untested on Windows)."""
+    """Return kernel32 WinDLL with explicit 64-bit-safe argtypes/restype."""
     import ctypes
+
+    if not hasattr(ctypes, "WinDLL"):
+        raise RuntimeError(
+            f"This Python (sys.platform={sys.platform!r}) has no Windows API: run the harness with a native Windows "
+            "Python (python.org, or MSYS2 CLANG64's mingw-w64-clang-x86_64-python), not MSYS's /usr/bin/python."
+        )
     from ctypes import wintypes
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -671,9 +714,58 @@ def _win_kernel32():
         ctypes.POINTER(wintypes.FILETIME),
     ]
     kernel32.GetProcessTimes.restype = wintypes.BOOL
+    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.TerminateProcess.restype = wintypes.BOOL
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
     return kernel32
+
+
+def _win_live_creation_time(kernel32: Any, handle: Any) -> int | None:
+    """The creation time (FILETIME as an int) of the process behind handle, or None once it has exited."""
+    import ctypes
+    from ctypes import wintypes
+
+    code = wintypes.DWORD(0)
+    if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != _STILL_ACTIVE:
+        return None
+    creation = wintypes.FILETIME()
+    exit_t = wintypes.FILETIME()
+    kernel_t = wintypes.FILETIME()
+    user_t = wintypes.FILETIME()
+    if not kernel32.GetProcessTimes(
+        handle,
+        ctypes.byref(creation),
+        ctypes.byref(exit_t),
+        ctypes.byref(kernel_t),
+        ctypes.byref(user_t),
+    ):
+        return None
+    return (int(creation.dwHighDateTime) << 32) | int(creation.dwLowDateTime)
+
+
+def _win_terminate_verified(pid: int, expected_starttime: int, timeout: float = 5.0) -> bool:
+    """End pid only while it is still the process the harness started (same creation time).
+
+    One handle serves the check, the TerminateProcess and the wait, so a PID Windows has given to another process
+    in between is never touched. Returns True if the process was ended. Child processes are left alone."""
+    kernel32 = _win_kernel32()
+    handle = kernel32.OpenProcess(
+        _PROCESS_TERMINATE | _PROCESS_QUERY_LIMITED_INFORMATION | _SYNCHRONIZE, False, int(pid)
+    )
+    if not handle:
+        return False
+    try:
+        if _win_live_creation_time(kernel32, handle) != expected_starttime:
+            return False
+        if not kernel32.TerminateProcess(handle, 1):
+            return False
+        kernel32.WaitForSingleObject(handle, max(0, int(timeout * 1000)))
+        return True
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def _read_proc_stat(pid: int) -> tuple[str, int, int, int] | None:
@@ -705,35 +797,12 @@ def _get_proc_starttime(pid: int) -> int | None:
         return None
 
     if _is_windows():
-        # Untested on Windows.
-        import ctypes
-        from ctypes import wintypes
-
-        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        STILL_ACTIVE = 259
         kernel32 = _win_kernel32()
-        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
             return None
         try:
-            code = wintypes.DWORD(0)
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return None
-            if code.value != STILL_ACTIVE:
-                return None
-            creation = wintypes.FILETIME()
-            exit_t = wintypes.FILETIME()
-            kernel_t = wintypes.FILETIME()
-            user_t = wintypes.FILETIME()
-            if not kernel32.GetProcessTimes(
-                handle,
-                ctypes.byref(creation),
-                ctypes.byref(exit_t),
-                ctypes.byref(kernel_t),
-                ctypes.byref(user_t),
-            ):
-                return None
-            return (int(creation.dwHighDateTime) << 32) | int(creation.dwLowDateTime)
+            return _win_live_creation_time(kernel32, handle)
         finally:
             kernel32.CloseHandle(handle)
 
@@ -756,21 +825,18 @@ def _is_pid_alive(pid: int) -> bool:
         return True
 
     if _is_windows():
-        # Untested on Windows.
         import ctypes
         from ctypes import wintypes
 
-        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-        STILL_ACTIVE = 259
         kernel32 = _win_kernel32()
-        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
             return False
         try:
             code = wintypes.DWORD(0)
             if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
                 return False
-            return code.value == STILL_ACTIVE
+            return code.value == _STILL_ACTIVE
         finally:
             kernel32.CloseHandle(handle)
 
@@ -831,7 +897,7 @@ def _port_lock(port: int):
         fp = open(lock_path, "a+b")
         try:
             if _is_windows():
-                # Untested on Windows.
+                # msvcrt byte-range lock on the first byte (blocking up to 60 s, like flock on Linux)
                 import errno
                 import msvcrt
 
@@ -1290,6 +1356,315 @@ def _build_linux_launch_cmd(
     return inner_cmd, env, meta
 
 
+# ---------------------------------------------------------------- Windows host: the MSYS2 CLANG64 toolchain
+
+# The folder holding clang++.exe (C:\msys64\clang64\bin), the clang64 folder, or the MSYS2 root (C:\msys64).
+WINDOWS_TOOLCHAIN_VAR = "GOWC_HARNESS_TOOLCHAIN"
+# What a Windows build needs (README: Building) and the MSYS2 CLANG64 package each comes from.
+_WINDOWS_TOOL_PACKAGES = {
+    "clang++": "mingw-w64-clang-x86_64-clang",
+    "cmake": "mingw-w64-clang-x86_64-cmake",
+    "ninja": "mingw-w64-clang-x86_64-ninja",
+    "zlib": "mingw-w64-clang-x86_64-zlib",
+}
+_MSYS2_INSTALL_HINT = (
+    "Install MSYS2 (https://www.msys2.org/) and, in its CLANG64 shell, run: pacman -S "
+    + " ".join(_WINDOWS_TOOL_PACKAGES.values())
+    + f". If MSYS2 lives somewhere else, set {WINDOWS_TOOLCHAIN_VAR} to the folder holding clang++.exe "
+    "(e.g. C:\\msys64\\clang64\\bin)."
+)
+
+
+def _msys2_roots(env: Mapping[str, str]) -> list[str]:
+    """Where MSYS2 is usually installed: the installer's C:\\msys64, Chocolatey's C:\\tools\\msys64, Scoop's."""
+    roots = ["C:\\msys64"]
+    drive = env.get("SystemDrive", env.get("SYSTEMDRIVE", "")).strip()
+    if drive and drive.upper() != "C:":
+        roots.append(drive + "\\msys64")
+    roots.append("C:\\tools\\msys64")
+    profile = env.get("USERPROFILE", "").strip()
+    if profile:
+        roots.append(os.path.join(profile, "scoop", "apps", "msys2", "current"))
+    return roots
+
+
+def _exe_in(folder: str, name: str) -> str | None:
+    for cand in (name + ".exe", name):
+        path = os.path.join(folder, cand)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _clang_target(clang: str) -> str | None:
+    """The target triple a clang++ builds for (clang++ -dumpmachine), or None when it does not run."""
+    try:
+        res = subprocess.run(
+            [clang, "-dumpmachine"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    return res.stdout.decode("utf-8", errors="replace").strip() or None
+
+
+def _is_mingw_target(target: str | None) -> bool:
+    low = (target or "").lower()
+    return "windows-gnu" in low or "mingw" in low
+
+
+def _find_zlib(bin_dir: str) -> str | None:
+    """libz.a beside a toolchain's bin folder (MSYS2: clang64/lib; llvm-mingw: <triple>/lib)."""
+    prefix = os.path.dirname(os.path.normpath(bin_dir))
+    for rel in (("lib",), ("x86_64-w64-mingw32", "lib")):
+        for name in ("libz.a", "libz.dll.a"):
+            path = os.path.join(prefix, *rel, name)
+            if os.path.isfile(path):
+                return path
+    return None
+
+
+def find_windows_toolchain(env: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Find the MSYS2 CLANG64 toolchain a Windows build uses: clang++, cmake, ninja and zlib (windres optional).
+
+    Looks, in order, in ${GOWC_HARNESS_TOOLCHAIN} (and nowhere else when it is set), at the clang++ on PATH when
+    it builds for MinGW (x86_64-w64-windows-gnu; an MSVC-target LLVM clang++ is skipped), then in the usual
+    MSYS2 installs (C:\\msys64, C:\\tools\\msys64, Scoop). cmake and ninja come from the same folder, else PATH.
+
+    Returns {"ok": bool, "source": "GOWC_HARNESS_TOOLCHAIN" | "PATH" | "msys2" | None, "bin_dir": str | None,
+    "tools": {"clang++", "cmake", "ninja", "windres", "zlib": path or None}, "target": triple or None,
+    "missing": [names], "searched": [folders], "notes": [str], "error": str or None (what to install or set)}.
+    Only looks at files; runs nothing but clang++ -dumpmachine. Works on any host (tests, gowc-harness doctor).
+    """
+    env_map = os.environ if env is None else env
+    path_var = env_map.get("PATH", env_map.get("Path", ""))
+    searched: list[str] = []
+    notes: list[str] = []
+
+    def _which(name: str) -> str | None:
+        return shutil.which(name, path=path_var) if path_var else None
+
+    def _found(source: str, bin_dir: str, clang: str, target: str | None) -> dict[str, Any]:
+        tools: dict[str, str | None] = {
+            "clang++": clang,
+            "cmake": _exe_in(bin_dir, "cmake") or _which("cmake"),
+            "ninja": _exe_in(bin_dir, "ninja") or _which("ninja"),
+            "windres": _exe_in(bin_dir, "windres") or _exe_in(bin_dir, "llvm-windres"),
+            "zlib": _find_zlib(bin_dir),
+        }
+        missing = [name for name in _WINDOWS_TOOL_PACKAGES if not tools.get(name)]
+        error = None
+        if target is None:
+            notes.append(f"{clang} -dumpmachine did not answer; assuming it builds for MinGW")
+        elif not _is_mingw_target(target):
+            error = (
+                f"{clang} builds for {target}, not MinGW (x86_64-w64-windows-gnu): use MSYS2 CLANG64's clang++. "
+                + _MSYS2_INSTALL_HINT
+            )
+        if missing and error is None:
+            pkgs = " ".join(_WINDOWS_TOOL_PACKAGES[m] for m in missing)
+            error = (
+                f"Found clang++ in {bin_dir}, but not {', '.join(missing)}. "
+                f"In the MSYS2 CLANG64 shell, run: pacman -S {pkgs}"
+            )
+        return {
+            "ok": error is None,
+            "source": source,
+            "bin_dir": bin_dir,
+            "tools": tools,
+            "target": target,
+            "missing": missing,
+            "searched": searched,
+            "notes": notes,
+            "error": error,
+        }
+
+    override = env_map.get(WINDOWS_TOOLCHAIN_VAR, "").strip()
+    if override:
+        base = os.path.expanduser(override)
+        for cand in (base, os.path.join(base, "bin"), os.path.join(base, "clang64", "bin")):
+            searched.append(cand)
+            clang = _exe_in(cand, "clang++")
+            if clang:
+                return _found(WINDOWS_TOOLCHAIN_VAR, cand, clang, _clang_target(clang))
+        return {
+            "ok": False,
+            "source": None,
+            "bin_dir": None,
+            "tools": {name: None for name in (*_WINDOWS_TOOL_PACKAGES, "windres")},
+            "target": None,
+            "missing": list(_WINDOWS_TOOL_PACKAGES),
+            "searched": searched,
+            "notes": notes,
+            "error": f"{WINDOWS_TOOLCHAIN_VAR}={override} has no clang++.exe (looked in {', '.join(searched)}). "
+            + _MSYS2_INSTALL_HINT,
+        }
+
+    on_path = _which("clang++")
+    if on_path:
+        searched.append(os.path.dirname(on_path))
+        target = _clang_target(on_path)
+        if target is None or _is_mingw_target(target):
+            return _found("PATH", os.path.dirname(on_path), on_path, target)
+        notes.append(f"skipped {on_path} on PATH: it builds for {target}, not MinGW")
+
+    for root in _msys2_roots(env_map):
+        cand = os.path.join(root, "clang64", "bin")
+        searched.append(cand)
+        clang = _exe_in(cand, "clang++")
+        if clang:
+            return _found("msys2", cand, clang, _clang_target(clang))
+
+    return {
+        "ok": False,
+        "source": None,
+        "bin_dir": None,
+        "tools": {name: None for name in (*_WINDOWS_TOOL_PACKAGES, "windres")},
+        "target": None,
+        "missing": list(_WINDOWS_TOOL_PACKAGES),
+        "searched": searched,
+        "notes": notes,
+        "error": "No MSYS2 CLANG64 clang++ found (looked on PATH and in " + ", ".join(searched) + "). "
+        + _MSYS2_INSTALL_HINT,
+    }
+
+
+def _cmake_path(path: str) -> str:
+    """A path for a CMake -D value: forward slashes (CMake reads backslashes as escapes in places)."""
+    return path.replace("\\", "/")
+
+
+def _cmake_cache_value(cache: Path, key: str) -> str | None:
+    try:
+        text = cache.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith(key + ":"):
+            return line.split("=", 1)[1].strip() if "=" in line else None
+    return None
+
+
+def _same_dir(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.normpath(a.replace("/", os.sep))) == os.path.normcase(
+        os.path.normpath(b.replace("/", os.sep))
+    )
+
+
+def windows_build_commands(
+    toolchain: Mapping[str, Any],
+    targets: Iterable[str],
+    jobs: int | None = None,
+    verbose: bool = False,
+    build_type: str = "RelWithDebInfo",
+) -> tuple[list[str] | None, list[str], dict[str, str]]:
+    """The (configure or None, build, env) a Windows build runs for a found toolchain.
+
+    configure is None once build/harness/cmake/build.ninja exists. env puts the toolchain's bin folder first on
+    PATH, so CMake finds the RC compiler and zlib of the same MSYS2 CLANG64 install."""
+    tools = toolchain["tools"]
+    cmake = str(tools["cmake"])
+    env = dict(os.environ)
+    path_key = next((k for k in env if k.upper() == "PATH"), "PATH")
+    bin_dir = str(toolchain["bin_dir"])
+    env[path_key] = bin_dir + os.pathsep + env.get(path_key, "") if env.get(path_key) else bin_dir
+
+    configure: list[str] | None = None
+    if not (CMAKE_DIR / "build.ninja").is_file():
+        configure = [
+            cmake,
+            "-S",
+            str(REPO_ROOT),
+            "-B",
+            str(CMAKE_DIR),
+            "-G",
+            "Ninja",
+            f"-DCMAKE_CXX_COMPILER={_cmake_path(str(tools['clang++']))}",
+            f"-DCMAKE_MAKE_PROGRAM={_cmake_path(str(tools['ninja']))}",
+            f"-DCMAKE_BUILD_TYPE={build_type}",
+        ]
+        if tools.get("windres"):
+            configure.append(f"-DCMAKE_RC_COMPILER={_cmake_path(str(tools['windres']))}")
+
+    build_cmd = [cmake, "--build", str(CMAKE_DIR), "--target", *targets]
+    if jobs is not None:
+        build_cmd.extend(["-j", str(int(jobs))])
+    if verbose:
+        build_cmd.append("--verbose")
+    return configure, build_cmd, env
+
+
+def _windows_build(target_list: list[str], jobs: int | None, verbose: bool, out_target: Any) -> int:
+    toolchain = find_windows_toolchain()
+    if not toolchain["ok"]:
+        print(f"[gowc-harness] cannot build: {toolchain['error']}", file=sys.stderr)
+        return 2
+    # A tree configured elsewhere (the Linux podman build writes /src paths) cannot be reused: say so plainly.
+    home = _cmake_cache_value(CMAKE_DIR / "CMakeCache.txt", "CMAKE_HOME_DIRECTORY")
+    if home is not None and not _same_dir(home, str(REPO_ROOT)):
+        print(
+            f"[gowc-harness] cannot build: {CMAKE_DIR} was configured for the source folder {home} "
+            f"(not {REPO_ROOT}). Delete {CMAKE_DIR} and build again.",
+            file=sys.stderr,
+        )
+        return 2
+    CMAKE_DIR.mkdir(parents=True, exist_ok=True)
+    configure, build_cmd, env = windows_build_commands(toolchain, target_list, jobs=jobs, verbose=verbose)
+    print(f"[gowc-harness] Windows build with {toolchain['bin_dir']} ({toolchain['source']})", file=sys.stderr)
+    try:
+        if configure is not None:
+            cfg = subprocess.run(configure, cwd=str(REPO_ROOT), env=env, stdout=out_target, check=False)
+            if cfg.returncode != 0:
+                return int(cfg.returncode)
+        res = subprocess.run(build_cmd, cwd=str(REPO_ROOT), env=env, stdout=out_target, check=False)
+    except OSError as exc:
+        print(f"[gowc-harness] cannot run {build_cmd[0]}: {exc}", file=sys.stderr)
+        return 2
+    return int(res.returncode)
+
+
+# Windows: a console-subsystem game exe started without a console of its own (its output goes to the log file),
+# in its own process group so a Ctrl+C in the developer's terminal does not reach it (stop() ends it).
+_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_CREATE_NO_WINDOW = 0x08000000
+
+
+def windows_creationflags() -> int:
+    """The CreateProcess flags a Windows launch uses."""
+    return int(getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", _CREATE_NEW_PROCESS_GROUP)) | int(
+        getattr(subprocess, "CREATE_NO_WINDOW", _CREATE_NO_WINDOW)
+    )
+
+
+def _build_windows_launch_cmd(
+    *,
+    run_exe: Path,
+    headless: bool,
+    visible: bool,
+    game_env: Mapping[str, str],
+) -> tuple[list[str], dict[str, str], dict[str, Any]]:
+    """The exe is run directly. There is no gamescope on Windows: a rendered run that is not --visible gets
+    GOWC_OFFSCREEN=1 (the game's window is shown right of every monitor, without a taskbar button, never
+    active, so it takes no keyboard input; Direct3D 12 presents and screenshots work as usual).
+    GOWC_OFFSCREEN=0 passed with --env keeps the window where Windows puts it."""
+    env = dict(game_env)
+    meta: dict[str, Any] = {}
+    if headless:
+        meta["display"] = "none"
+    elif visible:
+        meta["display"] = "visible"
+    else:
+        env.setdefault("GOWC_OFFSCREEN", "1")
+        meta["display"] = "offscreen-window" if env["GOWC_OFFSCREEN"].strip() not in ("", "0") else "visible"
+    return [str(run_exe)], env, meta
+
+
 def _build_stdout_target() -> Any:
     """Redirect build subprocess stdout to stderr so fd 1 stays clean for CLI/MCP JSON streams."""
     try:
@@ -1311,30 +1686,7 @@ def build(
     out_target = _build_stdout_target()
 
     if _is_windows():
-        # Untested on Windows: runs cmake/ninja directly in the current MSYS2 CLANG64 environment.
-        CMAKE_DIR.mkdir(parents=True, exist_ok=True)
-        if not (CMAKE_DIR / "build.ninja").is_file():
-            cfg_cmd = [
-                "cmake",
-                "-S",
-                str(REPO_ROOT),
-                "-B",
-                str(CMAKE_DIR),
-                "-G",
-                "Ninja",
-                "-DCMAKE_CXX_COMPILER=clang++",
-            ]
-            cfg = subprocess.run(cfg_cmd, cwd=str(REPO_ROOT), stdout=out_target, check=False)
-            if cfg.returncode != 0:
-                return int(cfg.returncode)
-
-        build_cmd = ["cmake", "--build", str(CMAKE_DIR), "--target", *target_list]
-        if jobs is not None:
-            build_cmd.extend(["-j", str(int(jobs))])
-        if verbose:
-            build_cmd.append("--verbose")
-        res = subprocess.run(build_cmd, cwd=str(REPO_ROOT), stdout=out_target, check=False)
-        return int(res.returncode)
+        return _windows_build(target_list, jobs, verbose, out_target)
 
     cmd = [str(BUILD_SCRIPT_PATH)]
     if jobs is not None:
@@ -1410,8 +1762,9 @@ def launch(
 
     ``fps``: frames shown a second at most (default 30; 0 or None: the port's own 60 FPS pacing). Ignored when
     headless. ``audio``: play sound through the speakers (default False: GOWC_MUTE=1).
-    ``size`` ("WxH" or (w, h)) sets the off-screen gamescope output and the game's seeded
-    WindowWidth/WindowHeight; None: the 1280x720 output, and off-screen the window goes back to 1280x720 too.
+    ``size`` ("WxH" or (w, h)) sets the off-screen output (gamescope on Linux, the off-screen window on
+    Windows) and the game's seeded WindowWidth/WindowHeight; None: the 1280x720 output, and off-screen the window
+    goes back to 1280x720 too.
     """
     port = int(port)
     size = parse_size(size) if size is not None else None
@@ -1461,10 +1814,9 @@ def launch(
 
         extra_meta: dict[str, Any] = {}
         if _is_windows():
-            # Untested on Windows: launch the exe directly in a new process group.
-            cmd = [str(run_exe)]
-            launch_env = game_env
-            extra_meta["display"] = "none" if headless else "visible"
+            cmd, launch_env, extra_meta = _build_windows_launch_cmd(
+                run_exe=run_exe, headless=headless, visible=visible, game_env=game_env
+            )
         else:
             cmd, launch_env, extra_meta = _build_linux_launch_cmd(
                 run_exe=run_exe,
@@ -1490,8 +1842,7 @@ def launch(
                 "close_fds": True,
             }
             if _is_windows():
-                # Untested on Windows.
-                popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+                popen_kwargs["creationflags"] = windows_creationflags()
             else:
                 popen_kwargs["start_new_session"] = True
 
@@ -1631,22 +1982,9 @@ def _stop_unlocked(port: int, *, force: bool) -> bool:
 
     # 2. Terminate process group and harness-only Wine prefix processes.
     if _is_windows():
-        # Untested on Windows.
-        if _get_proc_starttime(pid) == expected_st:
-            args = ["taskkill", "/PID", str(pid), "/T"]
-            if force:
-                args.append("/F")
-            subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-            if not _wait_pid_exit(pid, 5.0, expected_starttime=expected_st):
-                if _get_proc_starttime(pid) == expected_st:
-                    subprocess.run(
-                        ["taskkill", "/PID", str(pid), "/T", "/F"],
-                        stdin=subprocess.DEVNULL,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        check=False,
-                    )
-                    _wait_pid_exit(pid, 2.0, expected_starttime=expected_st)
+        # TerminateProcess through a handle verified against the recorded creation time: only this process ends.
+        _win_terminate_verified(pid, expected_st, timeout=5.0)
+        _wait_pid_exit(pid, 2.0, expected_starttime=expected_st)
     else:
         sig = signal.SIGKILL if force else signal.SIGTERM
         _signal_verified_process(pid, pgid, expected_st, sig)

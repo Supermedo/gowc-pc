@@ -185,12 +185,23 @@ class MockGame:
         paused: bool = False,
         exe_path: str | None = None,
         cwd: str | None = None,
+        tick_hz: float = 60.0,
+        mock_frame_ms: float | None = None,
     ) -> None:
         self.host: str = host
         self._requested_port: int = int(port)
         self.port: int = int(port)
         self.game: str = game
         self.headless: bool = bool(headless)
+        self._tick_hz: float = max(1.0, float(tick_hz))
+        self._mock_frame_ms: float | None = mock_frame_ms
+        self._mock_game_ms: float = 2.0
+        self._mock_rsx_ms: float | None = None
+        self._mock_gpu_ms: float | None = 1.0
+        self._mock_jitter_ms: float = 0.0
+        self._frame_stats_ring: deque[tuple[float, float, float, float | None]] = deque(maxlen=4096)
+        self._last_flip_t: float | None = None
+        self._mock_sample_seq: int = 0
 
         self._cwd: str = os.path.abspath(cwd or os.getcwd())
         self._exe: str = os.path.abspath(
@@ -250,6 +261,12 @@ class MockGame:
                 "env": "",
                 "help": "mute audio while the game is paused by the harness",
             },
+            "bench_spin_us": {
+                "name": "bench_spin_us",
+                "value": 0,
+                "env": "",
+                "help": "busy-wait microseconds per shown frame (0: off; benchmark regression self-test)",
+            },
         }
         if game != "gamesel":
             self._vars["god"] = {
@@ -275,6 +292,16 @@ class MockGame:
 
         # Game state (section 4)
         self._level: str = "Aegean01" if game == "gow1" else "Rhodes01"
+        self._zone: str = "" if game == "gow1" else "Rhod10"
+        self._flow_state: int = 11
+        self._flow_state_name: str = "playing"
+        self._controls_locked: bool = False
+        self._hero_ctl_locked: bool = False
+        self._info_popup: bool = False
+        self._movie_playing: bool = False
+        self._level_queue_count: int = 0
+        self._level_queue_cmd: int = 0
+        self._black_shots_left: int = 0
         self._hero_present: bool = True
         self._hero_pos: list[float] = [0.0, 0.0, 0.0]
         self._hero_health: float = 100.0
@@ -283,6 +310,36 @@ class MockGame:
         self._hero_magic_max: float = 100.0
         self._hero_rage: float = 0.0
         self._red_orbs: int = 500
+        self._gorgon_eyes: int = 0
+        self._phoenix_feathers: int = 0
+        self._muse_keys: int = 0
+        self._health_level: int = 0 if game == "gow1" else 4
+        self._magic_level: int = 1 if game == "gow1" else 5
+        self._bar3_level: int = 0
+        self._blades_level: int = 0 if game == "gow1" else 5
+        self._items_owned: int = 0 if game == "gow1" else 1
+        self._magic_levels: dict[str, int] = {
+            "lightning": 0,
+            "medusa": 0,
+            "thunderbolt": 0,
+            "raise_dead": 0,
+            "berserk": 0,
+        }
+        self._hero_levels2: dict[str, int] = {
+            "health": 4,
+            "magic": 5,
+            "bar3": 0,
+            "blades": 5,
+            "poseidon": 2,
+            "cronos": 0,
+            "typhon": 0,
+            "atlas": 0,
+            "medusa": 0,
+            "spear": 0,
+            "hammer": 0,
+            "olympus": 0,
+        }
+        self._global_vars: dict[str, Any] = {}
 
         # Networking threads & sockets
         self._server_sock: socket.socket | None = None
@@ -300,6 +357,7 @@ class MockGame:
             "help": ("any", "list available commands", self._cmd_help),
             "info": ("any", "process and protocol information", self._cmd_info),
             "status": ("any", "current tick, frame, pause, and window state", self._cmd_status),
+            "frame_stats": ("any", "per-frame timing stats and hitches", self._cmd_frame_stats),
             "pause": ("any", "pause and park the game thread", self._cmd_pause),
             "resume": ("any", "resume a paused game", self._cmd_resume),
             "step": ("any", "advance N ticks while paused", self._cmd_step),
@@ -342,6 +400,37 @@ class MockGame:
                 "set hero health, magic, red orbs, or rage",
                 self._cmd_hero_set,
             )
+            self._commands["hero_upgrade"] = (
+                "game",
+                "set 0-based weapon and magic upgrade levels",
+                self._cmd_hero_upgrade,
+            )
+            self._commands["level_load"] = (
+                "game",
+                "load level by name",
+                self._cmd_level_load,
+            )
+            self._commands["script_var_set"] = (
+                "game",
+                "set a GlobalData or table script variable",
+                self._cmd_script_var_set,
+            )
+            self._commands["snapshot_save"] = (
+                "game",
+                "save a full save-image snapshot",
+                self._cmd_snapshot_save,
+            )
+            self._commands["snapshot_load"] = (
+                "game",
+                "load a full save-image snapshot",
+                self._cmd_snapshot_load,
+            )
+            if game == "gow1":
+                self._commands["give_item"] = (
+                    "game",
+                    "grant an item/stat to the hero",
+                    self._cmd_give_item,
+                )
 
     # ------------------------------------------------------------ lifecycle
 
@@ -439,8 +528,30 @@ class MockGame:
 
     # ------------------------------------------------------------ threads
 
+    def set_mock_timings(
+        self,
+        *,
+        frame_ms: float | None = None,
+        game_ms: float | None = None,
+        rsx_ms: float | None = None,
+        gpu_ms: float | None = None,
+        jitter_ms: float | None = None,
+    ) -> None:
+        """Configure deterministic synthetic per-frame timings for benchmark tests."""
+        with self._lock:
+            if frame_ms is not None:
+                self._mock_frame_ms = float(frame_ms)
+            if game_ms is not None:
+                self._mock_game_ms = float(game_ms)
+            if rsx_ms is not None:
+                self._mock_rsx_ms = float(rsx_ms)
+            if gpu_ms is not None:
+                self._mock_gpu_ms = float(gpu_ms)
+            if jitter_ms is not None:
+                self._mock_jitter_ms = float(jitter_ms)
+
     def _ticker_loop(self) -> None:
-        tick_interval = 1.0 / 60.0
+        tick_interval = 1.0 / self._tick_hz
         next_tick_at = time.monotonic() + tick_interval
         while not self._stop_event.is_set():
             with self._cond:
@@ -483,6 +594,27 @@ class MockGame:
         cutoff = now - 1.0
         while self._frame_times and self._frame_times[0] < cutoff:
             self._frame_times.popleft()
+
+        spin_ms = max(0.0, float(self._vars["bench_spin_us"]["value"]) / 1000.0)
+        if self._last_flip_t is not None:
+            if self._mock_frame_ms is not None:
+                # Deterministic sawtooth jitter in [-jitter_ms, +jitter_ms] when configured
+                j = 0.0
+                if self._mock_jitter_ms > 0.0:
+                    phase = ((self._mock_sample_seq % 5) - 2) / 2.0
+                    j = phase * self._mock_jitter_ms
+                self._mock_sample_seq += 1
+                f_ms = max(0.1, self._mock_frame_ms + j + spin_ms)
+                g_ms = min(f_ms, max(0.0, self._mock_game_ms))
+                r_ms = (self._mock_rsx_ms if self._mock_rsx_ms is not None else self._mock_frame_ms) + spin_ms
+                gpu_ms = None if self.headless else self._mock_gpu_ms
+            else:
+                f_ms = max(0.1, (now - self._last_flip_t) * 1000.0 + spin_ms)
+                g_ms = min(f_ms, self._mock_game_ms)
+                r_ms = f_ms
+                gpu_ms = None if self.headless else self._mock_gpu_ms
+            self._frame_stats_ring.append((f_ms, g_ms, r_ms, gpu_ms))
+        self._last_flip_t = now
 
     def _accept_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -696,6 +828,51 @@ class MockGame:
             "focused": bool(self._focused),
         }
 
+    def _cmd_frame_stats(self, req: dict[str, Any]) -> dict[str, Any]:
+        from . import benchmark as _benchmark
+
+        reset = _parse_bool(req.get("reset", False), "reset")
+        req_frames = _parse_int(req.get("frames", 0), "frames")
+        if req_frames < 0:
+            raise _CommandError("frames must be non-negative")
+        hitch_ms = _parse_float(req.get("hitch_ms", 33.333), "hitch_ms")
+        if not math.isfinite(hitch_ms) or hitch_ms <= 0.0:
+            raise _CommandError("hitch_ms must be a positive number")
+
+        with self._lock:
+            if reset:
+                self._frame_stats_ring.clear()
+                self._last_flip_t = None
+                return {
+                    "reset": True,
+                    "frame": self._frame,
+                    "ring_capacity": self._frame_stats_ring.maxlen,
+                    "count": 0,
+                }
+            samples = list(self._frame_stats_ring)
+            cur_frame = self._frame
+
+        if req_frames > 0 and req_frames < len(samples):
+            samples = samples[-req_frames:]
+        frame_vals = [s[0] for s in samples]
+        game_vals = [s[1] for s in samples]
+        rsx_vals = [s[2] for s in samples]
+        gpu_vals = [s[3] for s in samples if s[3] is not None]
+        hitches = sum(1 for v in frame_vals if v > hitch_ms)
+        mean_fps = (1000.0 * len(frame_vals) / sum(frame_vals)) if frame_vals and sum(frame_vals) > 1e-6 else 0.0
+        return {
+            "frame": cur_frame,
+            "ring_capacity": 4096,
+            "count": len(frame_vals),
+            "hitch_ms": hitch_ms,
+            "hitches": hitches,
+            "fps": round(mean_fps, 4),
+            "frame_ms": _benchmark.summarize_values(frame_vals),
+            "game_ms": _benchmark.summarize_values(game_vals),
+            "rsx_ms": _benchmark.summarize_values(rsx_vals),
+            "gpu_ms": _benchmark.summarize_values(gpu_vals),
+        }
+
     def _cmd_status(self, _req: dict[str, Any]) -> dict[str, Any]:
         now = time.monotonic()
         with self._lock:
@@ -881,7 +1058,19 @@ class MockGame:
         if parent:
             os.makedirs(parent, exist_ok=True)
 
-        bmp = _make_bmp_32(_SHOT_WIDTH, _SHOT_HEIGHT, frame)
+        with self._lock:
+            is_black = self._black_shots_left > 0
+            if is_black:
+                self._black_shots_left -= 1
+        if is_black:
+            pixel_size = _SHOT_WIDTH * _SHOT_HEIGHT * 4
+            file_header = struct.pack("<2sIHHI", b"BM", 54 + pixel_size, 0, 0, 54)
+            info_header = struct.pack(
+                "<IiiHHIIiiII", 40, _SHOT_WIDTH, _SHOT_HEIGHT, 1, 32, 0, pixel_size, 2835, 2835, 0, 0
+            )
+            bmp = file_header + info_header + (b"\x00\x00\x00\xff" * (_SHOT_WIDTH * _SHOT_HEIGHT))
+        else:
+            bmp = _make_bmp_32(_SHOT_WIDTH, _SHOT_HEIGHT, frame)
         try:
             with open(abs_host, "wb") as fh:
                 fh.write(bmp)
@@ -1508,9 +1697,33 @@ class MockGame:
 
     def _cmd_game_state(self, _req: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
-            return {
+            ready = (
+                self._flow_state_name == "playing"
+                and self._hero_present
+                and not self._movie_playing
+                and self._level_queue_count == 0
+                and self._level_queue_cmd == 0
+            )
+            playable = (
+                ready
+                and self._hero_health >= 1.0
+                and not self._controls_locked
+                and not self._hero_ctl_locked
+                and not self._info_popup
+            )
+            out: dict[str, Any] = {
                 "game": self.game,
                 "level": self._level,
+                "flow_state": self._flow_state,
+                "flow_state_name": self._flow_state_name,
+                "controls_locked": self._controls_locked,
+                "hero_ctl_locked": self._hero_ctl_locked,
+                "info_popup": self._info_popup,
+                "movie_playing": self._movie_playing,
+                "level_queue_count": self._level_queue_count,
+                "level_queue_cmd": self._level_queue_cmd,
+                "ready": ready,
+                "playable": playable,
                 "hero_present": self._hero_present,
                 "hero_pos": list(self._hero_pos),
                 "hero_health": self._hero_health,
@@ -1519,7 +1732,22 @@ class MockGame:
                 "hero_magic_max": self._hero_magic_max,
                 "hero_rage": self._hero_rage,
                 "red_orbs": self._red_orbs,
+                "gorgon_eyes": self._gorgon_eyes,
+                "phoenix_feathers": self._phoenix_feathers,
             }
+            if self.game == "gow1":
+                out["health_level"] = self._health_level
+                out["magic_level"] = self._magic_level
+                out["blades_level"] = self._blades_level
+                out["magic_levels"] = dict(self._magic_levels)
+                out["items_owned"] = f"0x{self._items_owned:08x}"
+                out["muse_keys"] = self._muse_keys
+            else:
+                out["zone"] = self._zone
+                out["level_command"] = self._level_queue_cmd
+                out["hero_items"] = f"0x{self._items_owned:08x}"
+                out["hero_levels"] = dict(self._hero_levels2)
+            return out
 
     def _cmd_hero_warp(self, req: dict[str, Any]) -> dict[str, Any]:
         for axis in ("x", "y", "z"):
@@ -1545,6 +1773,25 @@ class MockGame:
         with self._lock:
             if not self._hero_present:
                 raise _CommandError("no hero present")
+            if self.game == "gow2" and req.get("fill_all"):
+                self._items_owned = 0xFFFFFFFF
+                self._hero_health_max = 200.0
+                self._hero_health = 200.0
+                self._hero_magic_max = 200.0
+                self._hero_magic = 200.0
+                self._gorgon_eyes = max(1, self._gorgon_eyes)
+                self._phoenix_feathers = max(1, self._phoenix_feathers)
+                self._blades_level = 4
+                self._hero_levels2.update({
+                    "health": 4, "magic": 5, "bar3": 1, "blades": 4,
+                    "poseidon": 2, "cronos": 2, "typhon": 2, "atlas": 2,
+                    "medusa": 2, "spear": 2, "hammer": 2, "olympus": 2,
+                })
+                updated = True
+            if self.game == "gow2" and "items_or" in req and req["items_or"] is not None:
+                mask = _parse_int(req["items_or"], "items_or")
+                self._items_owned |= mask & 0xFFFFFFFF
+                updated = True
             if "health" in req and req["health"] is not None:
                 hp = _parse_float(req["health"], "health")
                 if not math.isfinite(hp):
@@ -1571,13 +1818,326 @@ class MockGame:
                 raise _CommandError(
                     "hero_set requires at least one of health, magic, red_orbs, rage"
                 )
-            return {
+            rep: dict[str, Any] = {
                 "hero_health": self._hero_health,
                 "hero_health_max": self._hero_health_max,
                 "hero_magic": self._hero_magic,
                 "hero_magic_max": self._hero_magic_max,
                 "red_orbs": self._red_orbs,
                 "hero_rage": self._hero_rage,
+            }
+            if self.game == "gow2":
+                rep["hero_items"] = f"0x{self._items_owned:08x}"
+            return rep
+
+    def _cmd_give_item(self, req: dict[str, Any]) -> dict[str, Any]:
+        if "item" not in req:
+            raise _CommandError("give_item requires item")
+        name_map = {
+            "lightning": 3, "poseidon": 3, "medusa": 4, "thunderbolt": 5, "zeus": 5,
+            "raise_dead": 6, "hades": 6, "berserk": 7, "artemis": 7, "trident": 9,
+            "gorgon_eye": 10, "health_orb": 10, "phoenix_feather": 11, "magic_orb": 11,
+            "muse_key": 14,
+        }
+        raw_item = req["item"]
+        if isinstance(raw_item, str) and raw_item.lower() in name_map:
+            stat = name_map[raw_item.lower()]
+        else:
+            stat = _parse_int(raw_item, "item")
+            if stat not in (3, 4, 5, 6, 7, 9, 10, 11, 14):
+                raise _CommandError(f"unknown item: {raw_item!r}")
+        count = _parse_int(req.get("count", 1), "count")
+        if count < 1 or count > 100:
+            raise _CommandError("count must be in 1..100")
+        quiet = bool(req.get("quiet", False))
+        hp_table = (100.0, 125.0, 150.0, 175.0, 200.0)
+        mp_table = (0.0, 100.0, 125.0, 150.0, 175.0, 200.0)
+        with self._lock:
+            if not self._hero_present:
+                raise _CommandError("no hero present")
+            self._items_owned |= 1 << (stat - 1)
+            if stat in (3, 4, 5, 6) and self._magic_level == 0:
+                self._magic_level = 1
+                self._hero_magic_max = mp_table[1]
+            elif stat == 10:
+                self._gorgon_eyes = min(18, self._gorgon_eyes + count)
+                self._health_level = min(4, self._gorgon_eyes // 6)
+                self._hero_health_max = hp_table[self._health_level]
+                self._hero_health = self._hero_health_max
+                if not quiet:
+                    self._info_popup = True
+                    self._controls_locked = True
+            elif stat == 11:
+                self._phoenix_feathers = min(18, self._phoenix_feathers + count)
+                base_mp = 1 if self._magic_level > 0 else 0
+                self._magic_level = min(5, base_mp + self._phoenix_feathers // 6)
+                self._hero_magic_max = mp_table[self._magic_level]
+                self._hero_magic = self._hero_magic_max
+                if not quiet:
+                    self._info_popup = True
+                    self._controls_locked = True
+            elif stat == 14:
+                self._muse_keys = min(2, self._muse_keys + count)
+            return {
+                "item": stat,
+                "level": 0,
+                "count": count,
+                "items_owned": f"0x{self._items_owned:08x}",
+            }
+
+    def _cmd_hero_upgrade(self, req: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            if self._movie_playing:
+                raise _CommandError("cannot run while a movie is playing")
+            if self._flow_state not in (11, 12, 13):
+                raise _CommandError(
+                    f"cannot upgrade hero while loading or outside gameplay (flow_state {self._flow_state})"
+                )
+            if not self._hero_present:
+                raise _CommandError("no hero present")
+
+            if self.game == "gow1":
+                specs = (
+                    ("lightning", "poseidon", 0, 2),
+                    ("medusa", None, 0, 2),
+                    ("thunderbolt", "zeus", 0, 2),
+                    ("raise_dead", "hades", 0, 2),
+                    ("berserk", "artemis", 0, 2),
+                    ("blades", None, 0, 5),
+                )
+            else:
+                specs = (
+                    ("blades", None, 0, 5),
+                    ("atlas", "earth", 0, 2),
+                    ("cronos", "electric", 0, 2),
+                    ("poseidon", "lightning", 2, 2),
+                    ("typhon", "wind", 0, 2),
+                    ("spear", "bone", 0, 2),
+                    ("hammer", None, 0, 2),
+                    ("medusa", "euryale", 0, 2),
+                    ("olympus", None, 0, 2),
+                )
+
+            parsed: dict[str, int] = {}
+            clamped = False
+            for key, alias, lo, hi in specs:
+                has_k = key in req and req[key] is not None
+                has_a = alias is not None and alias in req and req[alias] is not None
+                if has_k and has_a:
+                    raise _CommandError(f"specify only one of {key} or {alias}")
+                if not has_k and not has_a:
+                    continue
+                used = key if has_k else str(alias)
+                raw_v = _parse_int(req[used], used)
+                val = max(lo, min(hi, raw_v))
+                if val != raw_v:
+                    clamped = True
+                parsed[key] = val
+
+            if not parsed:
+                raise _CommandError("hero_upgrade requires at least one upgrade level")
+
+            if self.game == "gow1":
+                for k, v in parsed.items():
+                    if k == "blades":
+                        self._blades_level = v
+                    else:
+                        self._magic_levels[k] = v
+                return {
+                    "blades_level": self._blades_level,
+                    "magic_levels": dict(self._magic_levels),
+                    "clamped": clamped,
+                }
+            for k, v in parsed.items():
+                self._hero_levels2[k] = v
+                if k == "blades":
+                    self._blades_level = v
+            return {
+                "blades_level": self._hero_levels2["blades"],
+                "hero_levels": dict(self._hero_levels2),
+                "clamped": clamped,
+            }
+
+    def _cmd_level_load(self, req: dict[str, Any]) -> dict[str, Any]:
+        name = req.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise _CommandError("level_load requires name")
+        with self._lock:
+            if self._movie_playing:
+                raise _CommandError("cannot run while a movie is playing")
+            if self._flow_state not in (3, 11):
+                raise _CommandError(f"cannot load level in flow_state {self._flow_state}")
+            mode = "menu_bonus" if self._flow_state == 3 else "playing_fresh"
+            self._level = name.strip()
+            self._flow_state = 11
+            self._flow_state_name = "playing"
+            self._controls_locked = False
+            self._hero_ctl_locked = False
+            self._info_popup = False
+            self._hero_present = True
+            if self.game == "gow1":
+                self._hero_health = 100.0
+                self._hero_health_max = 100.0
+                self._hero_magic = 0.0
+                self._hero_magic_max = 0.0
+                self._red_orbs = 0
+                self._hero_rage = 100.0
+                self._gorgon_eyes = 0
+                self._phoenix_feathers = 0
+                self._health_level = 0
+                self._magic_level = 0
+                self._blades_level = 0
+                self._items_owned = 0
+                self._magic_levels = {k: 0 for k in self._magic_levels}
+                if self._level.lower() == "athn01b":
+                    self._global_vars.setdefault("HydraDead", False)
+            else:
+                self._zone = self._level
+                self._hero_health = 200.0
+                self._hero_health_max = 200.0
+                self._hero_magic = 200.0
+                self._hero_magic_max = 200.0
+                self._red_orbs = 0
+                self._hero_rage = 100.0
+                self._items_owned = 1
+                self._blades_level = 5
+                self._hero_levels2 = {
+                    "health": 4, "magic": 5, "bar3": 0, "blades": 5,
+                    "poseidon": 2, "cronos": 0, "typhon": 0, "atlas": 0,
+                    "medusa": 0, "spear": 0, "hammer": 0, "olympus": 0,
+                }
+            return {"level": self._level, "mode": mode}
+
+    def _cmd_script_var_set(self, req: dict[str, Any]) -> dict[str, Any]:
+        if "value" not in req:
+            raise _CommandError("script_var_set requires value")
+        name = req.get("name")
+        with self._lock:
+            if isinstance(name, str) and name:
+                if name not in self._global_vars:
+                    raise _CommandError(f"unknown global variable: {name}")
+                self._global_vars[name] = req["value"]
+                return {"scope": "global", "name": name, "value": req["value"]}
+            return {"scope": "table", "value": req["value"]}
+
+    def _cmd_snapshot_save(self, req: dict[str, Any]) -> dict[str, Any]:
+        raw_path = req.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            raise _CommandError("snapshot_save requires path")
+        host_path = harness_paths.to_host_path(raw_path)
+        with self._lock:
+            if self._movie_playing:
+                raise _CommandError("cannot run while a movie is playing")
+            if self._flow_state != 11:
+                raise _CommandError(f"snapshot_save requires playing state (flow_state 11), currently {self._flow_state}")
+            if not self._hero_present:
+                raise _CommandError("no hero present")
+            size = 0x14000 if self.game == "gow1" else 0xA000
+            magic = 0xCAFEBAD1 if self.game == "gow1" else 0xCAFEBAD4
+            buf = bytearray(size)
+            struct.pack_into(">Ii", buf, 0, magic, 0)
+            lvl_bytes = self._level.encode("ascii")[:9]
+            buf[8 : 8 + len(lvl_bytes)] = lvl_bytes
+            buf[18 if self.game == "gow1" else 0x1C] = 1
+            snap_payload = {
+                "game": self.game,
+                "level": self._level,
+                "zone": self._zone,
+                "controls_locked": self._controls_locked,
+                "hero_ctl_locked": self._hero_ctl_locked,
+                "hero_pos": list(self._hero_pos),
+                "hero_health": self._hero_health,
+                "hero_health_max": self._hero_health_max,
+                "hero_magic": self._hero_magic,
+                "hero_magic_max": self._hero_magic_max,
+                "hero_rage": self._hero_rage,
+                "red_orbs": self._red_orbs,
+                "gorgon_eyes": self._gorgon_eyes,
+                "phoenix_feathers": self._phoenix_feathers,
+                "health_level": self._health_level,
+                "magic_level": self._magic_level,
+                "blades_level": self._blades_level,
+                "items_owned": self._items_owned,
+                "magic_levels": dict(self._magic_levels),
+                "hero_levels2": dict(self._hero_levels2),
+                "global_vars": dict(self._global_vars),
+            }
+            encoded = json.dumps(snap_payload).encode("utf-8")
+            struct.pack_into(">I", buf, 0x100, len(encoded))
+            buf[0x104 : 0x104 + len(encoded)] = encoded
+            os.makedirs(os.path.dirname(os.path.abspath(host_path)), exist_ok=True)
+            with open(host_path, "wb") as fh:
+                fh.write(buf)
+            rep: dict[str, Any] = {
+                "path": raw_path,
+                "bytes": 0x104 + len(encoded),
+                "file_bytes": size,
+                "level": self._level,
+                "slots": [self._level, ""],
+            }
+            if self.game == "gow2":
+                rep["zone"] = self._zone
+                rep["hero_index"] = 0
+            else:
+                rep["hero_costume"] = 0
+            return rep
+
+    def _cmd_snapshot_load(self, req: dict[str, Any]) -> dict[str, Any]:
+        raw_path = req.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            raise _CommandError("snapshot_load requires path")
+        host_path = harness_paths.to_host_path(raw_path)
+        if not os.path.isfile(host_path):
+            raise _CommandError(f"snapshot_load could not open file: {raw_path}")
+        with open(host_path, "rb") as fh:
+            raw = fh.read()
+        expected_size = 0x14000 if self.game == "gow1" else 0xA000
+        expected_magic = 0xCAFEBAD1 if self.game == "gow1" else 0xCAFEBAD4
+        if len(raw) != expected_size or struct.unpack_from(">I", raw, 0)[0] != expected_magic:
+            raise _CommandError("invalid snapshot file")
+        plen = struct.unpack_from(">I", raw, 0x100)[0]
+        payload = json.loads(raw[0x104 : 0x104 + plen].decode("utf-8")) if plen > 0 else {}
+        with self._lock:
+            if self._movie_playing:
+                raise _CommandError("cannot run while a movie is playing")
+            if self._flow_state not in (3, 11, 12, 14):
+                raise _CommandError(f"cannot load snapshot in flow_state {self._flow_state}")
+            mode = "menu_load" if self._flow_state == 3 else "playing_load"
+            from_flow = self._flow_state
+            self._flow_state = 11
+            self._flow_state_name = "playing"
+            self._hero_present = True
+            self._info_popup = False
+            if payload:
+                self._level = payload["level"]
+                self._zone = payload.get("zone", "")
+                self._controls_locked = bool(payload.get("controls_locked", False))
+                self._hero_ctl_locked = bool(payload.get("hero_ctl_locked", False))
+                self._hero_pos = list(payload["hero_pos"])
+                self._hero_health = float(payload["hero_health"])
+                self._hero_health_max = float(payload["hero_health_max"])
+                self._hero_magic = float(payload["hero_magic"])
+                self._hero_magic_max = float(payload["hero_magic_max"])
+                self._hero_rage = float(payload["hero_rage"])
+                self._red_orbs = int(payload["red_orbs"])
+                self._gorgon_eyes = int(payload.get("gorgon_eyes", 0))
+                self._phoenix_feathers = int(payload.get("phoenix_feathers", 0))
+                self._health_level = int(payload.get("health_level", 0))
+                self._magic_level = int(payload.get("magic_level", 0))
+                self._blades_level = int(payload.get("blades_level", 0))
+                self._items_owned = int(payload.get("items_owned", 0))
+                if "magic_levels" in payload:
+                    self._magic_levels = dict(payload["magic_levels"])
+                if "hero_levels2" in payload:
+                    self._hero_levels2 = dict(payload["hero_levels2"])
+                if "global_vars" in payload:
+                    self._global_vars = dict(payload["global_vars"])
+            return {
+                "loading": True,
+                "mode": mode,
+                "from_flow_state": from_flow,
+                "level": self._level,
+                "slots": [self._level, ""],
             }
 
 

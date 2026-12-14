@@ -364,6 +364,15 @@ private:
     HANDLE fence_event = nullptr;
     uint64_t fence_value = 0, frame_fence[FRAMES]{};
     int frame = 0;
+    // PC harness (no PS3 counterpart): per-frame D3D12 GPU timestamp queries (created only when harness::enabled())
+    ComPtr<ID3D12QueryHeap> h_ts_heap;
+    ComPtr<ID3D12Resource> h_ts_buf;
+    const uint64_t* h_ts_ptr = nullptr;
+    uint64_t h_ts_freq = 0;
+    bool h_ts_open = false;
+    bool h_ts_submitted[FRAMES]{};
+    bool h_ts_has_sample[FRAMES]{};
+    double h_ts_accum_ms[FRAMES]{};
     ComPtr<ID3D12Resource> upload;
     uint8_t* upload_ptr = nullptr;
     // Index buffers converted once and reused while the guest bytes are unchanged (checked by hash every
@@ -539,6 +548,22 @@ private:
             UINT64 tf = 0;
             queue->GetTimestampFrequency(&tf);
             ups::init(dev.Get(), [](void* c) { static_cast<D3D12Backend*>(c)->wait_gpu(); }, this, tf);
+            // PC harness: per-frame GPU timestamp query heap + 48-byte readback buffer (off when harness is disabled)
+            if (gowc::harness::enabled() && tf > 0) {
+                D3D12_QUERY_HEAP_DESC qhd{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, UINT(2 * FRAMES), 0};
+                D3D12_HEAP_PROPERTIES rhp{D3D12_HEAP_TYPE_READBACK};
+                D3D12_RESOURCE_DESC qbd = buffer_desc(uint64_t(2 * FRAMES) * sizeof(uint64_t));
+                void* qptr = nullptr;
+                if (SUCCEEDED(dev->CreateQueryHeap(&qhd, IID_PPV_ARGS(&h_ts_heap))) &&
+                    SUCCEEDED(dev->CreateCommittedResource(&rhp, D3D12_HEAP_FLAG_NONE, &qbd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&h_ts_buf))) &&
+                    SUCCEEDED(h_ts_buf->Map(0, nullptr, &qptr))) {
+                    h_ts_ptr = static_cast<const uint64_t*>(qptr);
+                    h_ts_freq = tf;
+                } else {
+                    h_ts_heap.Reset();
+                    h_ts_buf.Reset();
+                }
+            }
         }
         make_blit();
         make_depth_as_color();
@@ -553,6 +578,7 @@ private:
         if (const char* s = std::getenv("GOWC_SHOT")) { char* e; shot_at = strtoull(s, &e, 10); if (*e == 0x3a) shot_n = strtoull(e + 1, nullptr, 10); }
         srv_pos = 0; srv_gen++;
         set_heaps();
+        ts_begin();   // PC harness: start GPU timestamp for frame 0
         gowc::log("[d3d12] ready: %ux%u, tearing %d\n", win_w, win_h, int(tearing));
         gowc::harness::set_can_shoot(true);   // PC harness: this backend can take screenshots
         return true;
@@ -933,12 +959,46 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     D3D12_CPU_DESCRIPTOR_HANDLE srv_gpu_cpu(uint32_t i) { return {srv_gpu->GetCPUDescriptorHandleForHeapStart().ptr + SIZE_T(i) * srv_inc}; }
     D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu_gpu(uint32_t i) { return {srv_gpu->GetGPUDescriptorHandleForHeapStart().ptr + UINT64(i) * srv_inc}; }
 
+    // PC harness: GPU timestamp query helpers (all no-ops when h_ts_ptr is null / harness is off)
+    void ts_begin() {
+        if (h_ts_ptr && !h_ts_open) {
+            cl->EndQuery(h_ts_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(frame * 2));
+            h_ts_open = true;
+        }
+    }
+    void ts_end_and_resolve() {
+        if (h_ts_ptr && h_ts_open) {
+            cl->EndQuery(h_ts_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(frame * 2 + 1));
+            cl->ResolveQueryData(h_ts_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(frame * 2), 2,
+                                 h_ts_buf.Get(), UINT64(frame * 2) * sizeof(uint64_t));
+            h_ts_open = false;
+            h_ts_submitted[frame] = true;
+        }
+    }
+    void ts_read_slot(int slot, bool accumulate_only) {
+        if (h_ts_ptr && h_ts_submitted[slot]) {
+            const uint64_t t0 = h_ts_ptr[slot * 2];
+            const uint64_t t1 = h_ts_ptr[slot * 2 + 1];
+            if (t1 >= t0 && h_ts_freq > 0) {
+                h_ts_accum_ms[slot] += double(t1 - t0) * 1000.0 / double(h_ts_freq);
+                h_ts_has_sample[slot] = true;
+            }
+            h_ts_submitted[slot] = false;
+        }
+        if (!accumulate_only && h_ts_has_sample[slot]) {
+            gowc::harness::on_gpu_frame_ms(h_ts_accum_ms[slot]);
+            h_ts_accum_ms[slot] = 0.0;
+            h_ts_has_sample[slot] = false;
+        }
+    }
+
     bool list_open = true;
     void begin_list() {
         if (list_open) return;
         HR(cl->Reset(alloc[frame].Get(), nullptr));
         list_open = true;
         set_heaps();
+        ts_begin();
     }
     void set_heaps() {
         rec_valid = false;
@@ -947,8 +1007,12 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     }
     // submit everything recorded so far, wait for the GPU, and restart in the same frame slot
     void flush_and_wait() {
-        if (list_open) { HR(cl->Close()); ID3D12CommandList* l[1] = {cl.Get()}; queue->ExecuteCommandLists(1, l); list_open = false; }
+        if (list_open) {
+            ts_end_and_resolve();
+            HR(cl->Close()); ID3D12CommandList* l[1] = {cl.Get()}; queue->ExecuteCommandLists(1, l); list_open = false;
+        }
         wait_gpu();
+        ts_read_slot(frame, true);
         HR(alloc[frame]->Reset());
         upload_pos = 0; srv_pos = 0; srv_gen++;
         begin_list();
@@ -961,6 +1025,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         if (fence->GetCompletedValue() < v) { fence->SetEventOnCompletion(v, fence_event); WaitForSingleObject(fence_event, INFINITE); }
     }
     void end_frame() {
+        ts_end_and_resolve();
         HR(cl->Close());
         ID3D12CommandList* l[1] = {cl.Get()};
         queue->ExecuteCommandLists(1, l);
@@ -970,7 +1035,16 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         frame_fence[frame] = ++fence_value;
         queue->Signal(fence.Get(), fence_value);
         frame = (frame + 1) % FRAMES;
-        if (fence->GetCompletedValue() < frame_fence[frame]) { fence->SetEventOnCompletion(frame_fence[frame], fence_event); WaitForSingleObject(fence_event, INFINITE); }
+        if (fence->GetCompletedValue() < frame_fence[frame]) {
+            const uint64_t wt0 = gowc::harness::enabled() ? rsx_ticks() : 0;   // PC harness
+            fence->SetEventOnCompletion(frame_fence[frame], fence_event);
+            WaitForSingleObject(fence_event, INFINITE);
+            if (wt0) {
+                static const uint64_t qf = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return uint64_t(f.QuadPart); }();
+                if (qf) gowc::harness::on_rsx_wait_ns((rsx_ticks() - wt0) * 1000000000ull / qf);
+            }
+        }
+        ts_read_slot(frame, false);   // PC harness: publish completed GPU frame time (no-op when off)
         HR(alloc[frame]->Reset());
         upload_pos = 0; srv_pos = 0; srv_gen++;
         begin_list();
@@ -2991,6 +3065,7 @@ void D3D12Backend::flip(uint32_t id) {
     if (ww != win_w || wh != win_h) {
         end_frame();
         wait_gpu();
+        ts_read_slot(frame, true);   // PC harness
         for (auto& b : backbuf) b.Reset();
         HR(swap->ResizeBuffers(FRAMES, ww, wh, DXGI_FORMAT_B8G8R8A8_UNORM, tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0));
         for (int i = 0; i < FRAMES; i++) { HR(swap->GetBuffer(i, IID_PPV_ARGS(&backbuf[i]))); dev->CreateRenderTargetView(backbuf[i].Get(), nullptr, rtv_heap.at(bb_rtv[i])); }

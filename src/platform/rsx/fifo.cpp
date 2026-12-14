@@ -31,6 +31,11 @@ Memory g_mem;
 State g;
 RsxTimes g_rsx_times;
 uint64_t rsx_ticks() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return uint64_t(t.QuadPart); }
+// PC harness: convert QPC tick delta to nanoseconds (no-op when harness is off)
+static inline uint64_t rsx_ticks_to_ns(uint64_t dt) {
+    static const uint64_t freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return uint64_t(f.QuadPart); }();
+    return freq ? (dt * 1000000000ull / freq) : 0ull;
+}
 u64 time_ns() { return platform::system_time_us() * 1000ull; }
 
 bool headless() {
@@ -144,6 +149,8 @@ void do_flip(u32 id) {
         if (const char* e = std::getenv("GOWC_FPS_CAP")) return e[0] != '0';
         return !std::getenv("GOWC_PADSCRIPT") && !std::getenv("GOWC_PADFILE") && !std::getenv("GOWC_HEADLESS");
     }();
+    // PC harness: track pacing wait time so rsx_ms measures render work rather than frame pacing
+    const uint64_t pace_t0 = gowc::harness::enabled() ? rsx_ticks() : 0;
     // PC harness / test aid GOWC_FPS_LIMIT ("fps_limit"): no more than this many frames a second, on top of the
     // pacing below (0, the default: nothing changes)
     if (const int limit = gowc::harness::fps_limit(); limit && !gowc::harness::loading_now()) {
@@ -204,6 +211,7 @@ void do_flip(u32 id) {
         while (g.vblank_count.load() == last_flip_vblank) wait_vblank();
         last_flip_vblank = g.vblank_count.load();
     }
+    if (pace_t0) gowc::harness::on_rsx_wait_ns(rsx_ticks_to_ns(rsx_ticks() - pace_t0));
     if (g_backend) g_backend->flip(id & 7);
     g.current_display = id & 7;
     g.last_flip_time = platform::system_time_us();
@@ -273,11 +281,13 @@ void sem_wait(u32 addr, u32 value, u32 get) {
     g_rsx_state = 1;
     struct Done { ~Done() { g_rsx_state = 0; } } done_;
     RsxTimer timer_(g_rsx_times.sem);
+    const uint64_t h_sem_t0 = gowc::harness::enabled() ? rsx_ticks() : 0;   // PC harness
     for (u32 spin = 0; ld32_acq(addr) != value; spin++) {
         if (spin < 2000) _mm_pause();
         else if (spin < 2100) SwitchToThread();
         else Sleep(0);
     }
+    if (h_sem_t0) gowc::harness::on_rsx_wait_ns(rsx_ticks_to_ns(rsx_ticks() - h_sem_t0));
 }
 
 void write_report(u32 type, u32 off) {
@@ -532,18 +542,24 @@ void fifo_thread() {
     int sp = 0;
     u32 jts_spin = 0;
     const u32 ctrl = ctrl_addr();
+    uint64_t h_idle_t0 = 0;   // PC harness: FIFO idle wait start
     for (u32 idle = 0;;) {
         u32 put = ld32_acq(ctrl), get = ld32_acq(ctrl + 4);
         if (get == put) {
             if (idle == 0) {
                 backend_flush();
                 if (g_backend) g_backend->idle();
+                if (gowc::harness::enabled()) h_idle_t0 = rsx_ticks();
             }
             if (idle < 1000) _mm_pause();
             else if (idle < 1100) SwitchToThread();
             else Sleep(idle < 5000 ? 0 : 1);
             idle++;
             continue;
+        }
+        if (h_idle_t0) {
+            gowc::harness::on_rsx_wait_ns(rsx_ticks_to_ns(rsx_ticks() - h_idle_t0));
+            h_idle_t0 = 0;
         }
         idle = 0;
         while (get != put) {
@@ -560,7 +576,9 @@ void fifo_thread() {
                     uint64_t t0 = rsx_ticks();
                     st32_rel(ctrl + 4, get);
                     if (++jts_spin > 2000) Sleep(0);
-                    g_rsx_times.jts += rsx_ticks() - t0;
+                    const uint64_t jts_dt = rsx_ticks() - t0;
+                    g_rsx_times.jts += jts_dt;
+                    if (gowc::harness::enabled()) gowc::harness::on_rsx_wait_ns(rsx_ticks_to_ns(jts_dt));   // PC harness
                 } else {
                     jts_spin = 0;
                 }

@@ -14,6 +14,11 @@ namespace gowc::platform::window {
 bool create(uint32_t width = 1280, uint32_t height = 720);
 
 bool exists();
+// (PC harness, no PS3 counterpart) true when GOWC_OFFSCREEN=1 and the harness is on (GOWC_HARNESS set, not 0): the
+// window is shown right of every monitor, without a taskbar button, never active, so a test run on a desktop is
+// never seen and takes no keyboard input, while Direct3D 12 presents and screenshots work as usual. Message boxes
+// are not shown either (as with GOWC_HEADLESS). Always false when the harness is off.
+bool offscreen();
 void* hwnd();                                  // the HWND (void* keeps <windows.h> out of this header)
 void client_size(uint32_t& width, uint32_t& height);
 bool fullscreen();

@@ -212,7 +212,6 @@ struct GameTask {
 
 enum class ShotState { Idle, Armed, InProgress, Done };
 
-constexpr size_t kFlipRingCap = 2048;
 constexpr size_t kLogRingCap = 2000;
 
 struct RuntimeState {
@@ -244,11 +243,6 @@ struct RuntimeState {
     int tick_waiters = 0;
     int frame_waiters = 0;
     std::deque<std::shared_ptr<GameTask>> game_queue;
-
-    // Flip timestamps ring for recent_fps() (protected by sync_mx)
-    Clock::time_point flip_times[kFlipRingCap]{};
-    size_t flip_head = 0;
-    size_t flip_count = 0;
 
     // Screenshot coordination (protected by sync_mx)
     ShotState shot_state = ShotState::Idle;
@@ -466,6 +460,8 @@ bool enabled() { return g_enabled.load(std::memory_order_relaxed); }
 void game_tick() {
     if (!g_enabled.load(std::memory_order_relaxed)) return;
 
+    detail::frame_stats_on_game_tick_enter();
+
     RuntimeState& s = state();
     std::unique_lock lk(s.sync_mx);
     ++s.tick;
@@ -497,6 +493,9 @@ void game_tick() {
     if (s.pause_requested && !s.shot_unpark && s.step_budget > 0) {
         --s.step_budget;
     }
+
+    lk.unlock();
+    detail::frame_stats_on_game_tick_exit();
 }
 
 uint64_t tick_count() { return g_tick_atomic.load(std::memory_order_relaxed); }
@@ -514,19 +513,12 @@ bool mute_now() {
 void on_flip(uint64_t flip_count) {
     if (!g_enabled.load(std::memory_order_relaxed)) return;
 
-    const auto now = Clock::now();
+    detail::frame_stats_on_flip(flip_count);
+
     RuntimeState& s = state();
     std::lock_guard lk(s.sync_mx);
     s.frame = flip_count;
     g_frame_atomic.store(flip_count, std::memory_order_release);
-
-    const size_t idx = (s.flip_head + s.flip_count) % kFlipRingCap;
-    if (s.flip_count == kFlipRingCap) {
-        s.flip_head = (s.flip_head + 1) % kFlipRingCap;
-    } else {
-        ++s.flip_count;
-    }
-    s.flip_times[idx] = now;
 
     if (s.frame_waiters > 0) s.waiter_cv.notify_all();
 }
@@ -733,19 +725,6 @@ uint64_t frame_count() { return g_frame_atomic.load(std::memory_order_relaxed); 
 bool parked() { return g_parked_atomic.load(std::memory_order_relaxed); }
 
 bool can_shoot() { return g_can_shoot.load(std::memory_order_acquire); }
-
-int64_t recent_fps() {
-    const auto cutoff = Clock::now() - std::chrono::seconds(1);
-    RuntimeState& s = state();
-    std::lock_guard lk(s.sync_mx);
-    int64_t count = 0;
-    for (size_t i = 0; i < s.flip_count; ++i) {
-        const size_t idx = (s.flip_head + s.flip_count - 1 - i) % kFlipRingCap;
-        if (s.flip_times[idx] < cutoff) break;
-        ++count;
-    }
-    return count;
-}
 
 PauseResult request_pause(int64_t timeout_ms) {
     const auto deadline = make_deadline(timeout_ms);

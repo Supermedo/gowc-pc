@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -106,6 +107,8 @@ ScriptEntity* script_entity_of2(u32 instance, ListHead** groups_out);          /
 void script_timer_add2(u32 obj, u32 e, f32 time);                              // 0x191ec (script_frame2.cpp)
 void hero_stats_fill2(u8* p, u32 full);                                        // 0x8db88 (hero_stats2.cpp)
 void hero_hud_sync2(u8* p);                                                    // 0x89168 (hero_stats2.cpp)
+void hero_hud_counts2(u8* p);                                                  // 0x89530 (hero_stats2.cpp)
+void hero_items_frame2(u32 player);                                            // 0x8d340 (hero_stats2.cpp)
 void game_prompts_redraw2(u32 g);                                              // 0x31bc0 (game_object2.cpp)
 s32 gbl_level_index2(const char* name, be<u32>* hash_out);                     // 0x443ec (level_queue2.cpp)
 void game_levels_start2(const char* a, const char* b, s32 arg);                // 0x40418 (level_queue2.cpp)
@@ -726,14 +729,17 @@ void cmd_game_state(const Args&, Reply& out) {
     out.set_int("gorgon_eyes", g_005775b8[0x96]);
     out.set_int("phoenix_feathers", g_005775b8[0x97]);
 
-    // Weapon/magic levels (hero_stats2.cpp:185-188, 981-994, 1632-1640).
+    // Weapon/magic levels (hero_stats2.cpp:185-188, 1106-1114, 1632-1640; game_object2.cpp:653-661):
+    // 0x89 Blades (+0x25c), 0x8b Earth/Atlas (+0x260), 0x8c Electric/Cronos (+0x264),
+    // 0x8d Lightning/Poseidon (+0x268), 0x8e Wind/Typhon (+0x270), 0x8f Bone/Spear (+0x274),
+    // 0x90 Hammer (+0x278), 0x91 Medusa/Euryale (+0x26c), 0x92 Olympus (+0x27c).
     char lvl_json[256];
     std::snprintf(lvl_json, sizeof lvl_json,
                   "{\"health\":%u,\"magic\":%u,\"bar3\":%u,\"blades\":%u,"
                   "\"poseidon\":%u,\"cronos\":%u,\"typhon\":%u,\"atlas\":%u,"
                   "\"medusa\":%u,\"spear\":%u,\"hammer\":%u,\"olympus\":%u}",
                   u32(g_005775b8[0x86]), u32(g_005775b8[0x87]), u32(g_005775b8[0x88]), u32(g_005775b8[0x89]),
-                  u32(g_005775b8[0x8d]), u32(g_005775b8[0x8b]), u32(g_005775b8[0x8c]), u32(g_005775b8[0x8e]),
+                  u32(g_005775b8[0x8d]), u32(g_005775b8[0x8c]), u32(g_005775b8[0x8e]), u32(g_005775b8[0x8b]),
                   u32(g_005775b8[0x91]), u32(g_005775b8[0x8f]), u32(g_005775b8[0x90]), u32(g_005775b8[0x92]));
     out.set_raw("hero_levels", lvl_json);
 }
@@ -883,6 +889,125 @@ void cmd_hero_set(const Args& in, Reply& out) {
     out.set_int("red_orbs", s32(at_c<be<s32>>(g_005775b8, 0x70)));
     out.set_num("hero_rage", f32(at_c<be<f32>>(g_005775b8, 0x68)));
     out.set_hex("hero_items", u32(at_c<be<u32>>(g_005775b8, 0x54)));
+}
+
+// PC harness (no PS3 counterpart): set GOW2 weapon/magic upgrade levels (0-based, matching game_state.hero_levels and
+// Game vars +0x25c..+0x27c) the same way the Power Up menu does: update hero state bytes (+0x89, +0x8b..+0x92), clear
+// partial invested orb counts (+0x74..+0x84), sync to Game via hero_hud_counts2(), flag HUD changed (+0xa0 |= 0x20),
+// and run hero_items_frame2() when playing so weapon/magic WADs (R_Weapon*, R_M_*, R_S_*) reload to match.
+void cmd_hero_upgrade(const Args& in, Reply& out) {
+    if (movie_is_playing()) {
+        out.fail("cannot run while a movie is playing");
+        return;
+    }
+    const s32 flow = s32(g_00577de8);
+    if (is_level_loading_state(flow)) {
+        out.fail("cannot upgrade hero while a level is loading");
+        return;
+    }
+    if (flow != 0xb && flow != 0xc && flow != 0xd) {
+        out.fail("hero_upgrade requires playing, paused, or power_up state (flow_state 11/12/13), currently " +
+                 std::to_string(flow));
+        return;
+    }
+    const HeroPtrs h = get_hero();
+    if (!h.present()) {
+        out.fail("no hero");
+        return;
+    }
+    if (!u32(g_005761f4) || !u32(g_00576790)) {
+        out.fail("game globals not initialized");
+        return;
+    }
+    const game::LevelSystem2& ls = game::level_system2();
+    if (!ls.levels[0] || !ls.items[0]) {
+        out.fail("level system not initialized");
+        return;
+    }
+
+    // Offsets match HeroState2 (+0x89..+0x92), hero_hud_counts2 (hero_stats2.cpp:1097-1116), hero_items_frame2
+    // (hero_stats2.cpp:1632-1641), and game_state.hero_levels above.
+    // Note: for poseidon (Lightning / R_M_Lghtn), only r_m_lghtn2.wad_ps3 exists on disc (media_file.cpp:126),
+    // and GOW2 always keeps +0x8d = 2 (hero_stats2.cpp:1411), so poseidon clamps to 2..2.
+    struct SlotSpec2 {
+        const char* key;
+        const char* alias;
+        u32 level_off;    // g_005775b8 byte offset
+        u32 count_index;  // HeroState2::counts[i] at +0x74 + 2*i
+        int64_t min_lv;
+        int64_t max_lv;
+    };
+    static const SlotSpec2 kSpecs[] = {
+        {"blades",   nullptr,     0x89, 0, 0, 5},
+        {"atlas",    "earth",     0x8b, 1, 0, 2},
+        {"cronos",   "electric",  0x8c, 2, 0, 2},
+        {"poseidon", "lightning", 0x8d, 3, 2, 2},
+        {"typhon",   "wind",      0x8e, 4, 0, 2},
+        {"spear",    "bone",      0x8f, 5, 0, 2},
+        {"hammer",   nullptr,     0x90, 6, 0, 2},
+        {"medusa",   "euryale",   0x91, 7, 0, 2},
+        {"olympus",  nullptr,     0x92, 8, 0, 2},
+    };
+    constexpr size_t kNumSpecs = sizeof(kSpecs) / sizeof(kSpecs[0]);
+
+    bool present[kNumSpecs] = {};
+    u8 target[kNumSpecs] = {};
+    bool any = false;
+    bool clamped = false;
+    for (size_t i = 0; i < kNumSpecs; ++i) {
+        const bool has_k = in.has(kSpecs[i].key);
+        const bool has_a = kSpecs[i].alias && in.has(kSpecs[i].alias);
+        if (has_k && has_a) {
+            out.fail(std::string("specify only one of ") + kSpecs[i].key + " or " + kSpecs[i].alias);
+            return;
+        }
+        if (!has_k && !has_a) continue;
+        const char* used = has_k ? kSpecs[i].key : kSpecs[i].alias;
+        const int64_t raw = in.i64(used, INT64_MIN);
+        if (raw == INT64_MIN) {
+            out.fail(std::string(used) + " must be an integer");
+            return;
+        }
+        int64_t v = raw;
+        if (v < kSpecs[i].min_lv) {
+            v = kSpecs[i].min_lv;
+            clamped = true;
+        } else if (v > kSpecs[i].max_lv) {
+            v = kSpecs[i].max_lv;
+            clamped = true;
+        }
+        present[i] = true;
+        target[i] = static_cast<u8>(v);
+        any = true;
+    }
+    if (!any) {
+        out.fail("hero_upgrade requires at least one of blades, poseidon/lightning, cronos/electric, typhon/wind, "
+                 "atlas/earth, medusa/euryale, spear/bone, hammer, olympus");
+        return;
+    }
+
+    for (size_t i = 0; i < kNumSpecs; ++i) {
+        if (!present[i]) continue;
+        g_005775b8[kSpecs[i].level_off] = target[i];
+        at_m<be<u16>>(g_005775b8, 0x74u + kSpecs[i].count_index * 2u) = 0u;
+    }
+    game::hero_hud_counts2(h.player);
+    at_m<be<u32>>(g_005775b8, 0xa0) = u32(at_c<be<u32>>(g_005775b8, 0xa0)) | 0x20u;
+    if (flow == 0xb) {
+        game::hero_items_frame2(u32(g_00577968));
+    }
+
+    out.set_int("blades_level", u32(g_005775b8[0x89]));
+    char lvl_json[256];
+    std::snprintf(lvl_json, sizeof lvl_json,
+                  "{\"health\":%u,\"magic\":%u,\"bar3\":%u,\"blades\":%u,"
+                  "\"poseidon\":%u,\"cronos\":%u,\"typhon\":%u,\"atlas\":%u,"
+                  "\"medusa\":%u,\"spear\":%u,\"hammer\":%u,\"olympus\":%u}",
+                  u32(g_005775b8[0x86]), u32(g_005775b8[0x87]), u32(g_005775b8[0x88]), u32(g_005775b8[0x89]),
+                  u32(g_005775b8[0x8d]), u32(g_005775b8[0x8c]), u32(g_005775b8[0x8e]), u32(g_005775b8[0x8b]),
+                  u32(g_005775b8[0x91]), u32(g_005775b8[0x8f]), u32(g_005775b8[0x90]), u32(g_005775b8[0x92]));
+    out.set_raw("hero_levels", lvl_json);
+    out.set_bool("clamped", clamped);
 }
 
 void cmd_instances(const Args& in, Reply& out) {
@@ -2055,6 +2180,9 @@ void register_game_commands() {
                 "warp the hero to {x, y, z} (optional facing {fx, fz}) on the next player frame");
     add_command("hero_set", kGameThread, cmd_hero_set,
                 "set hero stats: any of {health, magic, red_orbs, rage, items_or, fill_all}");
+    add_command("hero_upgrade", kGameThread, cmd_hero_upgrade,
+                "set 0-based upgrade levels: {blades(0..5), poseidon(2), cronos, typhon, atlas, medusa, spear, "
+                "hammer, olympus (0..2)}");
     add_command("instances", kGameThread, cmd_instances,
                 "list live instances: optional {filter, exact, near_hero, limit}");
     add_command("creatures", kGameThread, cmd_creatures,

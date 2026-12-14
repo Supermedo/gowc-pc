@@ -113,6 +113,7 @@ class _IsolatedHarnessTestCase(unittest.TestCase):
             mock.patch.object(runner, "LOGS_DIR", self.logs_dir),
             mock.patch.object(runner, "DEFAULT_PREFIX_DIR", self.prefix_dir),
             mock.patch.object(runner, "LOCAL_CONFIG_PATH", self.local_cfg),
+            mock.patch.object(runner, "DEV_GOWC_INI_PATH", self.tmp / "build" / "gowc.ini"),
         ]
         for p in self._patches:
             p.start()

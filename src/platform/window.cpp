@@ -29,6 +29,14 @@ RECT g_saved_rect{};
 LONG_PTR g_saved_style = 0;
 std::atomic<MessageHook> g_hooks[8];
 std::atomic<void (*)()> g_close{nullptr};
+bool g_offscreen = false;   // PC harness: set once by window_thread before the window exists (see offscreen())
+
+// PC harness (no PS3 counterpart): where an off-screen window goes, just right of every monitor, so no part of it
+// is ever on a screen. Asked again on every move, in case monitors came or went.
+POINT offscreen_origin() {
+    return POINT{GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) + 64,
+                 GetSystemMetrics(SM_YVIRTUALSCREEN)};
+}
 
 void apply_title(HWND h) {
     wchar_t t[256];
@@ -70,8 +78,8 @@ void apply_size(HWND h, uint32_t w, uint32_t h_) {
     const double max_w = double((work.right - work.left) - (frame.right - frame.left));
     const double max_h = double((work.bottom - work.top) - (frame.bottom - frame.top));
     double k = 1.0;
-    if (double(w) > max_w) k = max_w / double(w);
-    if (double(h_) * k > max_h) k = max_h / double(h_);
+    if (double(w) > max_w && !g_offscreen) k = max_w / double(w);   // (off-screen: the exact size, no screen to fit)
+    if (double(h_) * k > max_h && !g_offscreen) k = max_h / double(h_);
     const LONG cw = LONG(double(w) * k), ch = LONG(double(h_) * k);
     RECT r{0, 0, cw, ch};
     AdjustWindowRect(&r, DWORD(style), FALSE);
@@ -83,12 +91,44 @@ void apply_size(HWND h, uint32_t w, uint32_t h_) {
     settings::set(settings::kWindowHeight, int(ch));
 }
 
+// PC harness (no PS3 counterpart): keeps an off-screen window off every screen and never active. Every move
+// (fullscreen, a new size, Windows moving lost windows back after a monitor change) is pinned to offscreen_origin()
+// and made without activating, and any size up to 16384 is allowed (Windows limits windows to about the desktop).
+// true: the message is answered (*result); false: the default handling follows (a move goes on, pinned).
+bool offscreen_message(UINT m, LPARAM l, LRESULT& result) {
+    switch (m) {
+    case WM_WINDOWPOSCHANGING: {
+        auto* wp = reinterpret_cast<WINDOWPOS*>(l);
+        const POINT o = offscreen_origin();
+        wp->x = o.x;
+        wp->y = o.y;
+        wp->flags = (wp->flags & ~UINT(SWP_NOMOVE)) | SWP_NOACTIVATE;
+        return false;
+    }
+    case WM_GETMINMAXINFO: {
+        auto* mm = reinterpret_cast<MINMAXINFO*>(l);
+        mm->ptMaxTrackSize = POINT{16384 + 64, 16384 + 64};
+        mm->ptMaxSize = mm->ptMaxTrackSize;
+        result = 0;
+        return true;
+    }
+    case WM_MOUSEACTIVATE:
+        result = MA_NOACTIVATE;
+        return true;
+    }
+    return false;
+}
+
 LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     for (auto& slot : g_hooks) {
         MessageHook hook = slot.load();
         if (!hook) break;
         intptr_t r = 0;
         if (hook(h, m, w, l, &r)) return r;
+    }
+    if (g_offscreen) {
+        LRESULT r = 0;
+        if (offscreen_message(m, l, r)) return r;
     }
     switch (m) {
     case WM_CLOSE:
@@ -180,19 +220,30 @@ void window_thread(uint32_t width, uint32_t height) {
             wy = work.top + 16;
         }
     }
-    HWND h = CreateWindowExW(no_activate ? WS_EX_NOACTIVATE : 0, wc.lpszClassName, kTitle,
-                             no_activate ? WS_OVERLAPPEDWINDOW : (WS_OVERLAPPEDWINDOW | WS_VISIBLE), wx, wy,
-                             r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+    // (PC harness GOWC_OFFSCREEN=1, only with GOWC_HARNESS: the window is shown, so Direct3D 12 presents and
+    // screenshots work as usual, but right of every monitor, without a taskbar button or Alt+Tab entry
+    // (WS_EX_TOOLWINDOW), and never active (WS_EX_NOACTIVATE), so it takes no keyboard input: see offscreen())
+    g_offscreen = offscreen();
+    DWORD ex_style = no_activate ? WS_EX_NOACTIVATE : 0;
+    if (g_offscreen) {
+        const POINT o = offscreen_origin();
+        wx = o.x;
+        wy = o.y;
+        ex_style = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+    }
+    const DWORD style = (no_activate || g_offscreen) ? WS_OVERLAPPEDWINDOW : (WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+    HWND h = CreateWindowExW(ex_style, wc.lpszClassName, kTitle, style, wx, wy, r.right - r.left, r.bottom - r.top,
+                             nullptr, nullptr, wc.hInstance, nullptr);
     if (!h) {
         gowc::log("[window] CreateWindowEx failed (%lu)\n", GetLastError());
         g_failed = true;
         return;
     }
-    if (no_activate) ShowWindow(h, SW_SHOWNOACTIVATE);
+    if (no_activate || g_offscreen) ShowWindow(h, SW_SHOWNOACTIVATE);
     if (settings::get(settings::kFullscreen)) apply_fullscreen(h, true);   // the PC setting (settings.ini)
     g_focus = GetForegroundWindow() == h;
     g_hwnd = h;
-    gowc::log("[window] created %ux%u\n", width, height);
+    gowc::log("[window] created %ux%u%s\n", width, height, g_offscreen ? " off-screen (GOWC_OFFSCREEN)" : "");
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
@@ -222,6 +273,14 @@ bool create(uint32_t width, uint32_t height) {
 }
 
 bool exists() { return g_hwnd.load() != nullptr; }
+
+bool offscreen() {
+    const char* harness = std::getenv("GOWC_HARNESS");
+    if (!harness || !*harness || (harness[0] == '0' && !harness[1])) return false;   // the harness is off
+    const char* e = std::getenv("GOWC_OFFSCREEN");
+    return e && *e && *e != '0';
+}
+
 void* hwnd() { return g_hwnd.load(); }
 
 void client_size(uint32_t& width, uint32_t& height) {

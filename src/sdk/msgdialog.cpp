@@ -2,14 +2,16 @@
 //
 // The PS3 draws these over the game and calls the dialog's callback from cellSysutilCheckCallback when the
 // player pressed a button. The PC shows a Windows message box instead (OK, or Yes / No) and calls the callback
-// as soon as it closed; with GOWC_HEADLESS set no box is shown and the answer is "yes" / "ok". The content
-// error dialog's "no space, exit" type quits the program after the box, as the system does.
+// as soon as it closed; with GOWC_HEADLESS set (or in an off-screen harness run, GOWC_OFFSCREEN) no box is shown
+// and the answer is "yes" / "ok". The content error dialog's "no space, exit" type quits the program after the box,
+// as the system does.
 #include <windows.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 
+#include "platform/window.h"
 #include "sdk/ps3_api.h"
 
 using namespace gowc;
@@ -24,7 +26,8 @@ constexpr s32 kGameErrDialogNoSpaceExit = 0x66;
 
 bool headless() {
     const char* e = std::getenv("GOWC_HEADLESS");
-    return e && *e && *e != '0';
+    // PC harness: an off-screen run shows no boxes either (they would pop up over the desktop and take the focus)
+    return (e && *e && *e != '0') || platform::window::offscreen();
 }
 
 std::wstring widen(const char* utf8) {

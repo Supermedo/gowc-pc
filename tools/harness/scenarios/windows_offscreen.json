@@ -1,0 +1,52 @@
+{
+  // Windows hosts only: a default (rendered) launch keeps the game window off every screen and never active
+  // (GOWC_OFFSCREEN), while D3D12 presents and screenshots work, including sizes larger than the desktop and
+  // fullscreen. On Linux the off-screen run is gamescope's instead and "offscreen" is false, so this fails there.
+  "name": "windows offscreen gow1",
+  "description": "Windows: the off-screen window reports offscreen and never focused through launch, a 3440x1440 resize, fullscreen and back, with a non-black screenshot at each size.",
+  "game": "gow1",
+  "launch": {
+    "game": "gow1",
+    "fixed_step": true,
+    "restart": true,
+    "timeout": 180
+  },
+  "defaults": {
+    "timeout_ms": 30000
+  },
+  "steps": [
+    {
+      "until": { "cmd": "status", "expect": { "can_shoot": true } },
+      "timeout_ms": 60000,
+      "every_ms": 250
+    },
+    { "wait": { "frames": 90 }, "timeout_ms": 60000 },
+    {
+      "cmd": "status",
+      "expect": { "offscreen": true, "focused": false, "fullscreen": false, "window_w": 1280, "window_h": 720 }
+    },
+    { "shot": "offscreen_1280x720", "size": "1280x720", "not_black": true, "retry": { "times": 3, "wait_frames": 10 } },
+    { "comment": "Larger than most desktops: the off-screen window is not fitted to the monitor" },
+    {
+      "cmd": "window",
+      "args": { "width": 3440, "height": 1440 },
+      "expect": { "window_w": 3440, "window_h": 1440, "offscreen": true, "focused": false }
+    },
+    { "wait": { "frames": 10 } },
+    { "shot": "offscreen_3440x1440", "size": "3440x1440", "not_black": true, "retry": { "times": 3, "wait_frames": 10 } },
+    { "comment": "Fullscreen takes the monitor's size but stays off-screen and inactive" },
+    {
+      "cmd": "window",
+      "args": { "fullscreen": true },
+      "expect": { "fullscreen": true, "offscreen": true, "focused": false }
+    },
+    { "wait": { "frames": 10 } },
+    { "shot": "offscreen_fullscreen", "not_black": true, "retry": { "times": 3, "wait_frames": 10 } },
+    {
+      "cmd": "window",
+      "args": { "fullscreen": false, "width": 1280, "height": 720 },
+      "expect": { "fullscreen": false, "window_w": 1280, "window_h": 720, "offscreen": true, "focused": false }
+    }
+  ],
+  "stop": true
+}

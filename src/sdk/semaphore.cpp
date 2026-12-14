@@ -1,8 +1,10 @@
 // SuperMedo God of War Collection PC - lv2 semaphores (syscalls 0x5a-0x5e, 0x72).
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <unordered_map>
 
+#include "platform/harness/harness.h"
 #include "sdk/ps3_api.h"
 
 using namespace gowc;
@@ -57,10 +59,20 @@ s32 sys_semaphore_wait(u32 id, u64 timeout_us) {
     Semaphore* s = find(id);
     if (!s) return CELL_ESRCH;
     auto ready = [s] { return s->value > 0; };
-    if (timeout_us) {
-        if (!s->cv.wait_for(g, std::chrono::microseconds(timeout_us), ready)) return CELL_ETIMEDOUT;
-    } else {
-        s->cv.wait(g, ready);
+    if (!ready()) {
+        const bool track = gowc::harness::enabled();   // PC harness: exclude flip/sync wait from game_ms
+        const auto t0 = track ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        bool ok = true;
+        if (timeout_us) {
+            ok = s->cv.wait_for(g, std::chrono::microseconds(timeout_us), ready);
+        } else {
+            s->cv.wait(g, ready);
+        }
+        if (track) {
+            const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+            if (dt > 0) gowc::harness::on_game_wait_ns(uint64_t(dt));
+        }
+        if (!ok) return CELL_ETIMEDOUT;
     }
     --s->value;
     return 0;

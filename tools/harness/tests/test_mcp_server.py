@@ -521,6 +521,7 @@ class TestMCPServer(unittest.TestCase):
             "gowc_snapshot",
             "gowc_hero_warp",
             "gowc_hero_set",
+            "gowc_hero_upgrade",
             "gowc_mem_read",
             "gowc_mem_write",
             "gowc_peek",
@@ -533,7 +534,9 @@ class TestMCPServer(unittest.TestCase):
             "gowc_scenario",
             "gowc_suite",
             "gowc_record",
+            "gowc_benchmark",
             "gowc_env_catalog",
+            "gowc_doctor",
         }
         self.assertEqual(names, expected_tools)
 

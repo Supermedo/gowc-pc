@@ -117,7 +117,7 @@ checked in so you can build without those.
 
 ## Agent harness (development)
 
-An opt-in control channel (`GOWC_HARNESS`) lets scripts and coding agents build the games, launch them off-screen, pause and step them tick by tick, press pad buttons, take pictures, and read or change game state and memory. The host side is in `tools/harness/` (Python 3.9+, standard library only): a JSON command line tool (`tools/harness/gowc-harness`) and an MCP server (`tools/harness/gowc-harness-mcp`, set up in `.mcp.json`). It builds and runs under `build/harness/` and never touches your installed copy, saves or Wine prefix. See [docs/AGENT_HARNESS.md](docs/AGENT_HARNESS.md).
+An opt-in control channel (`GOWC_HARNESS`) lets scripts and coding agents build the games, launch them off-screen, pause and step them tick by tick, press pad buttons, take pictures, and read or change game state and memory. The host side is in `tools/harness/` (Python 3.9+, standard library only): a JSON command line tool (`tools/harness/gowc-harness`) and an MCP server (`tools/harness/gowc-harness-mcp`, set up in `.mcp.json`). It builds and runs under `build/harness/` and never touches your installed copy, saves or Wine prefix. Run `tools/harness/gowc-harness doctor` (or `tools\harness\gowc-harness.cmd doctor` on Windows) first to verify your setup before building or launching. See [docs/AGENT_HARNESS.md](docs/AGENT_HARNESS.md).
 
 ## How it's put together
 

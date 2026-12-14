@@ -73,7 +73,9 @@ _CONNECTION_ERROR_KEYWORDS = (
 )
 
 _MEM_TYPES = ["u8", "s8", "u16", "s16", "u32", "s32", "u64", "f32", "f64", "ptr", "cstr"]
-_LONG_TOOLS = frozenset(("gowc_build", "gowc_launch", "gowc_scenario", "gowc_suite", "gowc_record"))
+_LONG_TOOLS = frozenset(
+    ("gowc_build", "gowc_launch", "gowc_scenario", "gowc_suite", "gowc_record", "gowc_doctor", "gowc_benchmark")
+)
 
 
 class _ToolError(Exception):
@@ -1015,16 +1017,37 @@ class HarnessMCPServer:
         return result
 
     def _tool_snapshot(self, args: dict[str, Any]) -> ToolResult | dict[str, Any]:
-        """Save, load, list, or delete saved game snapshots."""
+        """Save, load, list, delete, or rebuild saved game snapshots."""
         snap_mod = self._import_sibling("snapshot", None)
         action = _require_str(args, "action").strip().lower()
-        if action not in ("save", "load", "list", "delete"):
-            raise _ToolError("action must be one of: save, load, list, delete")
+        if action not in ("save", "load", "list", "delete", "rebuild"):
+            raise _ToolError("action must be one of: save, load, list, delete, rebuild")
         game = _opt_str(args, "game")
         root = os.path.join(self.repo_root, "build", "harness", "snapshots")
         try:
             if action == "list":
                 return snap_mod.list_snapshots(game=game, root=root)
+            if action == "rebuild":
+                lib_mod = self._import_sibling("snapshot_library", None)
+                only_raw = args.get("only")
+                if only_raw is not None:
+                    if not isinstance(only_raw, list) or not all(isinstance(x, str) for x in only_raw):
+                        raise _ToolError("only must be a list of snapshot name strings")
+                timeout = float(_opt_number(args, "timeout", default=120.0) or 120.0)
+                launch_timeout = float(_opt_number(args, "launch_timeout", default=180.0) or 180.0)
+                headless = _opt_bool(args, "headless", default=False)
+                shots_dir = _opt_str(args, "shots_dir")
+                return lib_mod.rebuild_library(
+                    game=game,
+                    only=only_raw,
+                    root=root,
+                    host=self.host,
+                    port=self.port,
+                    timeout=timeout,
+                    launch_timeout=launch_timeout,
+                    headless=headless,
+                    shots_dir=shots_dir,
+                )
             name = _require_str(args, "name")
             if action == "delete":
                 return snap_mod.delete_snapshot(name, game=game, root=root)
@@ -1092,6 +1115,41 @@ class HarnessMCPServer:
         if timeout_ms is not None:
             req["timeout_ms"] = timeout_ms
         return _strip_envelope(self._request("hero_set", **req))
+
+    def _tool_hero_upgrade(self, args: dict[str, Any]) -> dict[str, Any]:
+        req: dict[str, Any] = {}
+        for key in (
+            "blades",
+            "lightning",
+            "poseidon",
+            "medusa",
+            "euryale",
+            "thunderbolt",
+            "zeus",
+            "raise_dead",
+            "hades",
+            "berserk",
+            "artemis",
+            "cronos",
+            "electric",
+            "typhon",
+            "wind",
+            "atlas",
+            "earth",
+            "spear",
+            "bone",
+            "hammer",
+            "olympus",
+        ):
+            val = _opt_int(args, key)
+            if val is not None:
+                req[key] = val
+        if not req:
+            raise _ToolError("Provide at least one upgrade level (e.g. blades, poseidon/lightning, medusa, ...).")
+        timeout_ms = _opt_int(args, "timeout_ms", default=None, minimum=1)
+        if timeout_ms is not None:
+            req["timeout_ms"] = timeout_ms
+        return _strip_envelope(self._request("hero_upgrade", **req))
 
     def _tool_mem_read(self, args: dict[str, Any]) -> dict[str, Any]:
         addr = self._resolve_addr(args.get("addr"))
@@ -1406,6 +1464,88 @@ class HarnessMCPServer:
                 self._reset_client()
             raise _ToolError(f"Recording failed: {exc}") from exc
 
+    def _tool_benchmark(self, args: dict[str, Any]) -> dict[str, Any]:
+        bench_mod = self._import_sibling("benchmark", None)
+        list_only = _opt_bool(args, "list_baselines", default=False)
+        if list_only:
+            return {"ok": True, "baselines": bench_mod.list_baselines()}
+
+        scenes = _opt_str(args, "scenes")
+        raw_only = args.get("only")
+        only: list[str] | None = None
+        if raw_only is not None:
+            if isinstance(raw_only, str):
+                only = [raw_only]
+            elif isinstance(raw_only, list) and all(isinstance(x, str) for x in raw_only):
+                only = list(raw_only)
+            else:
+                raise _ToolError("Parameter 'only' must be a list of scene id strings.")
+
+        frames = _opt_int(args, "frames", default=None, minimum=1)
+        warmup = _opt_int(args, "warmup", default=None, minimum=0)
+        repeat = _opt_int(args, "repeat", default=bench_mod.DEFAULT_REPEAT, minimum=1)
+        assert repeat is not None
+        save_baseline = _opt_str(args, "save_baseline")
+        compare = _opt_str(args, "compare")
+        if save_baseline and compare:
+            raise _ToolError("Specify at most one of 'save_baseline' or 'compare'.")
+        threshold = _opt_number(args, "threshold", default=bench_mod.DEFAULT_THRESHOLD_PCT)
+        assert threshold is not None
+        if threshold < 0:
+            raise _ToolError("Parameter 'threshold' must be >= 0.")
+        size = _opt_str(args, "size") or bench_mod.DEFAULT_SIZE
+        hitch_ms = _opt_number(args, "hitch_ms", default=bench_mod.DEFAULT_HITCH_MS)
+        assert hitch_ms is not None
+        if hitch_ms <= 0:
+            raise _ToolError("Parameter 'hitch_ms' must be > 0.")
+        spin_us = _opt_int(args, "spin_us", default=None, minimum=0)
+
+        try:
+            baseline = bench_mod.load_baseline(compare) if compare else None
+            if save_baseline:
+                bench_mod.validate_baseline_name(save_baseline)
+
+            with contextlib.redirect_stdout(sys.stderr):
+                report = bench_mod.run_benchmark(
+                    scenes_file=scenes,
+                    only=only,
+                    frames=frames,
+                    warmup=warmup,
+                    repeat=repeat,
+                    size=size,
+                    hitch_ms=float(hitch_ms),
+                    port=self.port,
+                    spin_us=spin_us,
+                )
+
+            if save_baseline:
+                saved_path = bench_mod.save_baseline(save_baseline, report)
+                report["baseline_saved"] = str(saved_path)
+                report["baseline_name"] = save_baseline
+
+            table = bench_mod.format_run_table(report)
+            if compare and baseline is not None:
+                comparison = bench_mod.compare_results(report, baseline, threshold_pct=float(threshold))
+                report["baseline_name"] = compare
+                report["comparison"] = comparison
+                report["passed"] = comparison["passed"]
+                table = (
+                    table
+                    + "\n\n"
+                    + bench_mod.format_compare_table(
+                        comparison,
+                        baseline_name=compare,
+                        current=report,
+                        baseline=baseline,
+                    )
+                )
+            report["summary"] = table
+            return report
+        except _ToolError:
+            raise
+        except Exception as exc:
+            raise _ToolError(f"Benchmark failed: {exc}") from exc
+
     def _tool_env_catalog(self, args: dict[str, Any]) -> dict[str, Any]:
         grep = _opt_str(args, "grep")
         if not os.path.exists(self.env_catalog_path):
@@ -1451,6 +1591,32 @@ class HarnessMCPServer:
             "count": len(entries),
             "entries": entries,
         }
+
+    def _tool_doctor(self, args: dict[str, Any]) -> dict[str, Any]:
+        doctor_mod = self._import_sibling("doctor", None)
+        live = _opt_bool(args, "live", default=False)
+        live_port = _opt_int(args, "live_port", default=None, minimum=1, maximum=65535)
+        timeout = _opt_number(args, "timeout", default=180.0)
+        assert timeout is not None
+        if timeout <= 0:
+            raise _ToolError("Parameter 'timeout' must be > 0.")
+
+        runner_override = (
+            self._runner_module
+            if (self._runner_module is not None and hasattr(self._runner_module, "discover_disc"))
+            else None
+        )
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                return doctor_mod.run_doctor(
+                    live=live,
+                    live_port=live_port,
+                    live_timeout=float(timeout),
+                    repo_root=self.repo_root,
+                    runner_mod=runner_override,
+                )
+        except Exception as exc:
+            raise _ToolError(f"Doctor check failed: {exc}") from exc
 
     # -- JSON-RPC 2.0 dispatch ----------------------------------------------
 
@@ -1828,8 +1994,9 @@ TOOLS: tuple[ToolSpec, ...] = (
                     "pattern": "^[0-9]+[xX][0-9]+$",
                     "description": (
                         "Off-screen output and game window size as WIDTHxHEIGHT, e.g. '3440x1440' or "
-                        "'5120x1440' (default: 1280x720). Sets gamescope's output and settings.ini "
-                        "WindowWidth/WindowHeight, so screenshots come out at this size."
+                        "'5120x1440' (default: 1280x720). Sets the off-screen output (gamescope on Linux, the off-screen "
+                        "window on Windows) and settings.ini WindowWidth/WindowHeight, so screenshots come out at "
+                        "this size."
                     ),
                 },
                 "timeout": {
@@ -2369,7 +2536,7 @@ TOOLS: tuple[ToolSpec, ...] = (
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["save", "load", "list", "delete"],
+                    "enum": ["save", "load", "list", "delete", "rebuild"],
                     "description": "Snapshot operation to perform.",
                 },
                 "name": {
@@ -2379,7 +2546,24 @@ TOOLS: tuple[ToolSpec, ...] = (
                 "game": {
                     "type": "string",
                     "enum": ["gow1", "gow2"],
-                    "description": "Game folder override (default: auto-detect from running game, or all for list).",
+                    "description": "Game folder override (default: auto-detect from running game, or all for list/rebuild).",
+                },
+                "only": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Subset of snapshot names to rebuild (rebuild only).",
+                },
+                "headless": {
+                    "type": "boolean",
+                    "description": "Launch headless during rebuild (skips non-black frame check; default false).",
+                },
+                "shots_dir": {
+                    "type": "string",
+                    "description": "Optional directory to save fresh-title verification PNGs (rebuild only).",
+                },
+                "launch_timeout": {
+                    "type": "number",
+                    "description": "Seconds to wait for game launch during rebuild (default 180).",
                 },
                 "notes": {
                     "type": "string",
@@ -2452,6 +2636,42 @@ TOOLS: tuple[ToolSpec, ...] = (
             "additionalProperties": False,
         },
         handler=HarnessMCPServer._tool_hero_set,
+    ),
+    ToolSpec(
+        name="gowc_hero_upgrade",
+        description=(
+            "Set 0-based weapon and magic upgrade levels on the game thread (matching Power Up and game_state: "
+            "blades 0..5, magics/sub-weapons 0..2). Triggers weapon/magic WAD reload when playing."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "blades": {"type": "integer", "description": "Blades level (0..5; 0=Lv1..4=Lv5 MAX, 5=Athena/opening)."},
+                "lightning": {"type": "integer", "description": "Poseidon's Rage level (GOW1 0..2; GOW2 clamped to 2)."},
+                "poseidon": {"type": "integer", "description": "Alias for lightning."},
+                "medusa": {"type": "integer", "description": "Medusa's Gaze (GOW1) / Head of Euryale (GOW2) level (0..2)."},
+                "euryale": {"type": "integer", "description": "GOW2 alias for medusa."},
+                "thunderbolt": {"type": "integer", "description": "GOW1 Zeus' Fury level (0..2)."},
+                "zeus": {"type": "integer", "description": "GOW1 alias for thunderbolt."},
+                "raise_dead": {"type": "integer", "description": "GOW1 Army of Hades level (0..2)."},
+                "hades": {"type": "integer", "description": "GOW1 alias for raise_dead."},
+                "berserk": {"type": "integer", "description": "GOW1 Blade of Artemis level (0..2)."},
+                "artemis": {"type": "integer", "description": "GOW1 alias for berserk."},
+                "cronos": {"type": "integer", "description": "GOW2 Cronos' Rage level (0..2)."},
+                "electric": {"type": "integer", "description": "GOW2 alias for cronos."},
+                "typhon": {"type": "integer", "description": "GOW2 Typhon's Bane level (0..2)."},
+                "wind": {"type": "integer", "description": "GOW2 alias for typhon."},
+                "atlas": {"type": "integer", "description": "GOW2 Atlas Quake level (0..2)."},
+                "earth": {"type": "integer", "description": "GOW2 alias for atlas."},
+                "spear": {"type": "integer", "description": "GOW2 Spear of Destiny level (0..2)."},
+                "bone": {"type": "integer", "description": "GOW2 alias for spear."},
+                "hammer": {"type": "integer", "description": "GOW2 Barbarian Hammer level (0..2)."},
+                "olympus": {"type": "integer", "description": "GOW2 Blade of Olympus level (0..2)."},
+                "timeout_ms": _TIMEOUT_MS_PROP,
+            },
+            "additionalProperties": False,
+        },
+        handler=HarnessMCPServer._tool_hero_upgrade,
     ),
     ToolSpec(
         name="gowc_mem_read",
@@ -2803,6 +3023,80 @@ TOOLS: tuple[ToolSpec, ...] = (
         handler=HarnessMCPServer._tool_record,
     ),
     ToolSpec(
+        name="gowc_benchmark",
+        description=(
+            "Run performance benchmark scenes off-screen under fixed uncapped conditions, collecting per-frame "
+            "frame_ms, game_ms, rsx_ms, gpu_ms, and hitches across repeated windows. Optionally saves a named "
+            "baseline in build/harness/benchmarks/ or compares against one with a regression verdict and noise spread."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "scenes": {
+                    "type": "string",
+                    "description": "Optional path to a benchmark scenes JSON file (default: tools/harness/benchmarks/default.json).",
+                },
+                "only": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of scene IDs to run instead of the full suite.",
+                },
+                "frames": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Measured frames per repeat window (default: scene file or 120).",
+                },
+                "warmup": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Warm-up frames discarded before measuring (default: scene file or 45).",
+                },
+                "repeat": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "default": 3,
+                    "description": "Number of repeat measurement windows per scene for spread/noise estimation (default: 3).",
+                },
+                "save_baseline": {
+                    "type": "string",
+                    "description": "Save benchmark results under build/harness/benchmarks/<name>.json.",
+                },
+                "compare": {
+                    "type": "string",
+                    "description": "Compare benchmark results against a previously saved baseline name.",
+                },
+                "list_baselines": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "List saved baselines and return immediately without running scenes.",
+                },
+                "threshold": {
+                    "type": "number",
+                    "minimum": 0,
+                    "default": 5.0,
+                    "description": "Median frame-time regression threshold in percent (default: 5.0).",
+                },
+                "size": {
+                    "type": "string",
+                    "default": "1280x720",
+                    "description": "Fixed off-screen render size as WxH (default: '1280x720').",
+                },
+                "hitch_ms": {
+                    "type": "number",
+                    "default": 33.333,
+                    "description": "Frame interval threshold in ms counted as a hitch (must be > 0; default: 33.333).",
+                },
+                "spin_us": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Optional self-test busy-wait microseconds per frame via bench_spin_us.",
+                },
+            },
+            "additionalProperties": False,
+        },
+        handler=HarnessMCPServer._tool_benchmark,
+    ),
+    ToolSpec(
         name="gowc_env_catalog",
         description=(
             "List documented GOWC_* environment variables from tools/harness/env_catalog.json "
@@ -2819,6 +3113,37 @@ TOOLS: tuple[ToolSpec, ...] = (
             "additionalProperties": False,
         },
         handler=HarnessMCPServer._tool_env_catalog,
+    ),
+    ToolSpec(
+        name="gowc_doctor",
+        description=(
+            "Check host prerequisites for building, launching, and testing God of War Collection PC "
+            "(Python, repo layout, platform toolchain/runtime, PS3 game copy, built exes, disk space, "
+            "default port, ffmpeg, .mcp.json). Optionally runs a headless gow1 launch/ping/stop smoke test."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "live": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Launch gow1 headless on a spare port, wait for harness ping, and stop it (builds nothing).",
+                },
+                "live_port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "description": "Optional TCP port for the live headless check (default: spare ephemeral port).",
+                },
+                "timeout": {
+                    "type": "number",
+                    "default": 180.0,
+                    "description": "Seconds to wait for the live headless launch to answer (default: 180).",
+                },
+            },
+            "additionalProperties": False,
+        },
+        handler=HarnessMCPServer._tool_doctor,
     ),
 )
 
