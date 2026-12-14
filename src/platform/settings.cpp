@@ -39,14 +39,17 @@ constexpr Def kDefs[kKeyCount] = {
     {"CameraDistance", 100, 80, 130},
     {"CameraNudge", 0, 0, 1},
     {"PhotoMode", 0, 0, 1},
+    {"StickLayout", 0, 0, 1},
 };
 
 // values written by name
 const char* const kUpscalerNames[] = {"Off", "DLSS", "FSR"};
 const char* const kUpscaleModeNames[] = {"Native", "Quality", "Balanced", "Performance", "UltraPerformance"};
+const char* const kStickLayoutNames[] = {"Classic", "Modern"};
 int value_count(Key k, const char* const** names) {
     if (k == kUpscaler) { *names = kUpscalerNames; return 3; }
     if (k == kUpscaleMode) { *names = kUpscaleModeNames; return 5; }
+    if (k == kStickLayout) { *names = kStickLayoutNames; return 2; }
     return 0;
 }
 // a value as written: a name (any case; DLAA / NativeAA also stand for Native) or a number

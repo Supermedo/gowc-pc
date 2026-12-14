@@ -206,8 +206,9 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
     const bool photo_on = st::get(st::kPhotoMode) != 0;
     const int free_var = free_cam_var();
     const bool nudge_on = st::get(st::kCameraNudge) != 0;
+    const bool modern = st::get(st::kStickLayout) != 0;
     // (all off: the pad is left as it is)
-    if (!photo_on && !free_var && !nudge_on && g_photo == kOff && g_free == kOff && !g_guard) {
+    if (!photo_on && !free_var && !nudge_on && !modern && g_photo == kOff && g_free == kOff && !g_guard) {
         g_f2_was = g_f3_was = false;
         return;
     }
@@ -286,9 +287,26 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
         p.lx = p.ly = p.rx = p.ry = 0x80;
         return;
     }
-    // the nudge: R3 held turns the right stick into the camera's
     if (rage) return;
-    if (nudge_on && (p.d1 & kD1R3)) {
+    if (modern) {
+        // the Modern stick layout: the right stick looks around (the nudge, no R3 needed); L1 held, then the left
+        // stick tilted, rolls: the game gets it as the right stick (L1 stays held, so Kratos rolls out of his block,
+        // which both games allow). Left to the game: L1 + R1 (its own combinations, e.g. GOW2's under water) and a
+        // left stick already tilted when L1 went down (running into a block stays a block).
+        static bool armed = false;
+        const bool l1 = (p.d2 & kD2L1) != 0 && (p.d2 & kD2R1) == 0;
+        const bool ls_centred = in.lx == 0.0f && in.ly == 0.0f;
+        if (!l1) armed = false;
+        else if (ls_centred) armed = true;
+        g_nudge.tyaw = -in.rx * kNudgeYaw;
+        g_nudge.tpitch = in.ry * kNudgePitch;
+        p.rx = p.ry = 0x80;
+        if (armed && !ls_centred) {
+            p.rx = p.lx, p.ry = p.ly;
+            p.lx = p.ly = 0x80;
+        }
+    } else if (nudge_on && (p.d1 & kD1R3)) {
+        // the nudge: R3 held turns the right stick into the camera's
         g_nudge.tyaw = -in.rx * kNudgeYaw;
         g_nudge.tpitch = in.ry * kNudgePitch;
         p.rx = p.ry = 0x80;
@@ -335,8 +353,9 @@ bool gameplay(float m[16], float* fov, const float* focus, float weight) {
     }
     // the nudge: an orbit about the point (about the camera itself when there is none), springing back
     const float dt = g_nudge.clock.step();
-    if (st::get(st::kCameraNudge) != 0 || g_nudge.yaw != 0.0f || g_nudge.pitch != 0.0f) {
-        if (st::get(st::kCameraNudge) == 0) g_nudge.tyaw = g_nudge.tpitch = 0.0f;
+    const bool nudge = st::get(st::kCameraNudge) != 0 || st::get(st::kStickLayout) != 0;
+    if (nudge || g_nudge.yaw != 0.0f || g_nudge.pitch != 0.0f) {
+        if (!nudge) g_nudge.tyaw = g_nudge.tpitch = 0.0f;
         const float k = 1.0f - std::exp(-dt * 10.0f);
         g_nudge.yaw += (g_nudge.tyaw - g_nudge.yaw) * k;
         g_nudge.pitch += (g_nudge.tpitch - g_nudge.pitch) * k;

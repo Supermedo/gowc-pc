@@ -10,6 +10,8 @@
 //     right stick.
 //   - Photo mode (PhotoMode, 0 off): an R3 tap (or F2) in play: the world stops, the HUD is hidden and the camera
 //     flies freely; the same again (or Circle) gives the game back as it was.
+//   - Right stick (StickLayout, 0 Classic): Modern makes the right stick the nudge (no R3 needed) and rolls with L1
+//     held and the left stick tilted (sent to the game as the right stick). Classic is the PS3's: the stick rolls.
 //   With either on, R3 is the camera's and never reaches the game (both games use it only for port debug aids;
 //   L3 + R3 is Rage, so it is left alone).
 //   - The debug free camera (GOWC_FREECAM=1, or 2 for always on; never in the player's menu): the photo
