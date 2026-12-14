@@ -14,7 +14,11 @@
 // No image files; the only outside input is the Windows "Palatino Linotype" font for letters.
 #include "platform/pc_ui.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "platform/linux_compat.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -182,6 +186,7 @@ std::mutex g_gdi_lock;
 Mask text_mask(const std::string& s, float cap, float cx, float cy) {
     Mask m;
     if (s.empty()) return m;
+#ifdef _WIN32
     std::lock_guard lk(g_gdi_lock);
     std::wstring ws(s.begin(), s.end());
     const int em = std::max(8, int(cap / 0.69f + 0.5f));
@@ -234,6 +239,9 @@ Mask text_mask(const std::string& s, float cap, float cx, float cy) {
     SelectObject(dc, old);
     DeleteObject(f);
     DeleteDC(dc);
+#else
+    (void)cap; (void)cx; (void)cy;
+#endif
     return m;
 }
 
@@ -1116,7 +1124,9 @@ void collect_arts(std::vector<uint64_t>& out) {
 }
 
 void baker() {
+#ifdef _WIN32
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
     Shared& sh = *g_sh;
     static std::mutex keys_lock;
     static std::unordered_set<std::pair<uint64_t, int>, KeyHash> base_keys, dyn_keys;   // made or being made

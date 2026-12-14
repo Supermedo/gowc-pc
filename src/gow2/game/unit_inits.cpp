@@ -381,7 +381,7 @@ void word_pair_clear(u8* p) {
 static void objects_000c9d38(int initialize, int priority) {
     if (initialize != 1 || priority != 0xffff) return;
     for (u32 off = 0x20; off != 0x124; off += 0x34) object34_construct(g_005786c4 + off);
-    for (u8* p = g_005786c4 + 0x124; p != g_00578808; p += 8) word_pair_clear(p);
+    for (u8* p = g_005786c4 + 0x124; p < g_005786c4 + 0x144; p += 8) word_pair_clear(p);
 }
 // @gow2 000c9dd0
 void objects_static_init_000c9dd0() { objects_000c9d38(1, 0xffff); }

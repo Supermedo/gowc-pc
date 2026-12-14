@@ -394,17 +394,13 @@ struct MidiBlock {
     s8 num_blocks;            // 0x07 MMID: entries of blocks[]
     be<u32> id;               // 0x08
     bep<MidiBlock> next;      // 0x0c g_midi_blocks
-    union {
-        bep<MidiBlock> blocks[1];   // 0x10 MMID: offsets of the sub-blocks, relocated to pointers
-        struct {
-            be<u32> bank_id;  // 0x10 the SoundBank (or SFX block) whose programs it plays
-            be<u32> bank;     // 0x14 that bank (find_bank_by_id), 0 if it is not loaded
-            be<u32> data;     // 0x18 the sequence (relocated)
-            bep<MidiBlock> parent;   // 0x1c the MMID block it belongs to
-            u8 _unk_20[8];    // 0x20
-            be<u32> ame_data[2];     // 0x28 AME: two more relocated offsets
-        };
-    };
+    be<u32> bank_id;          // 0x10 the SoundBank (or SFX block) whose programs it plays (MMID: blocks[0])
+    be<u32> bank;             // 0x14 that bank (find_bank_by_id), 0 if it is not loaded
+    be<u32> data;             // 0x18 the sequence (relocated)
+    bep<MidiBlock> parent;    // 0x1c the MMID block it belongs to
+    u8 _unk_20[8];            // 0x20
+    be<u32> ame_data[2];      // 0x28 AME: two more relocated offsets
+    bep<MidiBlock>* blocks() { return reinterpret_cast<bep<MidiBlock>*>(&bank_id); }   // 0x10 MMID sub-blocks
 };
 
 // the parameter block of a grain with more arguments: its 24 argument bits are a byte offset into the
@@ -480,14 +476,11 @@ struct Voice {
     bep<void> _50;            // 0x50 owner object (block) the voice was started for; kill_voices_of matches it
     be<u16> flags;            // 0x54 bit 0 = also send to the effect bus, bit 3 = noise, bit 4 = dry output muted, bit 6 looped, bit 7 PCM
     u8 _unk_56[2];            // 0x56
-    union {
-        be<f32> base_pitch;   // 0x58 stream voices: pitch before the time scale
-        struct {
-            s8 tone_vol;      // 0x58 sound voices: the tone grain's volume (0..127)
-            u8 _59;
-            be<s16> tone_pan; // 0x5a sound voices: the tone grain's pan (degrees, or <= -20000)
-        };
-    };
+    s8 tone_vol;              // 0x58 sound voices: the tone grain's volume (0..127); stream voices: base_pitch()
+    u8 _59;
+    be<s16> tone_pan;         // 0x5a sound voices: the tone grain's pan (degrees, or <= -20000)
+    be<f32>& base_pitch() { return *reinterpret_cast<be<f32>*>(&tone_vol); }
+    const be<f32>& base_pitch() const { return *reinterpret_cast<const be<f32>*>(&tone_vol); }
     s8 stream_vol;            // 0x5c stream voices: volume (set_vol_pan)
     u8 _5d;                   // 0x5d
     be<s16> stream_pan;       // 0x5e stream voices: pan

@@ -121,7 +121,7 @@ void synth_update_voice_pitch(s32 voice) {
         pitch = float(p) * (1.0f / 4096.0f);
     } else if (v->state == kVoiceStream) {
         // a stream voice keeps its pitch (no time scale applied here, unlike synth_set_voice_pitch)
-        pitch = v->base_pitch;
+        pitch = v->base_pitch();
     } else {
         pitch = 1.0f;
     }

@@ -509,7 +509,7 @@ void flush_key_ons() {
 void apply_voice_fx(s32 v, const VoiceFx* fx, u32 set_by_handler) {
     for (; fx->type != 0; fx = reinterpret_cast<const VoiceFx*>(reinterpret_cast<const u8*>(fx) + s32(fx->size))) {
         if (fx->type == 1) {
-            s32 index = u16(fx->index);
+            s32 index = fx->fx_index();
             if (ppc_slw(1, index) & set_by_handler) continue;
             Handler::Vec3Param pos;
             pos.mode = u32(fx->mode);

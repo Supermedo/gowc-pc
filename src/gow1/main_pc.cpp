@@ -8,6 +8,10 @@
 #include "platform/game_copy.h"
 #include "sdk/libc.h"
 
+#ifndef _WIN32
+extern "C" void gowc_run_main_on_arena_stack(int (*fn)(int, char**), int argc, char** argv, int* out_rc);
+#endif
+
 int main(int, char**) {
     gowc::arena::init();
     if (!gowc::game_copy::ensure()) return 0;   // the player's game copy (platform/game_copy.h); none: quit
@@ -15,5 +19,11 @@ int main(int, char**) {
     gowc::boot::run_static_initializers();
     static char arg0[] = "/dev_bdvd/PS3_GAME/USRDIR/GOW1.self";
     static char* argv[] = {arg0, nullptr};
+#ifdef _WIN32
     return gowc::boot::game_main(1, argv);
+#else
+    int rc = 0;
+    gowc_run_main_on_arena_stack(gowc::boot::game_main, 1, argv, &rc);
+    return rc;
+#endif
 }

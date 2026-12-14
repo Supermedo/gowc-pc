@@ -7,7 +7,32 @@
 //   /dev_hdd0/...   userdata/dev_hdd0 next to the exe (saves, caches: the only writable place)
 // Opening anything on the disc for writing fails with CELL_EROFS: the port never modifies the copy.
 // A copy dumped to a FAT32 drive has its big files split into .66600, .66601, ... pieces; they read as one file.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "platform/linux_compat.h"
+namespace {
+constexpr int kHostORdOnly = O_RDONLY;
+constexpr int kHostOWrOnly = O_WRONLY;
+constexpr int kHostORdWr   = O_RDWR;
+constexpr int kHostOCreat  = O_CREAT;
+constexpr int kHostOExcl   = O_EXCL;
+constexpr int kHostOTrunc  = O_TRUNC;
+constexpr int kHostOAppend = O_APPEND;
+}  // namespace
+#undef O_RDONLY
+#undef O_WRONLY
+#undef O_RDWR
+#undef O_ACCMODE
+#undef O_CREAT
+#undef O_EXCL
+#undef O_TRUNC
+#undef O_APPEND
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -41,9 +66,13 @@ constexpr s32 O_WRONLY = 1, O_RDWR = 2, O_ACCMODE = 3, O_CREAT = 0x40, O_EXCL = 
 namespace {
 
 fs::path exe_dir() {
+#ifdef _WIN32
     wchar_t buf[MAX_PATH];
     GetModuleFileNameW(nullptr, buf, MAX_PATH);
     return fs::path(buf).parent_path();
+#else
+    return gowc::linux_compat::exe_dir();
+#endif
 }
 
 // the disc image, when the copy is an .iso (its file tree read on first use)
@@ -122,7 +151,11 @@ bool map_path(const char* ps3, Target& t) {
         // (a flat copy holds PS3_GAME's contents itself)
         if (l.flat && rel.size() >= 8 && _strnicmp(rel.c_str(), "PS3_GAME", 8) == 0 && (rel.size() == 8 || rel[8] == '/'))
             rel.erase(0, rel.size() == 8 ? 8 : 9);
+#ifdef _WIN32
         t.host = (l.root / from_utf8(rel)).lexically_normal();
+#else
+        t.host = gowc::linux_compat::resolve_case_insensitive(l.root, rel).lexically_normal();
+#endif
         return true;
     };
     if (auto r = strip("/dev_bdvd")) return on_disc(*r);
@@ -152,8 +185,8 @@ bool is_split_piece(const std::string& name, bool* first) {
 std::vector<fs::path> split_pieces(const fs::path& p) {
     std::vector<fs::path> out;
     for (int i = 0; i < 100; ++i) {
-        wchar_t ext[8];
-        swprintf(ext, 8, L".666%02d", i);
+        char ext[8];
+        std::snprintf(ext, sizeof ext, ".666%02d", i);
         fs::path q = p;
         q += ext;
         std::error_code ec;
@@ -163,13 +196,27 @@ std::vector<fs::path> split_pieces(const fs::path& p) {
     return out;
 }
 
+#ifdef _WIN32
+using HostFd = HANDLE;
+constexpr HostFd kInvalidFd = INVALID_HANDLE_VALUE;
+inline void close_host_fd(HostFd h) { CloseHandle(h); }
+inline HostFd iso_handle_to_fd(void* h) { return HANDLE(h); }
+inline void* fd_to_iso_handle(HostFd h) { return h; }
+#else
+using HostFd = int;
+constexpr HostFd kInvalidFd = -1;
+inline void close_host_fd(HostFd h) { ::close(h); }
+inline HostFd iso_handle_to_fd(void* h) { return int(intptr_t(h)); }
+inline void* fd_to_iso_handle(HostFd h) { return reinterpret_cast<void*>(intptr_t(h)); }
+#endif
+
 struct Piece {
-    HANDLE h;
+    HostFd h;
     u64 start, size;
 };
 
 struct File {
-    HANDLE h = INVALID_HANDLE_VALUE;
+    HostFd h = kInvalidFd;
     bool dir = false;
     const iso::Entry* entry = nullptr;          // a file in the disc image (h is a handle on the image)
     std::vector<Piece> pieces;                  // a file split into pieces (h unused)
@@ -206,6 +253,7 @@ File* get(s32 fd) {
 // opens the pieces of a split file; false (nothing left open) if one can't be opened
 bool open_split(File* f, const std::vector<fs::path>& parts) {
     for (const fs::path& q : parts) {
+#ifdef _WIN32
         HANDLE h = CreateFileW(q.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
                                nullptr);
         LARGE_INTEGER sz{};
@@ -216,8 +264,21 @@ bool open_split(File* f, const std::vector<fs::path>& parts) {
             f->pieces.clear();
             return false;
         }
-        f->pieces.push_back({h, f->split_size, u64(sz.QuadPart)});
-        f->split_size += u64(sz.QuadPart);
+        const u64 piece_sz = u64(sz.QuadPart);
+#else
+        int h = ::open(q.c_str(), kHostORdOnly);
+        struct stat st {};
+        if (h < 0 || ::fstat(h, &st) != 0) {
+            gowc::log("[fs] open of the split piece %s failed (%d)\n", q.c_str(), errno);
+            if (h >= 0) ::close(h);
+            for (const Piece& p : f->pieces) ::close(p.h);
+            f->pieces.clear();
+            return false;
+        }
+        const u64 piece_sz = u64(st.st_size);
+#endif
+        f->pieces.push_back({h, f->split_size, piece_sz});
+        f->split_size += piece_sz;
     }
     return true;
 }
@@ -232,6 +293,7 @@ int64_t read_split(const File* f, u64 off, void* buf, u64 n) {
         if (at >= p.start + p.size) continue;
         u64 in = at - p.start;
         while (total < n && in < p.size) {
+#ifdef _WIN32
             const DWORD chunk = DWORD(std::min<u64>({n - total, p.size - in, 1u << 30}));
             OVERLAPPED ov{};
             ov.Offset = DWORD(in);
@@ -239,6 +301,13 @@ int64_t read_split(const File* f, u64 off, void* buf, u64 n) {
             DWORD got = 0;
             if (!ReadFile(p.h, out + total, chunk, &got, &ov) && GetLastError() != ERROR_HANDLE_EOF) return -1;
             if (got == 0) return int64_t(total);
+#else
+            const size_t chunk = size_t(std::min<u64>({n - total, p.size - in, 1u << 30}));
+            const ssize_t r = ::pread(p.h, out + total, chunk, off_t(in));
+            if (r < 0) return -1;
+            if (r == 0) return int64_t(total);
+            const u64 got = u64(r);
+#endif
             total += got;
             in += got;
         }
@@ -247,8 +316,8 @@ int64_t read_split(const File* f, u64 off, void* buf, u64 n) {
 }
 
 void close_file(File* f) {
-    if (f->h != INVALID_HANDLE_VALUE) CloseHandle(f->h);
-    for (const Piece& p : f->pieces) CloseHandle(p.h);
+    if (f->h != kInvalidFd) close_host_fd(f->h);
+    for (const Piece& p : f->pieces) close_host_fd(p.h);
     delete f;
 }
 
@@ -267,10 +336,12 @@ void fill_stat(CellFsStat* sb, bool dir, u64 size, u64 mtime_s) {
     put_u64(sb->st_blksize_hi, sb->st_blksize_lo, dir ? 0x200 : 0x10000);
 }
 
+#ifdef _WIN32
 u64 unix_time(const FILETIME& ft) {
     u64 t = (u64(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
     return t / 10000000 - 11644473600ull;
 }
+#endif
 
 }  // namespace
 }  // namespace gowc::ps3
@@ -292,14 +363,14 @@ s32 cellFsOpen(const char* path, s32 flags, be<s32>* fd, const void*, u64) {
             return CELL_ENOENT;
         }
         if (t.entry->dir) return CELL_EISDIR;
-        HANDLE h = HANDLE(disc_image()->open_handle());
-        if (h == INVALID_HANDLE_VALUE) return CELL_EIO;
+        HostFd h = iso_handle_to_fd(disc_image()->open_handle());
+        if (h == kInvalidFd) return CELL_EIO;
         auto* f = new File;
         f->h = h;
         f->entry = t.entry;
         s32 n = new_fd(f);
         if (n < 0) {
-            CloseHandle(h);
+            close_host_fd(h);
             delete f;
             return CELL_EMFILE;
         }
@@ -327,6 +398,7 @@ s32 cellFsOpen(const char* path, s32 flags, be<s32>* fd, const void*, u64) {
         }
     }
     if (write) fs::create_directories(p.parent_path(), ec);
+#ifdef _WIN32
     DWORD access = GENERIC_READ | ((flags & O_ACCMODE) ? GENERIC_WRITE : 0);
     DWORD disp = OPEN_EXISTING;
     if (flags & O_CREAT) disp = (flags & O_EXCL) ? CREATE_NEW : ((flags & O_TRUNC) ? CREATE_ALWAYS : OPEN_ALWAYS);
@@ -339,11 +411,24 @@ s32 cellFsOpen(const char* path, s32 flags, be<s32>* fd, const void*, u64) {
         return e == ERROR_FILE_EXISTS ? CELL_EEXIST : CELL_ENOENT;
     }
     if (flags & O_APPEND) SetFilePointer(h, 0, nullptr, FILE_END);
+#else
+    int oflags = (flags & O_ACCMODE) == O_WRONLY ? kHostOWrOnly : (flags & O_ACCMODE) == O_RDWR ? kHostORdWr : kHostORdOnly;
+    if (flags & O_CREAT) oflags |= kHostOCreat;
+    if (flags & O_EXCL) oflags |= kHostOExcl;
+    if (flags & O_TRUNC) oflags |= kHostOTrunc;
+    if (flags & O_APPEND) oflags |= kHostOAppend;
+    int h = ::open(p.c_str(), oflags, 0666);
+    if (h < 0) {
+        int e = errno;
+        gowc::log("[fs] open %s (%s) failed (%d)\n", path, p.c_str(), e);
+        return e == EEXIST ? CELL_EEXIST : CELL_ENOENT;
+    }
+#endif
     auto* f = new File;
     f->h = h;
     s32 n = new_fd(f);
     if (n < 0) {
-        CloseHandle(h);
+        close_host_fd(h);
         delete f;
         return CELL_EMFILE;
     }
@@ -369,7 +454,7 @@ s32 cellFsRead(s32 fd, void* buf, u64 nbytes, be<u64>* nread) {
     File* f = get(fd);
     if (!f || f->dir) return CELL_EBADF;
     if (f->entry) {
-        const int64_t got = disc_image()->read(f->h, *f->entry, f->pos, buf, nbytes);
+        const int64_t got = disc_image()->read(fd_to_iso_handle(f->h), *f->entry, f->pos, buf, nbytes);
         if (got < 0) return CELL_EIO;
         f->pos += u64(got);
         if (nread) *nread = u64(got);
@@ -385,10 +470,18 @@ s32 cellFsRead(s32 fd, void* buf, u64 nbytes, be<u64>* nread) {
     u64 total = 0;
     auto* p = static_cast<u8*>(buf);
     while (total < nbytes) {
+#ifdef _WIN32
         DWORD chunk = DWORD(std::min<u64>(nbytes - total, 1u << 30)), got = 0;
         if (!ReadFile(f->h, p + total, chunk, &got, nullptr)) return CELL_EIO;
         total += got;
         if (got < chunk) break;
+#else
+        size_t chunk = size_t(std::min<u64>(nbytes - total, 1u << 30));
+        ssize_t r = ::read(f->h, p + total, chunk);
+        if (r < 0) return CELL_EIO;
+        total += u64(r);
+        if (r == 0) break;
+#endif
     }
     if (nread) *nread = total;
     return CELL_OK;
@@ -398,9 +491,15 @@ s32 cellFsRead(s32 fd, void* buf, u64 nbytes, be<u64>* nread) {
 s32 cellFsWrite(s32 fd, const void* buf, u64 nbytes, be<u64>* nwrite) {
     File* f = get(fd);
     if (!f || f->dir || f->entry || !f->pieces.empty()) return CELL_EBADF;
+#ifdef _WIN32
     DWORD put = 0;
     if (!WriteFile(f->h, buf, DWORD(nbytes), &put, nullptr)) return CELL_EIO;
     if (nwrite) *nwrite = put;
+#else
+    ssize_t put = ::write(f->h, buf, size_t(nbytes));
+    if (put < 0) return CELL_EIO;
+    if (nwrite) *nwrite = u64(put);
+#endif
     return CELL_OK;
 }
 
@@ -417,10 +516,17 @@ s32 cellFsLseek(s32 fd, s64 offset, s32 whence, be<u64>* pos) {
         if (pos) *pos = f->pos;
         return CELL_OK;
     }
+#ifdef _WIN32
     LARGE_INTEGER d, n;
     d.QuadPart = offset;
     if (!SetFilePointerEx(f->h, d, &n, DWORD(whence))) return CELL_EINVAL;
     if (pos) *pos = u64(n.QuadPart);
+#else
+    const int pw = whence == 0 ? SEEK_SET : whence == 1 ? SEEK_CUR : SEEK_END;
+    off_t n = ::lseek(f->h, off_t(offset), pw);
+    if (n < 0) return CELL_EINVAL;
+    if (pos) *pos = u64(n);
+#endif
     return CELL_OK;
 }
 
@@ -432,6 +538,7 @@ s32 cellFsFstat(s32 fd, CellFsStat* sb) {
         fill_stat(sb, false, f->entry->size, u64(f->entry->mtime));
         return CELL_OK;
     }
+#ifdef _WIN32
     BY_HANDLE_FILE_INFORMATION fi;
     if (!f->pieces.empty()) {
         if (!GetFileInformationByHandle(f->pieces[0].h, &fi)) return CELL_EIO;
@@ -440,6 +547,16 @@ s32 cellFsFstat(s32 fd, CellFsStat* sb) {
     }
     if (!GetFileInformationByHandle(f->h, &fi)) return CELL_EIO;
     fill_stat(sb, false, (u64(fi.nFileSizeHigh) << 32) | fi.nFileSizeLow, unix_time(fi.ftLastWriteTime));
+#else
+    struct stat st {};
+    if (!f->pieces.empty()) {
+        if (::fstat(f->pieces[0].h, &st) != 0) return CELL_EIO;
+        fill_stat(sb, false, f->split_size, u64(st.st_mtime));
+        return CELL_OK;
+    }
+    if (::fstat(f->h, &st) != 0) return CELL_EIO;
+    fill_stat(sb, false, u64(st.st_size), u64(st.st_mtime));
+#endif
     return CELL_OK;
 }
 
@@ -452,6 +569,7 @@ s32 cellFsStat(const char* path, CellFsStat* sb) {
         fill_stat(sb, t.entry->dir, t.entry->size, u64(t.entry->mtime));
         return CELL_OK;
     }
+#ifdef _WIN32
     WIN32_FILE_ATTRIBUTE_DATA a;
     if (!GetFileAttributesExW(t.host.c_str(), GetFileExInfoStandard, &a)) {
         u64 size = 0;
@@ -466,6 +584,22 @@ s32 cellFsStat(const char* path, CellFsStat* sb) {
     }
     bool dir = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     fill_stat(sb, dir, dir ? 0 : (u64(a.nFileSizeHigh) << 32) | a.nFileSizeLow, unix_time(a.ftLastWriteTime));
+#else
+    struct stat st {};
+    if (::stat(t.host.c_str(), &st) != 0) {
+        u64 size = 0;
+        const std::vector<fs::path> parts = split_pieces(t.host);
+        for (const fs::path& q : parts) {
+            if (::stat(q.c_str(), &st) != 0) return CELL_ENOENT;
+            size += u64(st.st_size);
+        }
+        if (parts.empty()) return CELL_ENOENT;
+        fill_stat(sb, false, size, u64(st.st_mtime));
+        return CELL_OK;
+    }
+    bool dir = S_ISDIR(st.st_mode);
+    fill_stat(sb, dir, dir ? 0 : u64(st.st_size), u64(st.st_mtime));
+#endif
     return CELL_OK;
 }
 
@@ -473,7 +607,13 @@ s32 cellFsStat(const char* path, CellFsStat* sb) {
 s32 cellFsFsync(s32 fd) {
     File* f = get(fd);
     if (!f || f->dir) return CELL_EBADF;
-    if (!f->entry && f->pieces.empty()) FlushFileBuffers(f->h);
+    if (!f->entry && f->pieces.empty()) {
+#ifdef _WIN32
+        FlushFileBuffers(f->h);
+#else
+        ::fsync(f->h);
+#endif
+    }
     return CELL_OK;
 }
 
@@ -630,7 +770,7 @@ s32 cellFsAioRead(CellFsAio* aio, be<s32>* id, void (*func)(CellFsAio* aio, s32 
         if (!f || f->dir) {
             err = CELL_EBADF;
         } else if (f->entry) {
-            const int64_t n = disc_image()->read(f->h, *f->entry, aio->offset, aio->buf.get(), u64(aio->size));
+            const int64_t n = disc_image()->read(fd_to_iso_handle(f->h), *f->entry, aio->offset, aio->buf.get(), u64(aio->size));
             if (n < 0) err = CELL_EIO;
             else got = u64(n);
         } else if (!f->pieces.empty()) {
@@ -638,6 +778,7 @@ s32 cellFsAioRead(CellFsAio* aio, be<s32>* id, void (*func)(CellFsAio* aio, s32 
             if (n < 0) err = CELL_EIO;
             else got = u64(n);
         } else {
+#ifdef _WIN32
             OVERLAPPED ov{};
             u64 off = aio->offset;
             ov.Offset = DWORD(off);
@@ -647,6 +788,17 @@ s32 cellFsAioRead(CellFsAio* aio, be<s32>* id, void (*func)(CellFsAio* aio, s32 
                 GetLastError() != ERROR_HANDLE_EOF)
                 err = CELL_EIO;
             got = n;
+#else
+            u64 off = aio->offset;
+            u64 want = u64(aio->size);
+            auto* out = static_cast<u8*>(aio->buf.get());
+            while (got < want) {
+                const ssize_t r = ::pread(f->h, out + got, size_t(want - got), off_t(off + got));
+                if (r < 0) { err = CELL_EIO; break; }
+                if (r == 0) break;
+                got += u64(r);
+            }
+#endif
         }
         func(aio, err, req, got);
     }).detach();

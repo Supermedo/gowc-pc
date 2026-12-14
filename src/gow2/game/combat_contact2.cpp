@@ -27,7 +27,15 @@
 #include "gow1/render/view.h"
 #include "gow2/engine/coll2.h"
 
+#ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long, unsigned long, void**, unsigned long*);   // (b183 test aid)
+#else
+#include <execinfo.h>
+static inline unsigned short RtlCaptureStackBackTrace(unsigned long, unsigned long max_n, void** bt, unsigned long*) {
+    int n = ::backtrace(bt, int(max_n));
+    return n > 0 ? static_cast<unsigned short>(n) : 0;
+}
+#endif
 extern "C" {
 extern gowc::be<gowc::u32> g_00576848;   // the collision material's "PartType" word offset (level_queue2.cpp)
 extern gowc::be<gowc::u32> g_0057683c;   // the material's flags word offset (bit 0: can be hit)

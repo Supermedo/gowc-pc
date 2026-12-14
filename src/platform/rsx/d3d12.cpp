@@ -3,6 +3,7 @@
 // checked for changes by content hash (once per frame, and again after RSX memory copies); RSX shaders are
 // translated to HLSL and compiled once (cached on disk next to the exe); vertex attributes are pulled in the
 // vertex shader from the raw big-endian bytes.
+#ifdef _WIN32
 #define WIDL_EXPLICIT_AGGREGATE_RETURNS
 #include <windows.h>
 #include <d3d12.h>
@@ -3023,3 +3024,12 @@ Backend* create_d3d12_backend() {
 }
 
 }  // namespace gowc::rsx
+#else
+#include "gowc/arena.h"
+#include "platform/rsx/rsx.h"
+namespace gowc::rsx {
+Backend* create_d3d12_backend() {
+    return create_vulkan_backend();
+}
+}  // namespace gowc::rsx
+#endif

@@ -48,6 +48,9 @@ struct Backend {
 
 extern Backend* g_backend;
 Backend* create_d3d12_backend();   // d3d12.cpp (needs the window)
+#ifndef _WIN32
+Backend* create_vulkan_backend();  // vulkan.cpp (Linux Shader-Hybrid Vulkan 1.3 backend)
+#endif
 Backend* create_null_backend();    // fifo.cpp: methods are recorded, nothing is drawn
 
 // The FIFO thread's progress, for tests and diagnostics.

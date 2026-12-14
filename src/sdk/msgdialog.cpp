@@ -4,7 +4,9 @@
 // player pressed a button. The PC shows a Windows message box instead (OK, or Yes / No) and calls the callback
 // as soon as it closed; with GOWC_HEADLESS set no box is shown and the answer is "yes" / "ok". The content
 // error dialog's "no space, exit" type quits the program after the box, as the system does.
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -27,6 +29,7 @@ bool headless() {
     return e && *e && *e != '0';
 }
 
+#ifdef _WIN32
 std::wstring widen(const char* utf8) {
     const int n = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
     std::wstring w(n > 0 ? size_t(n) : 1, L'\0');
@@ -41,6 +44,13 @@ bool ask(const char* msg, bool yes_no) {
     const UINT kind = yes_no ? MB_YESNO | MB_ICONQUESTION : MB_OK | MB_ICONINFORMATION;
     return MessageBoxW(nullptr, text.c_str(), L"God of War Collection", kind | MB_SETFOREGROUND) != IDNO;
 }
+#else
+bool ask(const char* msg, bool yes_no) {
+    (void)yes_no;
+    std::fprintf(stderr, "[msgdialog] auto-yes: %s\n", msg ? msg : "");
+    return true;
+}
+#endif
 
 }  // namespace
 

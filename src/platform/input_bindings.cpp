@@ -1,8 +1,17 @@
 // SuperMedo God of War Collection PC - PC feature: the controls (see input_bindings.h).
 #include "platform/input_bindings.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <xinput.h>
+#else
+#include "platform/linux_compat.h"
+#include "platform/linux_sdl3.h"
+using WORD = uint16_t;
+static inline short GetAsyncKeyState(int vk) {
+    return (vk > 0 && vk < 256 && gowc::platform::sdl3::key_state()[vk]) ? short(0x8000) : 0;
+}
+#endif
 
 #include <atomic>
 #include <cstdlib>

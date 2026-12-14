@@ -9,6 +9,7 @@
 // by the device: WASAPI wakes the thread through its event and takes whole blocks while its 40 ms buffer has
 // room; waveOut keeps eight 16-bit blocks queued. With GOWC_HEADLESS set there is no device; the thread keeps
 // the pace with the clock.
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
@@ -17,6 +18,10 @@
 #include <ksmedia.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#else
+#include "platform/linux_compat.h"
+#include "platform/linux_sdl3.h"
+#endif
 
 #include <atomic>
 #include <algorithm>
@@ -310,6 +315,7 @@ void mix_block_locked(f32* mix) {
     mix_block(mix);
 }
 
+#ifdef _WIN32
 // the COM GUIDs (spelled out: the MinGW import libraries do not carry all of them)
 constexpr GUID kClsidMMDeviceEnumerator = {0xbcde0395, 0xe52f, 0x467c, {0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}};
 constexpr GUID kIidIMMDeviceEnumerator = {0xa95664d2, 0x9614, 0x4f35, {0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}};
@@ -519,6 +525,41 @@ void audio_thread() {
     release(en);
     if (com) CoUninitialize();
 }
+#else
+void audio_thread() {
+    gowc::linux_compat::set_thread_name("gowc audio");
+    const char* mute = std::getenv("GOWC_MUTE");
+    const bool silent = std::getenv("GOWC_HEADLESS") != nullptr || (mute && *mute && *mute != '0');
+    namespace sdl3 = gowc::platform::sdl3;
+    sdl3::SDL_AudioStream* stream = nullptr;
+    const sdl3::Api& s = sdl3::api();
+    if (!silent && s.ok && s.InitSubSystem(sdl3::kInitAudio)) {
+        sdl3::SDL_AudioSpec spec{sdl3::kAudioF32LE, 2, 48000};
+        stream = s.OpenAudioDeviceStream(sdl3::kAudioDefaultPlayback, &spec, nullptr, nullptr);
+        if (stream) {
+            s.ResumeAudioStreamDevice(stream);
+            gowc::log("[audio] SDL3 playback started (48 kHz stereo float)\n");
+        }
+    }
+    const auto period = std::chrono::nanoseconds(u64(kFrames) * 1000000000ull / 48000ull);
+    auto next = std::chrono::steady_clock::now() + period;
+    f32 block[kFrames * 2];
+    constexpr int kBlockBytes = int(kFrames * 2 * sizeof(f32));
+    while (!g_quit.load()) {
+        if (stream) {
+            // Keep ~3 blocks (16 ms) buffered in SDL3 while staying clock-paced
+            while (!g_quit.load() && s.GetAudioStreamQueued(stream) > kBlockBytes * 4)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } else {
+            std::this_thread::sleep_until(next);
+            next += period;
+        }
+        mix_block_locked(block);
+        if (stream) s.PutAudioStreamData(stream, block, kBlockBytes);
+    }
+    if (stream) s.DestroyAudioStream(stream);
+}
+#endif
 
 }  // namespace
 

@@ -4,7 +4,15 @@
 //
 // The game (and its SPU programs, as C++) write RSX method words into command buffers in main memory and move
 // CellGcmControl.put; this thread runs from get to put like the RSX front end did. Words are big-endian.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <chrono>
+#include <immintrin.h>
+#include <sched.h>
+#include <unistd.h>
+#include "platform/linux_compat.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -29,11 +37,20 @@ Backend* g_backend = nullptr;
 Memory g_mem;
 State g;
 RsxTimes g_rsx_times;
+#ifdef _WIN32
 uint64_t rsx_ticks() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return uint64_t(t.QuadPart); }
+#else
+uint64_t rsx_ticks() { return platform::timebase(); }
+#endif
 u64 time_ns() { return platform::system_time_us() * 1000ull; }
 
 bool headless() {
-    static const bool h = [] { const char* e = std::getenv("GOWC_HEADLESS"); return e && *e && *e != '0'; }();
+    static const bool h = [] {
+        const char* vko = std::getenv("GOWC_VK_OFFSCREEN");
+        if (vko && *vko && *vko != '0') return false;   // PC Linux: offscreen Vulkan GPU rendering
+        const char* e = std::getenv("GOWC_HEADLESS");
+        return e && *e && *e != '0';
+    }();
     return h;
 }
 
@@ -79,7 +96,11 @@ void queue_callback(Handler h, u32 arg) {
 }
 
 void callback_thread() {
+#ifdef _WIN32
     SetThreadDescription(GetCurrentThread(), L"gcm callbacks");
+#else
+    gowc::linux_compat::set_thread_name("gcm callbacks");
+#endif
     for (;;) {
         std::pair<Handler, u32> e;
         {
@@ -93,6 +114,7 @@ void callback_thread() {
 }
 
 // ---------------------------------------------------------------- vblank (59.94 Hz)
+#ifdef _WIN32
 u32 g_vblank_seq = 0;   // WaitOnAddress target
 
 void vblank_thread() {
@@ -123,6 +145,35 @@ void wait_vblank() {
     u32 s = __atomic_load_n(&g_vblank_seq, __ATOMIC_SEQ_CST);
     while (__atomic_load_n(&g_vblank_seq, __ATOMIC_SEQ_CST) == s) WaitOnAddress(&g_vblank_seq, &s, sizeof s, 20);
 }
+#else
+std::mutex g_vblank_mx;
+std::condition_variable g_vblank_cv;
+u32 g_vblank_seq = 0;
+
+void vblank_thread() {
+    gowc::linux_compat::set_thread_name("rsx vblank");
+    using clock = std::chrono::steady_clock;
+    const auto t0 = clock::now();
+    constexpr double period_ns = 1001.0 / 60000.0 * 1e9;
+    for (uint64_t n = 1;; n++) {
+        auto due = t0 + std::chrono::nanoseconds(int64_t(double(n) * period_ns));
+        std::this_thread::sleep_until(due);
+        g.vblank_count++;
+        {
+            std::lock_guard lk(g_vblank_mx);
+            g_vblank_seq++;
+        }
+        g_vblank_cv.notify_all();
+        if (Handler h = g.vblank_handler.load()) queue_callback(h, 1);
+    }
+}
+
+void wait_vblank() {
+    std::unique_lock lk(g_vblank_mx);
+    const u32 s = g_vblank_seq;
+    g_vblank_cv.wait_for(lk, std::chrono::milliseconds(20), [&] { return g_vblank_seq != s; });
+}
+#endif
 
 // ---------------------------------------------------------------- flips
 // A VSYNC flip (cellGcmSetFlipMode(CELL_GCM_DISPLAY_VSYNC)) holds the RSX until the next vertical blank, so the
@@ -144,6 +195,7 @@ void do_flip(u32 id) {
         return !std::getenv("GOWC_PADSCRIPT") && !std::getenv("GOWC_PADFILE") && !std::getenv("GOWC_HEADLESS");
     }();
     if (platform::settings::fps_unlocked()) {
+#ifdef _WIN32
         // PC: unlocked frame rate (the games step by each frame's real time then; see frame_timing_update), held
         // to settings.ini's MaxFPS, by default the refresh rate of the monitor showing the window (more frames than
         // it shows only take time from the games' loading threads), twice it with VSync off
@@ -178,6 +230,20 @@ void do_flip(u32 id) {
             }
             next.QuadPart = std::max(next.QuadPart + period, now.QuadPart - period);
         }
+#else
+        int max = platform::settings::get(platform::settings::kMaxFps);
+        if (max > 0) {
+            static uint64_t next = 0;
+            const uint64_t period = platform::timebase_freq() / uint64_t(max);
+            uint64_t now = platform::timebase();
+            if (next > now && next - now > period) next = now;
+            if (now < next) {
+                std::this_thread::sleep_for(std::chrono::nanoseconds(next - now));
+                now = platform::timebase();
+            }
+            next = std::max(next + period, now > period ? now - period : uint64_t(0));
+        }
+#endif
         last_flip_vblank = g.vblank_count.load();
     } else if (!no_vsync && g.flip_mode.load() == 1) {
         do wait_vblank();
@@ -257,8 +323,12 @@ void sem_wait(u32 addr, u32 value, u32 get) {
     RsxTimer timer_(g_rsx_times.sem);
     for (u32 spin = 0; ld32_acq(addr) != value; spin++) {
         if (spin < 2000) _mm_pause();
+#ifdef _WIN32
         else if (spin < 2100) SwitchToThread();
         else Sleep(0);
+#else
+        else ::sched_yield();
+#endif
     }
 }
 
@@ -505,11 +575,19 @@ void dump_history(u32 get) {
 
 [[noreturn]] void halt(const char* why, u32 get, u32 cmd) {
     gowc::log("[rsx] FIFO stopped: %s (get %08x, command %08x)\n", why, get, cmd);
+#ifdef _WIN32
     for (;;) Sleep(1000);
+#else
+    for (;;) ::sleep(1);
+#endif
 }
 
 void fifo_thread() {
+#ifdef _WIN32
     SetThreadDescription(GetCurrentThread(), L"rsx fifo");
+#else
+    gowc::linux_compat::set_thread_name("rsx fifo");
+#endif
     u32 call_stack[8];
     int sp = 0;
     u32 jts_spin = 0;
@@ -522,8 +600,13 @@ void fifo_thread() {
                 if (g_backend) g_backend->idle();
             }
             if (idle < 1000) _mm_pause();
+#ifdef _WIN32
             else if (idle < 1100) SwitchToThread();
             else Sleep(idle < 5000 ? 0 : 1);
+#else
+            else if (idle < 5000) ::sched_yield();
+            else ::usleep(1000);
+#endif
             idle++;
             continue;
         }
@@ -541,7 +624,11 @@ void fifo_thread() {
                     backend_flush();
                     uint64_t t0 = rsx_ticks();
                     st32_rel(ctrl + 4, get);
+#ifdef _WIN32
                     if (++jts_spin > 2000) Sleep(0);
+#else
+                    if (++jts_spin > 2000) ::sched_yield();
+#endif
                     g_rsx_times.jts += rsx_ticks() - t0;
                 } else {
                     jts_spin = 0;

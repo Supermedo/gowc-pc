@@ -1,7 +1,12 @@
 // SuperMedo God of War Collection PC - PC feature: the controls screen (see pc_menu.h).
 #include "platform/pc_menu.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "platform/linux_compat.h"
+static inline short GetAsyncKeyState(int) { return 0; }
+#endif
 
 #include <algorithm>
 #include <cstdio>

@@ -38,7 +38,16 @@ extern gowc::be<gowc::u32> g_00576834;   // set: a level's neighbours come from 
 extern gowc::be<gowc::u32> g_00577e5c;   // ... unless this is set too
 extern gowc::be<gowc::u32> g_00576790;   // the "GBL_Global" block: +0x3ec / +0x3f0 the level heap sizes by name
 // not decompiled yet (GOW2)
+#ifdef _WIN32
 extern "C++" { extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long, unsigned long, void**, unsigned long*);
+#else
+#include <execinfo.h>
+extern "C++" {
+static inline unsigned short RtlCaptureStackBackTrace(unsigned long, unsigned long max_n, void** bt, unsigned long*) {
+    int n = ::backtrace(bt, int(max_n));
+    return n > 0 ? static_cast<unsigned short>(n) : 0;
+}
+#endif
 extern gowc::be<gowc::f32> g_00575268;   // the script time (n1 test aid logs)
 
 namespace gowc::game { void script_level_release2(gowc::engine::ObjClass* level); } }   // 0x22af0 (script_frame2.cpp)

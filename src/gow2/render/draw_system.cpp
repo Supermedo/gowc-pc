@@ -3,6 +3,7 @@
 // screen effects in the rings instead (Bloom, FSWarp, the spare-target command, CameraFilter, Fog), each named in the
 // current frame ("RFX_<name>") with a script type ("SCR_<name>"); the four kinds' effects are also kept in
 // 0x7f0e78. The pass lists are made inline with GOW2's tables, the per-frame counters are 0x34 bytes.
+#include <cmath>
 #include <cstdio>
 #include <initializer_list>
 
@@ -510,8 +511,8 @@ void resolve_strip2(Shader* shader, u32 split, const be<f32>* u, const be<f32>* 
             const f32 t = band_at[i];
             const f32 y = -((t + t) - 1.0f);
             const be<f32>* c = &band_color[i * 4];
-            resolve_vertex2(&p[0], -1.0f, y, z, c, std::fmaf(du_left, t, u0), std::fmaf(dv_left, t, v0));
-            resolve_vertex2(&p[1], 1.0f, y, z, c, std::fmaf(du_right, t, u2), std::fmaf(dv_right, t, v2));
+            resolve_vertex2(&p[0], -1.0f, y, z, c, std::fma(du_left, t, u0), std::fma(dv_left, t, v0));
+            resolve_vertex2(&p[1], 1.0f, y, z, c, std::fma(du_right, t, u2), std::fma(dv_right, t, v2));
         }
     }
     vertex_format_set_stream(&format, 0, 0, 0x24, 1, &vb);      // position: float3
@@ -682,12 +683,13 @@ void frame_draw2(ObjClass* sys) {
 
     engine::Stopwatch sw;
     sound::stopwatch_construct_alt(&sw);
+    // Keep the storage alive for frame_draw2 so GCC stack-slot reuse cannot overwrite dc->view before resolve_strip2
+    SceneView frame_view;
     {
         DrawContext* dc = g_draw_context.get();
-        SceneView v;
-        view_construct(&v);
-        draw_context_set_view(dc, &v);   // (left pointing at the destroyed view, as on the PS3)
-        view_destruct(&v);
+        view_construct(&frame_view);
+        draw_context_set_view(dc, &frame_view);   // (left pointing at the destroyed view, as on the PS3)
+        view_destruct(&frame_view);
     }
     const RenderTargets main_target = targets2(rs_texture2(0x30768), nullptr, rs_texture2(0x3076c), 0);
     const RenderTargets aa_scene = targets2(rs_texture2(0x30764), nullptr, rs_texture2(0x30770), 0);

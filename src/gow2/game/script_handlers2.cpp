@@ -58,7 +58,15 @@ extern gowc::u8 g_005752e8[0x18];        // +0x10 the script time restarts (no t
 extern gowc::be<gowc::u32> g_005752d4;   // messages sent by scripts this frame (nonzero: no checkpoint saves)
 }
 extern int g_ptdbg2;   // (PC test aid, b192: coll_level.cpp prints point-query candidates)
+#ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long, unsigned long, void**, unsigned long*);
+#else
+#include <execinfo.h>
+static inline unsigned short RtlCaptureStackBackTrace(unsigned long, unsigned long max_n, void** bt, unsigned long*) {
+    int n = ::backtrace(bt, int(max_n));
+    return n > 0 ? static_cast<unsigned short>(n) : 0;
+}
+#endif
 namespace gowc::engine {
 void message_post2(ObjClass* sys, void* instance, const void* msg);   // 0x2347b4 (post_office.cpp)
 void anim_player_seek2(void* anim, f32 time);   // 0x20e36c (class3_track2.cpp)

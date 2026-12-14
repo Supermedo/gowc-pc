@@ -6,8 +6,53 @@
 #include "platform/pc_menu.h"
 #include "platform/settings.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <xinput.h>
+#else
+#include <chrono>
+#include "platform/linux_compat.h"
+#include "platform/window.h"
+using WORD = uint16_t;
+using SHORT = int16_t;
+using ULONGLONG = uint64_t;
+#define XINPUT_GAMEPAD_TRIGGER_THRESHOLD 30
+struct XINPUT_GAMEPAD {
+    WORD wButtons = 0;
+    uint8_t bLeftTrigger = 0;
+    uint8_t bRightTrigger = 0;
+    SHORT sThumbLX = 0;
+    SHORT sThumbLY = 0;
+    SHORT sThumbRX = 0;
+    SHORT sThumbRY = 0;
+};
+struct XINPUT_STATE { uint32_t dwPacketNumber = 0; XINPUT_GAMEPAD Gamepad{}; };
+struct XINPUT_VIBRATION { WORD wLeftMotorSpeed = 0; WORD wRightMotorSpeed = 0; };
+static inline ULONGLONG GetTickCount64() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+static inline uint32_t XInputGetState(uint32_t idx, XINPUT_STATE* st) {
+    if (idx != 0 || !st) return 1167;
+    gowc::platform::window::LinuxGamepadState gp{};
+    if (!gowc::platform::window::poll_gamepad(gp)) return 1167;
+    st->Gamepad.wButtons = gp.buttons;
+    st->Gamepad.bLeftTrigger = gp.lt;
+    st->Gamepad.bRightTrigger = gp.rt;
+    st->Gamepad.sThumbLX = gp.lx;
+    st->Gamepad.sThumbLY = gp.ly;
+    st->Gamepad.sThumbRX = gp.rx;
+    st->Gamepad.sThumbRY = gp.ry;
+    return 0;
+}
+static inline uint32_t XInputSetState(uint32_t idx, XINPUT_VIBRATION* v) {
+    if (idx == 0 && v) gowc::platform::window::set_gamepad_rumble(v->wLeftMotorSpeed, v->wRightMotorSpeed);
+    return 0;
+}
+#ifndef ERROR_SUCCESS
+#define ERROR_SUCCESS 0
+#endif
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -220,11 +265,15 @@ const std::vector<ScriptStep>& pad_file_script() {
     return steps;
 }
 bool own_window_focused() {
+#ifdef _WIN32
     DWORD pid = 0;
     HWND w = GetForegroundWindow();
     if (!w) return false;
     GetWindowThreadProcessId(w, &pid);
     return pid == GetCurrentProcessId();
+#else
+    return gowc::platform::window::has_focus();
+#endif
 }
 // (PC: the keyboard map that was here - Enter start, Backspace select, arrows the d-pad, Space / K cross,
 // L circle, J square, I triangle, Q / E L1 / R1, 1 / 3 L2 / R2, W/A/S/D the left stick - is now the default of the

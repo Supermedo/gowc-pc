@@ -10,7 +10,15 @@
 // `taskkill /F /IM gow1.exe` gives exit code 1, Stop-Process gives 255, Task Manager 1).
 #include "platform/exit_trace.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <csignal>
+#include <execinfo.h>
+#include <initializer_list>
+#include <pthread.h>
+#include <unistd.h>
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -26,6 +34,7 @@ void line(const char* text) {
     std::fflush(stderr);
 }
 
+#ifdef _WIN32
 // "  #n module+0xoffset" for each frame (skip = frames of this file to leave out)
 void print_stack(ULONG skip) {
     void* frames[32];
@@ -117,6 +126,37 @@ LONG WINAPI on_unhandled(EXCEPTION_POINTERS* ep) {
     print_context_stack(*ep->ContextRecord);
     return EXCEPTION_CONTINUE_SEARCH;
 }
+#else
+void print_stack(int skip) {
+    void* frames[32];
+    const int n = ::backtrace(frames, 32);
+    char** syms = ::backtrace_symbols(frames, n);
+    char buf[256];
+    for (int i = skip; i < n; ++i) {
+        if (syms && syms[i]) std::snprintf(buf, sizeof buf, "  #%d %s\n", i - skip, syms[i]);
+        else std::snprintf(buf, sizeof buf, "  #%d %p\n", i - skip, frames[i]);
+        line(buf);
+    }
+    std::free(syms);
+}
+
+void on_exit() {
+    char buf[128];
+    std::snprintf(buf, sizeof buf, "[exit] exit() on thread %llu\n", (unsigned long long)::pthread_self());
+    line(buf);
+    print_stack(1);
+}
+
+void on_signal(int sig, siginfo_t* si, void*) {
+    char buf[200];
+    std::snprintf(buf, sizeof buf, "[exit] crash: signal %d at %p (addr %p) thread %llu\n", sig,
+                  si ? si->si_addr : nullptr, si ? si->si_addr : nullptr, (unsigned long long)::pthread_self());
+    line(buf);
+    print_stack(1);
+    std::signal(sig, SIG_DFL);
+    std::raise(sig);
+}
+#endif
 
 }  // namespace
 
@@ -125,15 +165,30 @@ void install() {
     if (done) return;
     done = true;
     char buf[64];
+#ifdef _WIN32
     std::snprintf(buf, sizeof buf, "[proc] pid %lu\n", GetCurrentProcessId());
     gowc::log("%s", buf);
     std::atexit(on_exit);
     SetUnhandledExceptionFilter(on_unhandled);
+#else
+    std::snprintf(buf, sizeof buf, "[proc] pid %d\n", int(::getpid()));
+    gowc::log("%s", buf);
+    std::atexit(on_exit);
+    struct sigaction sa {};
+    sa.sa_sigaction = on_signal;
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    sigemptyset(&sa.sa_mask);
+    for (int s : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT}) ::sigaction(s, &sa, nullptr);
+#endif
 }
 
 void note(const char* what) {
     char buf[200];
+#ifdef _WIN32
     std::snprintf(buf, sizeof buf, "[exit] %s (thread %lu)\n", what, GetCurrentThreadId());
+#else
+    std::snprintf(buf, sizeof buf, "[exit] %s (thread %llu)\n", what, (unsigned long long)::pthread_self());
+#endif
     line(buf);
     print_stack(1);
 }

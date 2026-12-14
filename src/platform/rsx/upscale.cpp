@@ -3,6 +3,7 @@
 // DLSS: NVIDIA's NGX library through tools/ngx_shim (gowc_ngx.dll, ngx_shim_api.h): the library is MSVC-only.
 // FSR: AMD's FidelityFX API (third_party/fsr, SDK 2.4.0): the loader DLL, functions taken with GetProcAddress.
 // Both are loaded at run time: without the DLLs (or on a GPU that cannot run them) the option is not offered.
+#ifdef _WIN32
 #define WIDL_EXPLICIT_AGGREGATE_RETURNS
 #include <windows.h>
 #include <d3d12.h>
@@ -999,3 +1000,31 @@ void composite(ID3D12GraphicsCommandList* cl, Tex color, uint64_t rtv, uint32_t 
 }
 
 }  // namespace gowc::rsx::ups
+#else
+#include "platform/rsx/upscale.h"
+namespace gowc::rsx::ups {
+bool available(int which) { return which == kOff; }
+void init(ID3D12Device*, WaitIdle, void*, uint64_t) {}
+void next_frame(uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, float, uint64_t) {}
+bool active() { return false; }
+bool scene_phase() { return false; }
+float target_scale(int s) { return float(s < 1 ? 1 : s > 3 ? 3 : s); }
+uint32_t scale_gen(int s) { return uint32_t(s < 1 ? 1 : s > 3 ? 3 : s); }
+float output_scale() { return 1.0f; }
+bool mv_draw(uint32_t) { return false; }
+float mip_bias() { return 0.0f; }
+void count_mip(bool) {}
+bool cut_shot(uint64_t) { return false; }
+std::string vs_variant(const std::string&) { return {}; }
+std::string ps_variant(const std::string&) { return {}; }
+void draw_constants(float*, bool, bool) {}
+uint64_t mv_rtv(ID3D12GraphicsCommandList*, uint32_t, uint32_t, uint32_t, uint32_t) { return 0; }
+bool snapshot(const void*, uint32_t, uint64_t*) { return false; }
+uint64_t prev_constants(uint64_t, uint64_t cur, bool, bool) { return cur; }
+void resolve_seen(uint32_t) {}
+bool upscale(ID3D12GraphicsCommandList*, Tex, Tex, uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
+void composite(ID3D12GraphicsCommandList*, Tex, uint64_t, uint32_t, Tex, uint64_t, uint32_t, uint8_t, uint32_t, uint32_t) {}
+void flip_written() {}
+void camera(const float[16], float, float, float, float, float) {}
+}  // namespace gowc::rsx::ups
+#endif

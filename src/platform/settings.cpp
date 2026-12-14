@@ -1,7 +1,11 @@
 // SuperMedo God of War Collection PC - the PC settings, see settings.h.
 #include "platform/settings.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "platform/linux_compat.h"
+#endif
 
 #include <atomic>
 #include <cstdio>
@@ -64,6 +68,7 @@ std::atomic<int> g_val[kKeyCount];
 std::once_flag g_once;
 std::mutex g_file_lock;
 
+#ifdef _WIN32
 std::wstring file_path() {
     wchar_t exe[MAX_PATH];
     const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
@@ -71,12 +76,19 @@ std::wstring file_path() {
     const size_t slash = p.find_last_of(L"\\/");
     return (slash == std::wstring::npos ? std::wstring() : p.substr(0, slash + 1)) + L"settings.ini";
 }
+#else
+std::string file_path() { return (gowc::linux_compat::exe_dir() / "settings.ini").string(); }
+#endif
 
 int clamp(Key k, int v) { return v < kDefs[k].lo ? kDefs[k].lo : v > kDefs[k].hi ? kDefs[k].hi : v; }
 
 void load() {
     for (int k = 0; k < kKeyCount; ++k) g_val[k] = kDefs[k].def;
+#ifdef _WIN32
     FILE* f = _wfopen(file_path().c_str(), L"rb");
+#else
+    FILE* f = std::fopen(file_path().c_str(), "rb");
+#endif
     if (!f) return;
     char line[256];
     while (std::fgets(line, sizeof line, f)) {
@@ -95,7 +107,11 @@ void ensure() { std::call_once(g_once, load); }
 
 void save() {
     std::lock_guard lk(g_file_lock);
+#ifdef _WIN32
     FILE* f = _wfopen(file_path().c_str(), L"wb");
+#else
+    FILE* f = std::fopen(file_path().c_str(), "wb");
+#endif
     if (!f) return;
     std::fputs("; God of War Collection PC settings\r\n", f);
     for (int k = 0; k < kKeyCount; ++k) {

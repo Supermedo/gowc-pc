@@ -267,7 +267,7 @@ void retune_voices() {
                 if (h->flags & 2) continue;
                 f32 scale = powf(2.0f, f32(s16(h->pitch_mod)) / 1536.0f);
                 Voice* voice = &g_voices[v];
-                scale = scale * voice->base_pitch;
+                scale = scale * voice->base_pitch();
                 voice->_48 = 0;
                 synth_set_voice_pitch(u32(v), s32(scale * 4096.0f));
             }

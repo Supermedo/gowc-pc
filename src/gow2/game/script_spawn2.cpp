@@ -23,7 +23,15 @@
 #include "gow2/game/level_system2.h"
 #include "sdk/libc.h"
 
+#ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long, unsigned long, void**, unsigned long*);
+#else
+#include <execinfo.h>
+static inline unsigned short RtlCaptureStackBackTrace(unsigned long, unsigned long max_n, void** bt, unsigned long*) {
+    int n = ::backtrace(bt, int(max_n));
+    return n > 0 ? static_cast<unsigned short>(n) : 0;
+}
+#endif
 
 namespace gowc::engine { void instance_def_release2(Instance* in); }   // 0x24ea98 (instance_put2.cpp)
 namespace gowc::game { void entity_release2(gowc::u32 e); }   // 0x14c04 (script_frame2.cpp)
