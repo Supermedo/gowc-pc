@@ -225,9 +225,9 @@ PickerResult native_pick_iso(const std::string& title) {
 #endif
 }
 
-std::string steam_mode_label(const std::string& mode, bool native_linux) {
+std::string steam_mode_label(const std::string& mode) {
     if (mode == "appimage") return "This Launcher (AppImage)";
-    if (mode == "separate") return native_linux ? "GoW I & II (Native Linux)" : "GoW I & II Separate";
+    if (mode == "separate") return "GoW I & II Separate";
     if (mode == "launcher") return "Collection (gamesel.exe)";
     return mode;
 }
@@ -1677,7 +1677,7 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
         RectF sr = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "Add to Steam", 13.0f * s,
                                         hover_hit_id_ == "opt_add_steam", can_add, can_add, TextAlign::Right);
         draw_cycler("opt_steam_mode", "steam_mode_prev", "steam_mode_next",
-                    steam_mode_label(steam_mode_, using_native_linux()),
+                    steam_mode_label(steam_mode_),
                     active ? kPaletteSelected : kPaletteOptionValue, cur_y, active,
                     available_steam_modes().size() > 1, [this](int d) { cycle_steam_mode(d); });
         hitboxes_.push_back(HitBox{"opt_add_steam", "opt_steam_mode", sr.x, sr.y, sr.w, sr.h, can_add, [this]() { on_add_to_steam(); }});
