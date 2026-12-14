@@ -534,8 +534,7 @@ void draw_ctl_row(ui::Canvas& c) {
     static const char* const kNames[4] = {"Classic", "Classic+", "Modern", "Southpaw"};
     static const char* const kNotes[4][2] = {
         {"The original PlayStation 2 controls.", ""},
-        {"The original PlayStation 2 controls, with Circle to go back in menus and Start to pause.",
-         "Photo mode (when on): tap R3."},
+        {"Circle goes back in menus. Start pauses. R3 tap: photo mode.", ""},
         {"Right stick: camera. Hold L1 and tilt the left stick to roll. R3: Rage.",
          "L3 + R3: photo mode. Circle goes back in menus, Start pauses."},
         {"Modern with the sticks swapped: the right stick moves, the left one looks.",
