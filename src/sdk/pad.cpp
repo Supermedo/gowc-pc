@@ -3,6 +3,7 @@
 #include "sdk/ps3_api.h"
 #include "platform/rsx/gcm_state.h"
 #include "platform/input_bindings.h"
+#include "platform/pc_camera.h"
 #include "platform/pc_menu.h"
 #include "platform/ps_pad.h"
 #include "platform/settings.h"
@@ -381,14 +382,23 @@ s32 cellPadGetData(u32 port, CellPadData* data) {
             mp = bindings::map(raw_on ? &raw : nullptr, focused);
         }
     }
-    u32 d1 = mp.d1 | sp.d1, d2 = mp.d2 | sp.d2;
-    data->button[2] = u16(d1);
-    data->button[3] = u16(d2);
-    data->button[4] = set_rx ? sp.rx : mp.rx;
-    data->button[5] = set_ry ? sp.ry : mp.ry;
-    data->button[6] = set_lx ? sp.lx : mp.lx;
-    data->button[7] = set_ly ? sp.ly : mp.ly;
-    for (int i = 0; i < 12; ++i) data->button[8 + i] = u16(mp.press[i] > sp.press[i] ? mp.press[i] : sp.press[i]);
+    bindings::Ps3Pad all{};
+    all.d1 = mp.d1 | sp.d1;
+    all.d2 = mp.d2 | sp.d2;
+    all.rx = set_rx ? sp.rx : mp.rx;
+    all.ry = set_ry ? sp.ry : mp.ry;
+    all.lx = set_lx ? sp.lx : mp.lx;
+    all.ly = set_ly ? sp.ly : mp.ly;
+    for (int i = 0; i < 12; ++i) all.press[i] = mp.press[i] > sp.press[i] ? mp.press[i] : sp.press[i];
+    // PC feature: the camera options take their controls out of the read (platform/pc_camera.h; nothing when off)
+    gowc::platform::pc_camera::filter_pad(all, focused);
+    data->button[2] = u16(all.d1);
+    data->button[3] = u16(all.d2);
+    data->button[4] = all.rx;
+    data->button[5] = all.ry;
+    data->button[6] = all.lx;
+    data->button[7] = all.ly;
+    for (int i = 0; i < 12; ++i) data->button[8 + i] = u16(all.press[i]);
     return 0;
 }
 

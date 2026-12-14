@@ -1,0 +1,421 @@
+// SuperMedo God of War Collection PC - PC feature (no PS3 counterpart): the camera options (see pc_camera.h).
+#include "platform/pc_camera.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "platform/settings.h"
+
+namespace gowc::platform::pc_camera {
+namespace {
+
+namespace st = gowc::platform::settings;
+
+// (PC test aid GOWC_FREECAM, never in the player's menu) the debug free camera: 1 F3 (or an R3 tap while photo
+// mode is off) toggles it in play, 2 on at once. The world keeps running and the HUD stays.
+int free_cam_var() {
+    static const int v = [] { const char* e = std::getenv("GOWC_FREECAM"); if (!e || !*e || *e == '0') return 0; return std::atoi(e) > 1 ? std::atoi(e) : 1; }();
+    return v;
+}
+
+constexpr float kPi = 3.14159265f;
+constexpr float kDeg = kPi / 180.0f;
+
+// PS3 libpad digital bits (input_bindings.cpp map())
+constexpr uint32_t kD1Select = 0x01, kD1L3 = 0x02, kD1R3 = 0x04, kD1Start = 0x08, kD1Up = 0x10, kD1Right = 0x20,
+                   kD1Down = 0x40, kD1Left = 0x80;
+constexpr uint32_t kD2L2 = 0x01, kD2R2 = 0x02, kD2L1 = 0x04, kD2R1 = 0x08, kD2Triangle = 0x10, kD2Circle = 0x20,
+                   kD2Cross = 0x40, kD2Square = 0x80;
+
+// ---- small vector helpers (native floats)
+struct V3 { float x, y, z; };
+V3 row(const float* m, int r) { return {m[r * 4], m[r * 4 + 1], m[r * 4 + 2]}; }
+void set_row(float* m, int r, V3 v) { m[r * 4] = v.x, m[r * 4 + 1] = v.y, m[r * 4 + 2] = v.z; }
+V3 add(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+V3 sub(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+V3 mul(V3 a, float k) { return {a.x * k, a.y * k, a.z * k}; }
+float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+V3 cross(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+float len(V3 a) { return std::sqrt(dot(a, a)); }
+V3 norm(V3 a) {
+    const float l = len(a);
+    return l > 1e-12f ? mul(a, 1.0f / l) : a;
+}
+// v turned by `a` radians about the unit axis k (Rodrigues)
+V3 rotate(V3 v, V3 k, float a) {
+    const float c = std::cos(a), s = std::sin(a);
+    return add(add(mul(v, c), mul(cross(k, v), s)), mul(k, dot(k, v) * (1.0f - c)));
+}
+// the matrix's axes turned about `axis` through `pivot` (the position too)
+void orbit(float* m, V3 pivot, V3 axis, float a) {
+    if (a == 0.0f) return;
+    for (int r = 0; r < 3; ++r) set_row(m, r, rotate(row(m, r), axis, a));
+    set_row(m, 3, add(pivot, rotate(sub(row(m, 3), pivot), axis, a)));
+}
+// the axes made orthonormal again (z kept, x from y x z)
+void orthonormal(float* m) {
+    const V3 z = norm(row(m, 2));
+    const V3 x = norm(cross(row(m, 1), z));
+    const V3 y = cross(z, x);
+    set_row(m, 0, x), set_row(m, 1, y), set_row(m, 2, z);
+}
+bool finite(const float* m) {
+    for (int i = 0; i < 16; ++i)
+        if (!std::isfinite(m[i])) return false;
+    return true;
+}
+
+// real seconds since the last call through this clock (capped: a hitch does not throw the camera)
+struct Clock {
+    LARGE_INTEGER last{};
+    float step() {
+        static LARGE_INTEGER freq = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f; }();
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        const float dt = last.QuadPart ? float(double(now.QuadPart - last.QuadPart) / double(freq.QuadPart)) : 0.0f;
+        last = now;
+        return std::clamp(dt, 0.0f, 0.1f);
+    }
+    void reset() { last.QuadPart = 0; }
+};
+
+// ---- the input taken from the pad (filter_pad) for the cameras
+struct Input {
+    float lx = 0, ly = 0, rx = 0, ry = 0;   // -1..1, y up
+    uint32_t d1 = 0, d2 = 0;                // held
+    uint32_t e1 = 0, e2 = 0;                // pressed this read
+    float mouse_dx = 0, mouse_dy = 0;       // pixels, dragging with the left mouse button (photo / free camera)
+};
+Input g_in;
+
+float stick(uint8_t b, bool flip) {
+    float f = (float(b) - 128.0f) / 127.0f;
+    if (flip) f = -f;
+    f = std::clamp(f, -1.0f, 1.0f);
+    // a small dead zone over the bindings' own (a resting stick at 0x7f / 0x80 is 0)
+    const float a = std::fabs(f);
+    if (a < 0.12f) return 0.0f;
+    return std::copysign((a - 0.12f) / 0.88f, f);
+}
+
+// ---- the flying camera (photo mode and the debug free camera)
+enum Mode { kOff, kStarting, kFlying, kLanding };
+std::atomic<int> g_photo{kOff};   // photo mode's state
+std::atomic<int> g_free{kOff};    // the debug free camera's state (kOff / kStarting / kFlying)
+std::atomic<bool> g_help{true};   // photo mode's help shown
+uint64_t g_reads = 0, g_play_read = ~0ull >> 1;
+bool g_guard = false;             // after a toggle: the pad stays idle until everything is let go
+bool g_f2_was = false, g_f3_was = false;
+
+struct Fly {
+    float m[16]{};
+    float fov = 0.95f;
+    V3 start{};
+    float saved_m[16]{};
+    float saved_fov = 0.95f;
+    Clock clock;
+
+    void begin(const float* cm, float cfov) {
+        std::memcpy(m, cm, sizeof m);
+        std::memcpy(saved_m, cm, sizeof saved_m);
+        fov = saved_fov = cfov;
+        orthonormal(m);
+        start = row(m, 3);
+        clock.reset();
+        clock.step();
+    }
+    // one frame of the controls: LS moves, RS (or a left-button mouse drag) looks, L2 / R2 down / up, L1 slow, R1
+    // fast, d-pad up / down the field of view, left / right roll, Triangle back to the start; `radius`: how far from
+    // the start it may go (0: anywhere)
+    void frame(const Input& in, float radius) {
+        const float dt = clock.step();
+        if (in.e2 & kD2Triangle) {
+            std::memcpy(m, saved_m, sizeof m);
+            orthonormal(m);
+            fov = saved_fov;
+            return;
+        }
+        float speed = 300.0f;   // world units a second (Kratos is about 100 high)
+        if (in.d2 & kD2R1) speed *= 4.0f;
+        if (in.d2 & kD2L1) speed *= 0.2f;
+        const float turn = 1.6f * dt;   // radians a second at full stick
+        float yaw = -in.rx * turn - in.mouse_dx * 0.003f;
+        float pitch = in.ry * turn - in.mouse_dy * 0.003f;
+        float roll = 0.0f;
+        if (in.d1 & kD1Left) roll += 0.6f * dt;
+        if (in.d1 & kD1Right) roll -= 0.6f * dt;
+        const V3 pos = row(m, 3);
+        orbit(m, pos, V3{0, 1, 0}, yaw);
+        orbit(m, pos, norm(row(m, 0)), pitch);
+        orbit(m, pos, norm(row(m, 2)), roll);
+        orthonormal(m);
+        const V3 x = row(m, 0), z = row(m, 2);
+        float up = 0.0f;
+        if (in.d2 & kD2R2) up += 1.0f;
+        if (in.d2 & kD2L2) up -= 1.0f;
+        // (on the level: the stick moves along the ground's plane, L2 / R2 alone change the height)
+        V3 fwd = norm(V3{-z.x, 0.0f, -z.z}), side = norm(V3{x.x, 0.0f, x.z});
+        if (len(V3{z.x, 0.0f, z.z}) < 1e-3f) fwd = norm(V3{row(m, 1).x, 0.0f, row(m, 1).z});   // looking straight down
+        V3 move = add(add(mul(side, in.lx), mul(fwd, in.ly)), V3{0, up, 0});
+        V3 p = add(pos, mul(move, speed * dt));
+        if (radius > 0.0f) {
+            const V3 d = sub(p, start);
+            const float l = len(d);
+            if (l > radius) p = add(start, mul(d, radius / l));
+        }
+        set_row(m, 3, p);
+        m[3] = m[7] = m[11] = 0.0f;
+        m[15] = 1.0f;
+        // the field of view: 10 .. 120 degrees
+        if (in.d1 & kD1Up) fov *= std::exp(-0.8f * dt);
+        if (in.d1 & kD1Down) fov *= std::exp(0.8f * dt);
+        fov = std::clamp(fov, 10.0f * kDeg, 120.0f * kDeg);
+    }
+};
+Fly g_fly;
+constexpr float kPhotoRadius = 2500.0f;   // photo mode stays near where it started (what is far may not be loaded)
+
+// ---- the nudge
+struct Nudge {
+    float yaw = 0, pitch = 0;   // degrees now
+    float tyaw = 0, tpitch = 0; // degrees wanted (from the stick, 0 when let go)
+    Clock clock;
+} g_nudge;
+constexpr float kNudgeYaw = 14.0f, kNudgePitch = 9.0f;   // degrees at full stick
+
+bool key_edge(int vk, bool focused, bool& was) {
+    const bool now = focused && (GetAsyncKeyState(vk) & 0x8000) != 0;
+    const bool e = now && !was;
+    was = now;
+    return e;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------------------------------------
+// the pad
+
+void filter_pad(bindings::Ps3Pad& p, bool focused) {
+    ++g_reads;
+    const bool photo_on = st::get(st::kPhotoMode) != 0;
+    const int free_var = free_cam_var();
+    const bool nudge_on = st::get(st::kCameraNudge) != 0;
+    // (all off: the pad is left as it is)
+    if (!photo_on && !free_var && !nudge_on && g_photo == kOff && g_free == kOff && !g_guard) {
+        g_f2_was = g_f3_was = false;
+        return;
+    }
+    const bool in_play = g_reads - g_play_read <= 3;
+    // R3 is ours while any of these is on (the games use it only for port debug aids): a tap (let go within
+    // 0.35 s, the right stick left alone) toggles the photo / free camera, a hold turns the right stick into the nudge
+    bool tap = false, rage = false;
+    {
+        static ULONGLONG down_at = 0;
+        static bool r3_was = false, moved = false;
+        // (with L3 held, R3 is the game's: L3 + R3 is Rage)
+        rage = (p.d1 & kD1L3) != 0;
+        const bool r3 = (p.d1 & kD1R3) != 0 && !rage;
+        const ULONGLONG now = GetTickCount64();
+        if (r3 && !r3_was) down_at = now, moved = false;
+        if (rage) moved = true;
+        if (r3 && (stick(p.rx, false) != 0.0f || stick(p.ry, true) != 0.0f)) moved = true;
+        if (!r3 && r3_was && !moved && now - down_at < 350) tap = true;
+        r3_was = r3;
+    }
+    const bool combo_edge = tap;
+    const bool f2 = key_edge(VK_F2, focused, g_f2_was);
+    const bool f3 = key_edge(VK_F3, focused, g_f3_was);
+
+    // the cameras' input this read
+    Input in;
+    in.lx = stick(p.lx, false), in.ly = stick(p.ly, true);
+    in.rx = stick(p.rx, false), in.ry = stick(p.ry, true);
+    in.e1 = p.d1 & ~g_in.d1;
+    in.e2 = p.d2 & ~g_in.d2;
+    in.d1 = p.d1, in.d2 = p.d2;
+    {
+        static POINT last{};
+        static bool dragging = false;
+        POINT now{};
+        const bool drag = focused && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && GetCursorPos(&now);
+        if (drag && dragging) in.mouse_dx = float(now.x - last.x), in.mouse_dy = float(now.y - last.y);
+        dragging = drag;
+        last = now;
+    }
+
+    // photo mode: on with an R3 tap / F2 in play; off with the same or Circle
+    if (g_photo == kStarting || g_photo == kFlying) {
+        if (combo_edge || f2 || (in.e2 & kD2Circle)) {
+            g_photo = kLanding;
+            g_guard = true;
+        } else if (in.e2 & kD2Square) {
+            g_help = !g_help;
+        }
+    } else if (photo_on && in_play && g_free == kOff && g_photo == kOff && (combo_edge || f2)) {
+        g_photo = kStarting;
+        g_help = true;
+        g_guard = true;
+    }
+    // the debug free camera
+    const bool photo_busy = g_photo != kOff;
+    if (free_var >= 2 && g_free == kOff && !photo_busy) g_free = kStarting;
+    else if (!free_var && g_free != kOff) g_free = kOff;
+    else if (free_var == 1 && !photo_busy && (f3 || (combo_edge && !photo_on)) && (g_free != kOff || in_play))
+        g_free = g_free == kOff ? kStarting : kOff, g_guard = true;
+
+    g_in = in;
+    const bool flying = g_photo != kOff || g_free != kOff;
+    if (g_guard) {
+        // the press that toggled is not the game's (nor the camera's)
+        if (!p.d1 && !p.d2) g_guard = false;
+        if (!flying) {
+            p = bindings::Ps3Pad{};
+            p.lx = p.ly = p.rx = p.ry = 0x80;
+            return;
+        }
+    }
+    if (flying) {
+        // the game sees an idle pad
+        p = bindings::Ps3Pad{};
+        p.lx = p.ly = p.rx = p.ry = 0x80;
+        return;
+    }
+    // the nudge: R3 held turns the right stick into the camera's
+    if (rage) return;
+    if (nudge_on && (p.d1 & kD1R3)) {
+        g_nudge.tyaw = -in.rx * kNudgeYaw;
+        g_nudge.tpitch = in.ry * kNudgePitch;
+        p.rx = p.ry = 0x80;
+    } else {
+        g_nudge.tyaw = g_nudge.tpitch = 0.0f;
+    }
+    p.d1 &= ~kD1R3;   // (the taps and holds above are not the game's)
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// the games' hooks
+
+void note_play_frame() { g_play_read = g_reads; }
+
+bool photo_active() { return g_photo != kOff; }
+
+bool hud_hidden() { return g_photo != kOff && g_photo != kLanding; }
+
+bool gameplay(float m[16], float* fov, const float* focus, float weight) {
+    if (!finite(m) || !std::isfinite(*fov)) return false;
+    weight = std::isfinite(weight) ? std::clamp(weight, 0.0f, 1.0f) : 1.0f;
+    float orig[16], orig_fov = *fov;
+    std::memcpy(orig, m, sizeof orig);
+    // the debug free camera replaces the whole view
+    if (g_free == kStarting) {
+        g_fly.begin(m, *fov);
+        g_free = kFlying;
+    }
+    if (g_free == kFlying) {
+        g_fly.frame(g_in, 0.0f);
+        g_in.e1 = g_in.e2 = 0;
+        g_in.mouse_dx = g_in.mouse_dy = 0;
+        std::memcpy(m, g_fly.m, sizeof g_fly.m);
+        *fov = g_fly.fov;
+        return true;
+    }
+    bool changed = false;
+    // the distance: along the line from the point looked at
+    const int dist = st::get(st::kCameraDistance);
+    if (focus && dist != 100) {
+        const V3 f{focus[0], focus[1], focus[2]};
+        set_row(m, 3, add(f, mul(sub(row(m, 3), f), float(dist) / 100.0f)));
+        changed = true;
+    }
+    // the nudge: an orbit about the point (about the camera itself when there is none), springing back
+    const float dt = g_nudge.clock.step();
+    if (st::get(st::kCameraNudge) != 0 || g_nudge.yaw != 0.0f || g_nudge.pitch != 0.0f) {
+        if (st::get(st::kCameraNudge) == 0) g_nudge.tyaw = g_nudge.tpitch = 0.0f;
+        const float k = 1.0f - std::exp(-dt * 10.0f);
+        g_nudge.yaw += (g_nudge.tyaw - g_nudge.yaw) * k;
+        g_nudge.pitch += (g_nudge.tpitch - g_nudge.pitch) * k;
+        if (std::fabs(g_nudge.yaw) < 0.01f && g_nudge.tyaw == 0.0f) g_nudge.yaw = 0.0f;
+        if (std::fabs(g_nudge.pitch) < 0.01f && g_nudge.tpitch == 0.0f) g_nudge.pitch = 0.0f;
+        if (g_nudge.yaw != 0.0f || g_nudge.pitch != 0.0f) {
+            const V3 pivot = focus ? V3{focus[0], focus[1], focus[2]} : row(m, 3);
+            orbit(m, pivot, V3{0, 1, 0}, g_nudge.yaw * kDeg);
+            orbit(m, pivot, norm(row(m, 0)), g_nudge.pitch * kDeg);
+            changed = true;
+        }
+    }
+    // the field of view: the half angle's tangent scaled
+    const int fov_pct = st::get(st::kCameraFov);
+    if (fov_pct != 100 && *fov > 0.0f && *fov < kPi) {
+        const float t = std::tan(*fov * 0.5f) * float(fov_pct) / 100.0f;
+        *fov = 2.0f * std::atan(t);
+        changed = true;
+    }
+    if (changed && weight < 1.0f) {   // (part way: back toward the game's own)
+        for (int i = 0; i < 16; ++i) m[i] = orig[i] + (m[i] - orig[i]) * weight;
+        orthonormal(m);
+        *fov = orig_fov + (*fov - orig_fov) * weight;
+        changed = weight > 0.0f;
+        if (!changed) std::memcpy(m, orig, sizeof orig), *fov = orig_fov;
+    }
+    return changed;
+}
+
+bool photo_frame(float m[16], float* fov) {
+    switch (g_photo.load()) {
+    case kStarting:
+        if (!finite(m) || !std::isfinite(*fov)) {
+            g_photo = kOff;
+            return false;
+        }
+        g_fly.begin(m, *fov);
+        g_photo = kFlying;
+        [[fallthrough]];
+    case kFlying:
+        g_fly.frame(g_in, kPhotoRadius);
+        g_in.e1 = g_in.e2 = 0;
+        g_in.mouse_dx = g_in.mouse_dy = 0;
+        std::memcpy(m, g_fly.m, sizeof g_fly.m);
+        *fov = g_fly.fov;
+        return true;
+    case kLanding:
+        std::memcpy(m, g_fly.saved_m, sizeof g_fly.saved_m);
+        *fov = g_fly.saved_fov;
+        g_photo = kOff;
+        return true;
+    default:
+        return false;
+    }
+}
+
+void photo_abort() {
+    if (g_photo != kOff) g_photo = kOff;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// the overlay
+
+bool overlay_wanted() { return g_photo == kFlying && g_help; }
+
+void draw(ui::Canvas& c) {
+    if (!overlay_wanted()) return;
+    using namespace ui;
+    const float k = float(c.h) / 720.0f;
+    const float x0 = 28 * k, y0 = float(c.h) - 150 * k, x1 = 560 * k, y1 = float(c.h) - 24 * k;
+    panel(c, x0, y0, x1, y1, 0.85f);
+    text(c, x0 + 24 * k, y0 + 26 * k, "Photo mode", 22 * k, kTitle, 0);
+    const char* lines[] = {
+        "Left stick move    Right stick / mouse drag look",
+        "L2 / R2 down / up    L1 slow    R1 fast",
+        "D-pad up / down zoom    left / right roll",
+        "Triangle reset    Square hide this    Circle / R3 exit",
+    };
+    for (int i = 0; i < 4; ++i) text(c, x0 + 24 * k, y0 + (54 + 20 * i) * k, lines[i], 13 * k, kDim, 0);
+}
+
+}  // namespace gowc::platform::pc_camera

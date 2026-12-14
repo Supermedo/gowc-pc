@@ -15,6 +15,7 @@
 #include "gow1/sound/sound_init.h"
 #include "gow2/game/follow_cam2.h"
 #include "gow2/game/level_system2.h"
+#include "platform/pc_camera.h"
 #include "sdk/libc.h"
 #include <cstdio>
 #include <cstdlib>
@@ -608,6 +609,14 @@ void game_flow_play_frame2() {
         game_flow_restart_start2();
         return;
     }
+    // PC feature (no PS3 counterpart): photo mode (platform/pc_camera.h) holds the world as the pause menu does,
+    // without the menu, and flies the camera
+    if (platform::pc_camera::photo_active()) {
+        game_set_pause2(1);
+        pc_photo_camera_frame2();
+        return;
+    }
+    platform::pc_camera::note_play_frame();
     if (flow_game_mode_bit2()) game_set_pause2(0);
     game_play_mode2();
     gowc::render::g_video.mode = u32(gowc::render::g_video.mode) & ~0x40u;   // (0x82268c; was a separate stub)

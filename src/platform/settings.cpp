@@ -35,6 +35,10 @@ constexpr Def kDefs[kKeyCount] = {
     {"Upscaler", 0, 0, 2},
     {"UpscaleMode", 1, 0, 4},
     {"Sharpness", 3, 0, 10},
+    {"CameraFov", 100, 75, 150},
+    {"CameraDistance", 100, 80, 130},
+    {"CameraNudge", 0, 0, 1},
+    {"PhotoMode", 0, 0, 1},
 };
 
 // values written by name

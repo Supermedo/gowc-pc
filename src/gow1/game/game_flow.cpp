@@ -11,6 +11,7 @@
 #include "gow1/vfs/tweak_template.h"
 #include "gow1/game/game_object.h"
 #include "gow1/game/player.h"
+#include "platform/pc_camera.h"
 #include "gow1/platform/media.h"
 #include "gow1/sound/sound_init.h"
 #include "gow1/engine/c13_part.h"
@@ -80,6 +81,7 @@ void game_flow_new_game_frame(); // state 4 (0xa51b0)
 void game_flow_level_in_frame(); // state 9 (0xa577c)
 void game_flow_level_wait_frame();   // state 10 (0xa4f64)
 void game_flow_playing();        // state 11 (0xa3954)
+void pc_photo_camera_frame();    // PC feature: hero_camera.cpp
 void game_flow_death_frame();    // state 14 (0xa5478)
 void game_flow_saved_game_frame();   // state 8 (0xa50d0)
 }
@@ -1118,6 +1120,14 @@ u32 game_prompt_take_request() {
 // (flow +0x70) and the system taking the pads. Otherwise a queued prompt request is taken, else the newest
 // queued prompt shown.
 void game_flow_playing() {
+    // PC feature (no PS3 counterpart): photo mode (platform/pc_camera.h) holds the world as the pause menu does,
+    // without the menu, and flies the camera
+    if (platform::pc_camera::photo_active()) {
+        game_set_pause(1);
+        pc_photo_camera_frame();
+        return;
+    }
+    platform::pc_camera::note_play_frame();
     game_set_pause(0);
     if (u32(render::g_video._4c) == 0) render::g_video._4c = 1;
     player_stats_timers_tick(u32(s64(f32(g_0052b750) * 1000.0f)));

@@ -10,6 +10,7 @@
 #include <mutex>
 
 #include "platform/input_bindings.h"
+#include "platform/pc_camera.h"
 #include "platform/pc_menu.h"
 #include "platform/pc_ui.h"
 
@@ -96,6 +97,7 @@ int icon_quads(int w, int h, Quad* out, int max) {
     g_stat_icons = g_ndraw;
     g_stat_maxpx = 0;
     if (pc_menu::is_open() || g_icons_cpu) return 0;   // (the controls screen covers the game and its icons)
+    if (pc_camera::hud_hidden()) return 0;             // (photo mode: no HUD, no prompts)
     const int set = bindings::icon_set();
     int n = 0;
     for (int k = 0; k < g_ndraw; ++k) {
@@ -158,15 +160,17 @@ int icon_quads(int w, int h, Quad* out, int max) {
     return n;
 }
 
-static void draw_all(ui::Canvas& c, bool menu);
+static void draw_all(ui::Canvas& c, bool menu, bool texts, bool photo);
 
 int compose(uint32_t* px, int w, int h, int stride, bool redraw) {
     const bool menu = pc_menu::is_open();
+    const bool photo = !menu && pc_camera::overlay_wanted();   // (PC feature: photo mode's help)
     bool texts = false;
     for (int k = 0; k < g_ndraw && !texts; ++k) texts = g_draw[k].action == -100 || g_icons_cpu;
+    if (pc_camera::hud_hidden()) texts = false;   // (PC feature: photo mode hides the prompts)
     static uint64_t last_sig = 0;
     static bool have_last = false;
-    if (!texts && !menu) {
+    if (!texts && !menu && !photo) {
         have_last = false;
         return 0;
     }
@@ -174,20 +178,20 @@ int compose(uint32_t* px, int w, int h, int stride, bool redraw) {
     // picture, it is not drawn (nor uploaded) again
     uint64_t sig = 0x6a09e667f3bcc908ull ^ (uint64_t(uint32_t(w)) << 32 | uint32_t(h));
     ui::Canvas probe{nullptr, w, h, stride, &sig};
-    draw_all(probe, menu);
+    draw_all(probe, menu, texts, photo);
     if (have_last && !redraw && sig == last_sig) return 2;
     ui::Canvas c{px, w, h, stride};
-    draw_all(c, menu);
+    draw_all(c, menu, texts, photo);
     last_sig = sig;
     have_last = true;
     return 1;
 }
 
-static void draw_all(ui::Canvas& c, bool menu) {
+static void draw_all(ui::Canvas& c, bool menu, bool texts, bool photo) {
     const int w = c.w, h = c.h;
     ui::clear(c);
     const int set = bindings::icon_set();
-    if (!menu)
+    if (!menu && texts)
         for (int k = 0; k < g_ndraw; ++k) {
             const Icon& i = g_draw[k];
             if (i.action == -100) {
@@ -214,6 +218,7 @@ static void draw_all(ui::Canvas& c, bool menu) {
             ui::action_icon(c, cx, cy, ih, i.action, set, i.alpha, compact, i.tint);
         }
     if (menu) pc_menu::draw(c);
+    if (photo) pc_camera::draw(c);
 }
 
 // (test aid) GOWC_FRAMETIME=<file>: one line per shown frame, "<frame> <ms since the last> <overlay ms>

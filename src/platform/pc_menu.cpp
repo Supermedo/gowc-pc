@@ -18,9 +18,10 @@ namespace bd = gowc::platform::bindings;
 namespace st = gowc::platform::settings;
 namespace ups = gowc::rsx::ups;
 
-// the list: 0 the icon set, 1..3 the upscaler (PC: DLSS / FSR), the PS3 inputs, then the controls key,
-// reset, close
-constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kFirstAction = 4, kKeyRow = kFirstAction + bd::kActionCount,
+// the list: 0 the icon set, 1..3 the upscaler (PC: DLSS / FSR), 4..7 the camera (PC feature: pc_camera.h), the PS3
+// inputs, then the controls key, reset, close
+constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kFovRow = 4, kDistRow = 5, kNudgeRow = 6,
+              kPhotoRow = 7, kFirstAction = 8, kKeyRow = kFirstAction + bd::kActionCount,
               kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kRows = kCloseRow + 1;
 constexpr int kVisible = 11;   // list lines shown at once
 
@@ -37,6 +38,18 @@ void ups_step(int row, int dir) {
     } else if (row == kSharpRow) {
         st::set(st::kSharpness, (st::get(st::kSharpness) + dir + 11) % 11);
     }
+}
+
+// (PC feature) the camera rows: field of view and distance in steps of 5 %, the nudge and photo mode on / off;
+// they apply at once (settings.ini CameraFov, CameraDistance, CameraNudge, PhotoMode)
+st::Key cam_key(int row) {
+    return row == kFovRow ? st::kCameraFov : row == kDistRow ? st::kCameraDistance : row == kNudgeRow ? st::kCameraNudge
+                                                                                                    : st::kPhotoMode;
+}
+void cam_step(int row, int dir) {
+    const st::Key k = cam_key(row);
+    if (row == kFovRow || row == kDistRow) st::set(k, st::get(k) + dir * 5);   // (clamped to the setting's range)
+    else st::set(k, st::get(k) ? 0 : 1);
 }
 
 struct State {
@@ -193,6 +206,8 @@ void run(const bd::RawPad* p, bool focused) {
         bd::set_icon_mode((bd::icon_mode() + (e.right ? 1 : 3)) % 4);
     } else if (g.sel >= kUpsRow && g.sel <= kSharpRow && (e.left || e.right)) {
         ups_step(g.sel, e.right ? 1 : -1);
+    } else if (g.sel >= kFovRow && g.sel <= kPhotoRow && (e.left || e.right)) {
+        cam_step(g.sel, e.right ? 1 : -1);
     } else if (action_row) {
         if (e.left) g.col = (g.col + 2) % 3;
         if (e.right) g.col = (g.col + 1) % 3;
@@ -209,6 +224,8 @@ void run(const bd::RawPad* p, bool focused) {
             bd::set_icon_mode((bd::icon_mode() + 1) % 4);
         } else if (g.sel >= kUpsRow && g.sel <= kSharpRow) {
             ups_step(g.sel, 1);
+        } else if (g.sel == kNudgeRow || g.sel == kPhotoRow) {
+            cam_step(g.sel, 1);
         } else if (action_row) {
             g.capture = g.col < 2 ? 1 : 2;
             g.armed = false;
@@ -221,6 +238,7 @@ void run(const bd::RawPad* p, bool focused) {
             if (g.reset_ask) {
                 bd::reset_defaults();
                 bd::set_icon_mode(0);
+                for (int r = kFovRow; r <= kPhotoRow; ++r) st::set(cam_key(r), r <= kDistRow ? 100 : 0);   // (PC feature)
                 g.reset_ask = false;
             } else {
                 g.reset_ask = true;
@@ -327,6 +345,18 @@ void draw(ui::Canvas& c) {
             text(c, c_k2, y, v, 22 * k, (!u && row != kUpsRow) || none ? kDim : selr ? kSelected : kGold, 1);
             // (the note after the row's name: under Controller it ran into "<  NVIDIA DLSS  >")
             if (row == kUpsRow && !none) text(c, c_name + wn + 14 * k, y, "applies at once", 14 * k, kDim, 0);
+        } else if (row >= kFovRow && row <= kPhotoRow) {   // (PC feature) the camera
+            static const char* const kNames[4] = {"Field of view", "Camera distance", "Camera nudge", "Photo mode"};
+            static const char* const kNotes[4] = {"gameplay camera", "gameplay camera", "hold R3, right stick",
+                                                  "tap R3 or F2 in play"};
+            const st::Key key = cam_key(row);
+            const int v = st::get(key);
+            const float wn = text(c, c_name, y, kNames[row - kFovRow], 22 * k, ts, 0);
+            text(c, c_name + wn + 14 * k, y, kNotes[row - kFovRow], 14 * k, kDim, 0);
+            char val[48];
+            if (row <= kDistRow) std::snprintf(val, sizeof val, v == 100 ? "<  %d%% (game)  >" : "<  %d%%  >", v);
+            else std::snprintf(val, sizeof val, "<  %s  >", v ? "On" : "Off");
+            text(c, c_k2 + 60 * k, y, val, 22 * k, selr ? kSelected : kGold, 1);
         } else if (row < kKeyRow) {
             const bd::Action a = bd::Action(row - kFirstAction);
             const bd::Binding b = bd::get(a);
