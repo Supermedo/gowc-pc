@@ -18,7 +18,7 @@ You need your own copy of the game. Nothing from the disc is in this repo or in 
 ## What you need
 
 - Windows 10 or 11, 64-bit
-- A GPU with Direct3D 12
+- A GPU with Direct3D 12 (or Vulkan 1.3 when using the optional Vulkan renderer)
 - A controller (anything XInput, so Xbox pads or a DualShock/DualSense through Steam or DS4Windows) or a keyboard
 - **Your own God of War Collection, the US PS3 disc (BCUS98229)**, dumped from your console. Either:
   - the folder with `PS3_GAME` in it (the same kind of dump RPCS3 uses), or
@@ -78,7 +78,12 @@ fullscreen.
 ## Settings
 
 Most things are in each game's own Options menu (V-Sync, anti-aliasing, unlocked frame rate, resolution) and in
-the F1 screen (upscaler, sharpness). They're saved to `settings.ini` next to the exes if you'd rather edit by hand.
+the F1 screen (renderer, upscaler, sharpness). They're saved to `settings.ini` next to the exes if you'd rather edit by hand.
+
+Direct3D 12 is the default renderer. An optional Vulkan 1.3 renderer is also available on Windows (select **Vulkan**
+under **Renderer** in the F1 screen, set `Renderer=Vulkan` in `settings.ini`, or launch with `GOWC_RENDERER=vulkan`).
+It requires a Vulkan 1.3 GPU driver (`vulkan-1.dll`) and `shaderc_shared.dll` (see [third_party/README.md](third_party/README.md));
+if either is missing, the game falls back to Direct3D 12. DLSS and FSR upscaling are currently Direct3D 12 only.
 
 The release has AMD FSR. DLSS is supported too, but only if you build it yourself with NVIDIA's SDK, see
 [third_party/README.md](third_party/README.md).

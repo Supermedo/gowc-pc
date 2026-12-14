@@ -28,3 +28,18 @@ NVIDIA's licence doesn't let me put the SDK in this repo, so DLSS is a build-it-
 3. Configure and build as usual. `gowc_ngx.dll` and `nvngx_dlss.dll` get copied next to the exes.
 
 Read NVIDIA's licence before you hand out a build that has DLSS in it.
+
+## Vulkan shader compiler (`shaderc`)
+
+The optional Vulkan 1.3 renderer (`Renderer=Vulkan` in `settings.ini`, F1 screen, or `GOWC_RENDERER=vulkan`) loads
+`vulkan-1.dll` from the GPU driver and `shaderc_shared.dll` (or MSYS2's `libshaderc_shared.dll`) at run time to
+compile translated RSX shaders into SPIR-V. If either DLL is missing, the game stays on Direct3D 12.
+
+It looks for `shaderc` in this order:
+
+1. Beside the exes (`shaderc_shared.dll` or `libshaderc_shared.dll`)
+2. On `PATH` (for example MSYS2's `mingw-w64-clang-x86_64-shaderc` package)
+3. `%VULKAN_SDK%\Bin\shaderc_shared.dll` (if the LunarG Vulkan SDK is installed)
+
+To have CMake copy the DLL next to the exes automatically, place `shaderc_shared.dll` (or `libshaderc_shared.dll`)
+into `third_party/shaderc/bin/`.

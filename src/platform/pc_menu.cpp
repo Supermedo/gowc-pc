@@ -8,6 +8,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "platform/rsx/rsx.h"
 #include "platform/rsx/upscale.h"
 #include "platform/settings.h"
 
@@ -18,10 +19,10 @@ namespace bd = gowc::platform::bindings;
 namespace st = gowc::platform::settings;
 namespace ups = gowc::rsx::ups;
 
-// the list: 0 the icon set, 1..3 the upscaler (PC: DLSS / FSR), the PS3 inputs, then the controls key,
-// reset, close
-constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kFirstAction = 4, kKeyRow = kFirstAction + bd::kActionCount,
-              kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kRows = kCloseRow + 1;
+// the list: 0 the icon set, 1 renderer (D3D12 / Vulkan), 2..4 the upscaler (PC: DLSS / FSR), the PS3 inputs,
+// then the controls key, reset, close
+constexpr int kIconRow = 0, kRendererRow = 1, kUpsRow = 2, kUpsModeRow = 3, kSharpRow = 4, kFirstAction = 5,
+              kKeyRow = kFirstAction + bd::kActionCount, kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kRows = kCloseRow + 1;
 constexpr int kVisible = 11;   // list lines shown at once
 
 // (PC) the upscaler rows offer only what this PC can use; they apply at once (settings.ini Upscaler,
@@ -191,6 +192,8 @@ void run(const bd::RawPad* p, bool focused) {
     const bool action_row = g.sel >= kFirstAction && g.sel < kKeyRow;
     if (g.sel == kIconRow && (e.left || e.right)) {
         bd::set_icon_mode((bd::icon_mode() + (e.right ? 1 : 3)) % 4);
+    } else if (g.sel == kRendererRow && (e.left || e.right)) {
+        if (gowc::rsx::vulkan_available()) st::set(st::kRenderer, 1 - st::get(st::kRenderer));
     } else if (g.sel >= kUpsRow && g.sel <= kSharpRow && (e.left || e.right)) {
         ups_step(g.sel, e.right ? 1 : -1);
     } else if (action_row) {
@@ -207,6 +210,8 @@ void run(const bd::RawPad* p, bool focused) {
     if (e.ok) {
         if (g.sel == kIconRow) {
             bd::set_icon_mode((bd::icon_mode() + 1) % 4);
+        } else if (g.sel == kRendererRow) {
+            if (gowc::rsx::vulkan_available()) st::set(st::kRenderer, 1 - st::get(st::kRenderer));
         } else if (g.sel >= kUpsRow && g.sel <= kSharpRow) {
             ups_step(g.sel, 1);
         } else if (action_row) {
@@ -311,6 +316,16 @@ void draw(ui::Canvas& c) {
             char v[48];
             std::snprintf(v, sizeof v, "<  %s  >", kIconModes[bd::icon_mode()]);
             text(c, c_k2, y, v, 22 * k, selr ? kSelected : kGold, 1);
+        } else if (row == kRendererRow) {
+            static const char* const kRenderers[2] = {"Direct3D 12", "Vulkan"};
+            const bool vk_ok = gowc::rsx::vulkan_available();
+            const int r = vk_ok ? st::get(st::kRenderer) : 0;
+            const float wn = text(c, c_name, y, "Renderer", 22 * k, ts, 0);
+            char v[48];
+            if (vk_ok) std::snprintf(v, sizeof v, "<  %s  >", kRenderers[r]);
+            else std::snprintf(v, sizeof v, "%s", kRenderers[0]);
+            text(c, c_k2, y, v, 22 * k, !vk_ok ? kDim : selr ? kSelected : kGold, 1);
+            text(c, c_name + wn + 14 * k, y, vk_ok ? "restart to apply" : "Vulkan unavailable", 14 * k, kDim, 0);
         } else if (row >= kUpsRow && row <= kSharpRow) {   // (PC) DLSS / FSR
             static const char* const kUps[3] = {"Off", "NVIDIA DLSS", "AMD FSR"};
             static const char* const kModes[5] = {"", "Quality", "Balanced", "Performance", "Ultra Performance"};

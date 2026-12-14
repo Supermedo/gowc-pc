@@ -35,14 +35,17 @@ constexpr Def kDefs[kKeyCount] = {
     {"Upscaler", 0, 0, 2},
     {"UpscaleMode", 1, 0, 4},
     {"Sharpness", 3, 0, 10},
+    {"Renderer", 0, 0, 1},
 };
 
 // values written by name
 const char* const kUpscalerNames[] = {"Off", "DLSS", "FSR"};
 const char* const kUpscaleModeNames[] = {"Native", "Quality", "Balanced", "Performance", "UltraPerformance"};
+const char* const kRendererNames[] = {"D3D12", "Vulkan"};
 int value_count(Key k, const char* const** names) {
     if (k == kUpscaler) { *names = kUpscalerNames; return 3; }
     if (k == kUpscaleMode) { *names = kUpscaleModeNames; return 5; }
+    if (k == kRenderer) { *names = kRendererNames; return 2; }
     return 0;
 }
 // a value as written: a name (any case; DLAA / NativeAA also stand for Native) or a number
@@ -57,6 +60,10 @@ int parse_value(Key k, const char* text) {
     for (int i = 0; i < count; ++i)
         if (_stricmp(v, names[i]) == 0) return i;
     if (k == kUpscaleMode && (_stricmp(v, "DLAA") == 0 || _stricmp(v, "NativeAA") == 0)) return 0;
+    if (k == kRenderer) {
+        if (_stricmp(v, "DX12") == 0 || _stricmp(v, "Direct3D12") == 0) return 0;
+        if (_stricmp(v, "VK") == 0) return 1;
+    }
     return std::atoi(v);
 }
 

@@ -33,7 +33,12 @@ uint64_t rsx_ticks() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return uint
 u64 time_ns() { return platform::system_time_us() * 1000ull; }
 
 bool headless() {
-    static const bool h = [] { const char* e = std::getenv("GOWC_HEADLESS"); return e && *e && *e != '0'; }();
+    static const bool h = [] {
+        const char* vko = std::getenv("GOWC_VK_OFFSCREEN");
+        if (vko && *vko && *vko != '0') return false;   // offscreen Vulkan GPU rendering
+        const char* e = std::getenv("GOWC_HEADLESS");
+        return e && *e && *e != '0';
+    }();
     return h;
 }
 
@@ -637,11 +642,29 @@ void where() {
               (unsigned long long)g_methods.load());
 }
 
+static bool want_vulkan() {
+    if (const char* vko = std::getenv("GOWC_VK_OFFSCREEN"); vko && *vko && *vko != '0') return true;
+    if (const char* env = std::getenv("GOWC_RENDERER"); env && *env) {
+        if (_stricmp(env, "vulkan") == 0 || _stricmp(env, "vk") == 0 || std::strcmp(env, "1") == 0) return true;
+        if (_stricmp(env, "d3d12") == 0 || _stricmp(env, "dx12") == 0 || _stricmp(env, "direct3d12") == 0 || std::strcmp(env, "0") == 0) return false;
+    }
+    return platform::settings::get(platform::settings::kRenderer) == 1;
+}
+
 void start() {
     bool expected = false;
     if (!g.started.compare_exchange_strong(expected, true)) return;
-    if (headless() || std::getenv("GOWC_NULL_GPU")) g_backend = create_null_backend();
-    else g_backend = create_d3d12_backend();   // falls back to the null backend when there is no window / device
+    if (headless() || std::getenv("GOWC_NULL_GPU")) {
+        g_backend = create_null_backend();
+    } else if (want_vulkan()) {
+        g_backend = create_vulkan_backend();
+        if (!g_backend) {
+            gowc::log("[rsx] Vulkan backend unavailable; falling back to Direct3D 12\n");
+            g_backend = create_d3d12_backend();
+        }
+    } else {
+        g_backend = create_d3d12_backend();   // falls back to the null backend when there is no window / device
+    }
     init_regs();
     std::thread(callback_thread).detach();
     std::thread(vblank_thread).detach();
