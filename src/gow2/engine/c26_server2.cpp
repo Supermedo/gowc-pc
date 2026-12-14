@@ -961,14 +961,16 @@ void c26_obj_pause2(u8* o) {
 }
 
 // @gow2 002a4280  GOW1 c26_obj_stop 0x1b04a0: every sound node of the ring told to stop (+0xa = 3 unless idle 0 / 4),
-// its flag 0x2000 (+8) off
+// its flag 0x1000 (+8, start when audible) off: GOW2's asm drops bit 0x1000 (rlwinm 19,1,31 + rotlwi 13), GOW1's 0x2000
+// (its own flags). PC (issue #54): the port cleared 0x2000 here, so a music track that had faded to silence kept a
+// node that started again once its channel was loud again (the main menu music back under a loaded game's music)
 void c26_obj_stop2(u8* o) {
     auto* head = reinterpret_cast<ObjLink*>(o + 0x70);
     for (ObjLink* l = head->next.get(); l != head; l = l->next.get()) {
         u8* n = reinterpret_cast<u8*>(l);
         if (n[0xa] != 4 && n[0xa] != 0) n[0xa] = 3;
         auto& f = *reinterpret_cast<be<u16>*>(n + 8);
-        f = u16(u16(f) & ~0x2000u);
+        f = u16(u16(f) & ~0x1000u);
     }
 }
 

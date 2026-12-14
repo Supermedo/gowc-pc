@@ -158,12 +158,33 @@ int icon_quads(int w, int h, Quad* out, int max) {
     return n;
 }
 
-bool compose(uint32_t* px, int w, int h, int stride) {
+static void draw_all(ui::Canvas& c, bool menu);
+
+int compose(uint32_t* px, int w, int h, int stride, bool redraw) {
     const bool menu = pc_menu::is_open();
     bool texts = false;
     for (int k = 0; k < g_ndraw && !texts; ++k) texts = g_draw[k].action == -100 || g_icons_cpu;
-    if (!texts && !menu) return false;
+    static uint64_t last_sig = 0;
+    static bool have_last = false;
+    if (!texts && !menu) {
+        have_last = false;
+        return 0;
+    }
+    // (issue #28) a first pass draws nothing and only sums up what would be drawn: the same as the last frame's
+    // picture, it is not drawn (nor uploaded) again
+    uint64_t sig = 0x6a09e667f3bcc908ull ^ (uint64_t(uint32_t(w)) << 32 | uint32_t(h));
+    ui::Canvas probe{nullptr, w, h, stride, &sig};
+    draw_all(probe, menu);
+    if (have_last && !redraw && sig == last_sig) return 2;
     ui::Canvas c{px, w, h, stride};
+    draw_all(c, menu);
+    last_sig = sig;
+    have_last = true;
+    return 1;
+}
+
+static void draw_all(ui::Canvas& c, bool menu) {
+    const int w = c.w, h = c.h;
     ui::clear(c);
     const int set = bindings::icon_set();
     if (!menu)
@@ -193,7 +214,6 @@ bool compose(uint32_t* px, int w, int h, int stride) {
             ui::action_icon(c, cx, cy, ih, i.action, set, i.alpha, compact, i.tint);
         }
     if (menu) pc_menu::draw(c);
-    return true;
 }
 
 // (test aid) GOWC_FRAMETIME=<file>: one line per shown frame, "<frame> <ms since the last> <overlay ms>

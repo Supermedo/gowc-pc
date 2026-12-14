@@ -1913,6 +1913,21 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         cb.misc[0] = (origin_bottom() ? 1u : 0u) | ((reg(M_TWO_SIDE_LIGHT) & 1) << 1) | (((win >> 16) & 1) ? 0 : 4) | (((win >> 12) & 1) ? 8 : 0) |
                      ((reg(M_SHADER_PACKER) & 1) && bound_color[0] &&
                       (bound_color[0]->fmt == DXGI_FORMAT_B8G8R8A8_UNORM || bound_color[0]->fmt == DXGI_FORMAT_R8G8B8A8_UNORM) ? 16 : 0);
+        // PC (issue #41): an adding blend that keeps part of an 8-bit target (source factor ONE or SRC_ALPHA, destination
+        // factor not ZERO) gets half a level of noise on its colour (bit 32; bit 64: the source factor is SRC_ALPHA; bits
+        // 8..31 a seed per draw). Each blend result is rounded to the nearest level, so many stacked faint layers (the haze
+        // at Pandora's Temple: over 200 octagons a draw at alpha 0.01..0.2) leave a channel stuck wherever one layer moves
+        // it by less than half a level: rainbow contour rings that crawl as the sprites move. With the noise the rounding
+        // comes out even on average and the haze is smooth. GOWC_BLEND_DITHER=0: off.
+        static const bool blend_dither = [] { const char* e = std::getenv("GOWC_BLEND_DITHER"); return !e || *e != '0'; }();
+        if (blend_dither && (reg(M_BLEND_ENABLE) & 1) && !(cb.misc[0] & 16) && bound_color[0] &&
+            (bound_color[0]->fmt == DXGI_FORMAT_B8G8R8A8_UNORM || bound_color[0]->fmt == DXGI_FORMAT_R8G8B8A8_UNORM)) {
+            const uint32_t sfc = reg(M_BLEND_SF) & 0xffff, dfc = reg(M_BLEND_DF) & 0xffff, eqc = reg(M_BLEND_EQ) & 0xffff;
+            if (dfc != 0 && (sfc == 1 || sfc == 0x302) && eqc == 0x8006) {
+                static uint32_t dither_seed = 0;
+                cb.misc[0] |= 32u | (sfc == 0x302 ? 64u : 0u) | ((++dither_seed & 0xffffffu) << 8);
+            }
+        }
         cb.misc[1] = (reg(M_ALPHA_TEST_ENABLE) & 1) ? reg(M_ALPHA_FUNC) : 0;
         cb.misc[2] = reg(M_TRANSFORM_BRANCH_BITS);
         uint32_t uc = reg(M_USER_CLIP), clipm = 0;
@@ -2379,8 +2394,10 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             cl->SetGraphicsRoot32BitConstants(0, 4, rect, 0);
             cl->SetGraphicsRootDescriptorTable(1, srv_gpu_gpu(t));
             D3D12_VIEWPORT vp{0, 0, float(ww), float(wh), 0, 1};
-            D3D12_RECT sc{0, 0, LONG(ww), LONG(wh)};
-            if (part) sc = {LONG((1 - w / 2) / 2 * ww), LONG((1 - h / 2) / 2 * wh), LONG((1 + w / 2) / 2 * ww), LONG((1 + h / 2) / 2 * wh)};
+            // PC (issue #53): the scissor is always the letterboxed rectangle. The blit is one triangle twice the
+            // rectangle's size (uv 0..2, clamped); in a window wider (or narrower) than the picture its overflow
+            // showed right of (or below) it: the last column smeared out and a black wedge (ultrawide screens)
+            const D3D12_RECT sc{LONG((1 - w / 2) / 2 * ww), LONG((1 - h / 2) / 2 * wh), LONG((1 + w / 2) / 2 * ww), LONG((1 + h / 2) / 2 * wh)};
             cl->RSSetViewports(1, &vp);
             cl->RSSetScissorRects(1, &sc);
             cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -2762,34 +2779,48 @@ float4 ps(V v) : SV_Target {
         if (wa > sa) w = 2 * sa / wa; else h = 2 * wa / sa;
         const uint32_t pw = std::max(1u, uint32_t(w * 0.5f * float(ww) + 0.5f)), ph = std::max(1u, uint32_t(h * 0.5f * float(wh) + 0.5f));
         draw_icons(ww, wh, pw, ph);
-        ov_px.resize(size_t(pw) * ph);
-        if (!platform::overlay::compose(ov_px.data(), int(pw), int(ph), int(pw))) return;
-        if (!ov_tex || ov_w != pw || ov_h != ph) {
-            if (ov_tex) wait_gpu_lazy(ov_tex);
-            D3D12_RESOURCE_DESC d{};
-            d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = pw; d.Height = ph; d.DepthOrArraySize = 1; d.MipLevels = 1;
-            d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
-            D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
-            HR(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&ov_tex)));
-            if (ov_srv == ~0u) ov_srv = srv_cpu.alloc();
-            dev->CreateShaderResourceView(ov_tex.Get(), nullptr, srv_cpu.at(ov_srv));
-            ov_w = pw; ov_h = ph;
-        } else {
+        // (issue #36) the CPU picture is at most 3840x2160 worth of pixels and stretched over a larger image: a whole
+        // 7680x4320 picture (126 MB) did not fit the frame's upload space (FATAL at start on 8K screens)
+        // (test aid GOWC_OVERLAY_CAP=<pixels>: another cap, to see the stretched picture on a small screen)
+        static const double cap = [] { const char* e = std::getenv("GOWC_OVERLAY_CAP"); return e && atof(e) > 0 ? atof(e) : 3840.0 * 2160.0; }();
+        uint32_t cw = pw, ch = ph;
+        if (double(pw) * double(ph) > cap) {
+            const double s = std::sqrt(cap / (double(pw) * double(ph)));
+            cw = std::max(1u, uint32_t(double(pw) * s));
+            ch = std::max(1u, uint32_t(double(ph) * s));
+        }
+        ov_px.resize(size_t(cw) * ch);
+        const bool have_tex = ov_tex && ov_w == cw && ov_h == ch;
+        const int made = platform::overlay::compose(ov_px.data(), int(cw), int(ch), int(cw), !have_tex);
+        if (!made) return;
+        if (made == 1) {   // (issue #28: 2 = the same picture as the texture holds, nothing to upload)
+            if (!have_tex) {
+                if (ov_tex) wait_gpu_lazy(ov_tex);
+                D3D12_RESOURCE_DESC d{};
+                d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = cw; d.Height = ch; d.DepthOrArraySize = 1; d.MipLevels = 1;
+                d.Format = DXGI_FORMAT_B8G8R8A8_UNORM; d.SampleDesc.Count = 1;
+                D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+                HR(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&ov_tex)));
+                if (ov_srv == ~0u) ov_srv = srv_cpu.alloc();
+                dev->CreateShaderResourceView(ov_tex.Get(), nullptr, srv_cpu.at(ov_srv));
+                ov_w = cw; ov_h = ch;
+            } else {
+                D3D12_RESOURCE_BARRIER br{}; br.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                br.Transition = {ov_tex.Get(), 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
+                cl->ResourceBarrier(1, &br);
+            }
+            D3D12_RESOURCE_DESC rd = ov_tex->GetDesc();
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp; UINT rows; UINT64 rs, total;
+            dev->GetCopyableFootprints(&rd, 0, 1, 0, &fp, &rows, &rs, &total);
+            Alloc a = upload_alloc(total, 512);
+            for (UINT r = 0; r < rows; r++) memcpy(a.cpu + fp.Offset + size_t(r) * fp.Footprint.RowPitch, ov_px.data() + size_t(r) * cw, size_t(cw) * 4);
+            D3D12_TEXTURE_COPY_LOCATION dst{ov_tex.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}; dst.SubresourceIndex = 0;
+            D3D12_TEXTURE_COPY_LOCATION src{upload.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT}; src.PlacedFootprint = fp; src.PlacedFootprint.Offset += a.offset;
+            cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
             D3D12_RESOURCE_BARRIER br{}; br.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            br.Transition = {ov_tex.Get(), 0, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST};
+            br.Transition = {ov_tex.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
             cl->ResourceBarrier(1, &br);
         }
-        D3D12_RESOURCE_DESC rd = ov_tex->GetDesc();
-        D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp; UINT rows; UINT64 rs, total;
-        dev->GetCopyableFootprints(&rd, 0, 1, 0, &fp, &rows, &rs, &total);
-        Alloc a = upload_alloc(total, 512);
-        for (UINT r = 0; r < rows; r++) memcpy(a.cpu + fp.Offset + size_t(r) * fp.Footprint.RowPitch, ov_px.data() + size_t(r) * pw, size_t(pw) * 4);
-        D3D12_TEXTURE_COPY_LOCATION dst{ov_tex.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX}; dst.SubresourceIndex = 0;
-        D3D12_TEXTURE_COPY_LOCATION src{upload.Get(), D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT}; src.PlacedFootprint = fp; src.PlacedFootprint.Offset += a.offset;
-        cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-        D3D12_RESOURCE_BARRIER br{}; br.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        br.Transition = {ov_tex.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
-        cl->ResourceBarrier(1, &br);
         float rect[4] = {-w / 2, h / 2, w, h};
         uint32_t t = srv_table_alloc(1);
         dev->CopyDescriptorsSimple(1, srv_gpu_cpu(t), srv_cpu.at(ov_srv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -2798,7 +2829,8 @@ float4 ps(V v) : SV_Target {
         cl->SetGraphicsRoot32BitConstants(0, 4, rect, 0);
         cl->SetGraphicsRootDescriptorTable(1, srv_gpu_gpu(t));
         D3D12_VIEWPORT vp{0, 0, float(ww), float(wh), 0, 1};
-        D3D12_RECT sc{0, 0, LONG(ww), LONG(wh)};
+        // (issue #53: the overlay's triangle clipped to its rectangle too, as present_surface)
+        const D3D12_RECT sc{LONG((1 - w / 2) / 2 * ww), LONG((1 - h / 2) / 2 * wh), LONG((1 + w / 2) / 2 * ww), LONG((1 + h / 2) / 2 * wh)};
         cl->RSSetViewports(1, &vp);
         cl->RSSetScissorRects(1, &sc);
         cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

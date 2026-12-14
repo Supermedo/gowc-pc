@@ -4,6 +4,7 @@
 #include "platform/rsx/gcm_state.h"
 #include "platform/input_bindings.h"
 #include "platform/pc_menu.h"
+#include "platform/ps_pad.h"
 #include "platform/settings.h"
 
 #ifdef _WIN32
@@ -93,8 +94,8 @@ s32 cellPadEnd() {
 }
 
 // @sdk cellPadGetInfo2
-// The PC has one pad on port 0 (keyboard / XInput): connected, PS3-conformant with pressure buttons and
-// motion sensors, never intercepted by the system.
+// The PC has one pad on port 0 (keyboard / XInput / a PlayStation controller): connected, PS3-conformant with
+// pressure buttons, motion sensors and motors, never intercepted by the system.
 s32 cellPadGetInfo2(CellPadInfo2* info) {
     if (!g_max_connect) return s32(CELL_PAD_ERROR_UNINITIALIZED);
     if (!info) return s32(CELL_PAD_ERROR_INVALID_PARAMETER);
@@ -103,7 +104,9 @@ s32 cellPadGetInfo2(CellPadInfo2* info) {
     info->now_connect = 1;
     info->system_info = 0;
     info->port_status[0] = 1;            // CELL_PAD_STATUS_CONNECTED
-    info->device_capability[0] = 0x7;    // PS3 conformity | press mode | sensor mode
+    // PS3 conformity | press mode | sensor mode | actuator. (issue #25) Without the actuator bit (0x10) the games never
+    // drive the motors (pads.cpp pad_read): no vibration in v0.1-v0.1.4
+    info->device_capability[0] = 0x17;
     info->device_type[0] = 0;            // standard
     return 0;
 }
@@ -301,10 +304,22 @@ bindings::Ps3Pad script_ps3(const XINPUT_GAMEPAD& g) {
     if (bit(XINPUT_GAMEPAD_B)) o.d2 |= 0x20;
     if (bit(XINPUT_GAMEPAD_A)) o.d2 |= 0x40;
     if (bit(XINPUT_GAMEPAD_X)) o.d2 |= 0x80;
-    o.rx = u8(axis_byte(g.sThumbRX, false));
-    o.ry = u8(axis_byte(g.sThumbRY, true));
-    o.lx = u8(axis_byte(g.sThumbLX, false));
-    o.ly = u8(axis_byte(g.sThumbLY, true));
+    // (issue #35) script sticks stand for a pad's: in the DualShock's range like the pads' (input_bindings.cpp)
+    auto widen = [](SHORT& x, SHORT& y) {
+        auto to_f = [](SHORT v) { return v >= 0 ? f32(v) / 32767.0f : f32(v) / 32768.0f; };
+        auto to_s = [](f32 v) { return SHORT(v >= 0.0f ? v * 32767.0f : v * 32768.0f); };
+        f32 fx = to_f(x), fy = to_f(y);
+        bindings::dualshock_stick(fx, fy);
+        x = to_s(fx);
+        y = to_s(fy);
+    };
+    SHORT lx = g.sThumbLX, ly = g.sThumbLY, rx = g.sThumbRX, ry = g.sThumbRY;
+    widen(lx, ly);
+    widen(rx, ry);
+    o.rx = u8(axis_byte(rx, false));
+    o.ry = u8(axis_byte(ry, true));
+    o.lx = u8(axis_byte(lx, false));
+    o.ly = u8(axis_byte(ly, true));
     const bool p[10] = {bit(XINPUT_GAMEPAD_DPAD_RIGHT), bit(XINPUT_GAMEPAD_DPAD_LEFT), bit(XINPUT_GAMEPAD_DPAD_UP),
                         bit(XINPUT_GAMEPAD_DPAD_DOWN), bit(XINPUT_GAMEPAD_Y), bit(XINPUT_GAMEPAD_B),
                         bit(XINPUT_GAMEPAD_A), bit(XINPUT_GAMEPAD_X), bit(XINPUT_GAMEPAD_LEFT_SHOULDER),
@@ -333,7 +348,11 @@ s32 cellPadGetData(u32 port, CellPadData* data) {
     // (PC test aid GOWC_SCRIPT_ONLY=1: only the pad script / pad file drive the pad; the keyboard and a real pad are
     // not read, so typing into the window of a scripted run changes nothing)
     static const bool script_only = [] { const char* e = std::getenv("GOWC_SCRIPT_ONLY"); return e && *e && *e != '0'; }();
-    const bool have_pad = !script_only && XInputGetState(0, &st) == ERROR_SUCCESS;
+    bool have_pad = !script_only && XInputGetState(0, &st) == ERROR_SUCCESS;
+    // (issue #22) a PlayStation controller read directly (ps_pad.h), as the XInput pad, or merged with it (Steam's
+    // own copy of the same controller); the icons follow the PlayStation one while it is the one moving
+    bindings::RawPad ps{};
+    const bool have_ps = !script_only && platform::ps_pad::read(ps);
     const u32 read = g_reads++;
     static const bool pad_log = std::getenv("GOWC_HEROLOG") != nullptr;   // port debug aid: the script clock
     if (pad_log && read % 1000 == 0) std::fprintf(stderr, "padlog read %u\n", read);
@@ -367,6 +386,26 @@ s32 cellPadGetData(u32 port, CellPadData* data) {
         raw.ly = st.Gamepad.sThumbLY;
         raw.rx = st.Gamepad.sThumbRX;
         raw.ry = st.Gamepad.sThumbRY;
+    }
+    if (have_ps) {
+        auto busy = [](const bindings::RawPad& p) {
+            auto pushed = [](int v) { return v > 12000 || v < -12000; };
+            return p.buttons || p.lt > 80 || p.rt > 80 || pushed(p.lx) || pushed(p.ly) || pushed(p.rx) || pushed(p.ry);
+        };
+        const bool xi_busy = have_pad && busy(raw);
+        if (!have_pad) {
+            raw = ps;
+        } else {
+            auto len2 = [](int16_t x, int16_t y) { return s64(x) * x + s64(y) * y; };
+            raw.buttons |= ps.buttons;
+            raw.lt = raw.lt > ps.lt ? raw.lt : ps.lt;
+            raw.rt = raw.rt > ps.rt ? raw.rt : ps.rt;
+            // a stick from the controller that pushes it further
+            if (len2(ps.lx, ps.ly) > len2(raw.lx, raw.ly)) raw.lx = ps.lx, raw.ly = ps.ly;
+            if (len2(ps.rx, ps.ry) > len2(raw.rx, raw.ry)) raw.rx = ps.rx, raw.ry = ps.ry;
+        }
+        raw.ps = busy(ps) || !xi_busy;
+        have_pad = true;
     }
     // (the test aid above: its steps held on the raw pad)
     for (const ScriptStep& s : raw_pad_script()) {
@@ -403,17 +442,35 @@ s32 cellPadGetData(u32 port, CellPadData* data) {
 }
 
 // @sdk cellPadSetActDirect
-// The motors go to the first XInput pad (small motor on/off to the right motor, large to the left).
+// The motors go to the first XInput pad and the PlayStation controller (ps_pad.h): the small motor (on / off) to the
+// right motor, the large one to the left. (issue #25) Sent when they change (the games ask every frame).
 s32 cellPadSetActDirect(u32 port, CellPadActParam* param) {
     if (!g_max_connect) return s32(CELL_PAD_ERROR_UNINITIALIZED);
     if (!param || port >= g_max_connect) return s32(CELL_PAD_ERROR_INVALID_PARAMETER);
     if (port == 0) {
-        XINPUT_VIBRATION v{};
+        u8 large = 0, small = 0;
         if (gowc::platform::settings::get(gowc::platform::settings::kVibration)) {   // PC setting (Options > Vibration)
-            v.wLeftMotorSpeed = WORD(param->motor[1] * 257);
-            v.wRightMotorSpeed = param->motor[0] ? 0xffff : 0;
+            large = u8(param->motor[1]);
+            small = param->motor[0] ? 0xff : 0;
         }
-        XInputSetState(0, &v);
+        static u32 last = ~0u;
+        static ULONGLONG last_t = 0;
+        const u32 now = u32(large) << 8 | small;
+        const ULONGLONG t = GetTickCount64();
+        // (again every second: a pad plugged in meanwhile gets the motors too)
+        if (now != last || t - last_t > 1000) {
+            XINPUT_VIBRATION v{};
+            v.wLeftMotorSpeed = WORD(large * 257);
+            v.wRightMotorSpeed = small ? 0xffff : 0;
+            XInputSetState(0, &v);
+            platform::ps_pad::rumble(large, small);
+            // (test aid GOWC_RUMBLELOG=1: each change of the motors, with the shown frame)
+            static const bool log_on = [] { const char* e = std::getenv("GOWC_RUMBLELOG"); return e && *e && *e != '0'; }();
+            if (log_on && now != last)
+                std::fprintf(stderr, "rumble at flip %u: large %u small %u\n", u32(rsx::g.flip_count.load()), u32(large), u32(small));
+            last = now;
+            last_t = t;
+        }
     }
     return 0;
 }
