@@ -398,29 +398,30 @@ AppPaths get_paths() {
 
     std::error_code ec;
 #ifdef _WIN32
+    fs::path local_app;
+    if (auto la = get_env_sv("LOCALAPPDATA"); !la.empty()) {
+        local_app = fs::path(la);
+    } else {
+        local_app = get_home_dir() / "AppData" / "Local";
+    }
+    fs::path app_local_dir = local_app / "gowc-pc";
+
     bool portable = has_windows_binaries(p.exe_dir) ||
                     path_is_file(p.exe_dir / "gowc.ini") ||
                     path_is_file(p.exe_dir / "portable.txt");
     if (portable) {
         p.data_dir = p.exe_dir;
         p.config_dir = p.exe_dir;
-        p.cache_dir = p.exe_dir / "cache";
+        p.cache_dir = app_local_dir / "cache";
         p.game_dir = p.exe_dir;
     } else {
-        fs::path local_app;
-        if (auto la = get_env_sv("LOCALAPPDATA"); !la.empty()) {
-            local_app = fs::path(la);
-        } else {
-            local_app = get_home_dir() / "AppData" / "Local";
-        }
-        p.data_dir = local_app / "gowc-pc";
+        p.data_dir = app_local_dir;
         p.config_dir = p.data_dir;
         p.cache_dir = p.data_dir / "cache";
         p.game_dir = p.data_dir / "game";
     }
-    p.prefix_dir = p.data_dir / "prefix";
-    p.icons_dir = p.data_dir / "icons";
-    p.umu_dir = p.data_dir / "umu";
+    // Windows runs native binaries directly (no Wine prefix or umu-run); keep generated Steam icons under LocalAppData.
+    p.icons_dir = app_local_dir / "icons";
 
     p.bundled_win_dir = first_existing_dir({p.exe_dir / "win"});
     p.bundled_icons_dir = first_existing_dir({

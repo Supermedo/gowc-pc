@@ -1338,12 +1338,27 @@ ShortcutResult add_gow_shortcuts(
     };
     std::vector<Spec> specs;
     specs.reserve(2);
-    bool is_native_appimage = (mode == "appimage");
+    const bool is_native_appimage = (mode == "appimage");
+    const bool is_self_launcher = (mode == "self");
+#ifdef _WIN32
+    constexpr bool is_windows = true;
+#else
+    constexpr bool is_windows = false;
+#endif
+    const bool skip_proton = is_windows || is_native_appimage || is_self_launcher;
     if (mode == "separate") {
         specs.push_back({"God of War", game_dir / "gow1.exe", game_dir, "gow1_256.png", "gow1"});
         specs.push_back({"God of War II", game_dir / "gow2.exe", game_dir, "gow2_256.png", "gow2"});
     } else if (mode == "launcher") {
         specs.push_back({"God of War Collection", game_dir / "gamesel.exe", game_dir, "gamesel_256.png", "gamesel"});
+    } else if (mode == "self") {
+        fs::path self_exe = appimage_path ? *appimage_path : get_executable_path();
+        if (self_exe.empty()) {
+            res.ok = false;
+            res.error = "Unable to determine launcher executable path.";
+            return res;
+        }
+        specs.push_back({"God of War Collection", self_exe, self_exe.parent_path(), "gamesel_256.png", "gamesel"});
     } else if (mode == "appimage") {
         if (install.is_flatpak) {
             res.ok = false;
@@ -1437,20 +1452,34 @@ ShortcutResult add_gow_shortcuts(
         uint32_t unsigned_id = compute_shortcut_appid(exe_str, sp.app_name);
         int32_t signed_id = static_cast<int32_t>(unsigned_id);
 
+        auto same_exe_path = [](std::string_view a, std::string_view b) -> bool {
+#ifdef _WIN32
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i) {
+                char ca = (a[i] == '/') ? '\\' : ascii_lower(a[i]);
+                char cb = (b[i] == '/') ? '\\' : ascii_lower(b[i]);
+                if (ca != cb) return false;
+            }
+            return true;
+#else
+            return a == b;
+#endif
+        };
+
         BvdfDict* matched = nullptr;
         for (auto& [k, v] : sc_map.entries) {
             auto* d = std::get_if<BvdfDict>(&v);
             if (!d) continue;
             auto* ex_v = d->find_ci("Exe");
             if (ex_v && std::holds_alternative<std::string>(*ex_v)) {
-                if (strip_quotes_sv(std::get<std::string>(*ex_v)) == exe_raw) {
+                if (same_exe_path(strip_quotes_sv(std::get<std::string>(*ex_v)), exe_raw)) {
                     matched = d;
                     break;
                 }
             }
         }
-        if (!matched && is_native_appimage) {
-            // Match prior versioned God_of_War_Collection-*.AppImage shortcuts in-place to prevent duplicates.
+        if (!matched && (is_native_appimage || is_self_launcher)) {
+            // Match prior versioned AppImage / standalone launcher shortcuts in-place to prevent duplicates.
             for (auto& [k, v] : sc_map.entries) {
                 auto* d = std::get_if<BvdfDict>(&v);
                 if (!d) continue;
@@ -1458,7 +1487,17 @@ ShortcutResult add_gow_shortcuts(
                 auto* nm_v = d->find_ci("AppName");
                 if (!ex_v || !std::holds_alternative<std::string>(*ex_v)) continue;
                 std::string_view ex_sv = strip_quotes_sv(std::get<std::string>(*ex_v));
-                if (!ends_with_ci_ascii(ex_sv, ".appimage")) continue;
+                bool is_prior_launcher = false;
+                if (is_native_appimage) {
+                    is_prior_launcher = ends_with_ci_ascii(ex_sv, ".appimage");
+                } else {
+                    size_t slash = ex_sv.find_last_of("/\\");
+                    std::string_view fname = (slash == std::string_view::npos) ? ex_sv : ex_sv.substr(slash + 1);
+                    is_prior_launcher = ends_with_ci_ascii(fname, ".exe") &&
+                                        (icontains_ascii(fname, "gowc-launcher") ||
+                                         icontains_ascii(fname, "god_of_war_collection_launcher"));
+                }
+                if (!is_prior_launcher) continue;
                 bool name_matches = (nm_v && std::holds_alternative<std::string>(*nm_v) &&
                                      iequals_ascii(std::get<std::string>(*nm_v), sp.app_name));
                 bool tag_matches = false;
@@ -1483,7 +1522,7 @@ ShortcutResult add_gow_shortcuts(
             if (auto* lo = matched->find_ci("LaunchOptions"); lo && std::holds_alternative<std::string>(*lo)) {
                 existing_lo = std::get<std::string>(*lo);
             }
-            std::string launch_opts = is_native_appimage ? existing_lo : merge_launch_options(existing_lo, disc_path);
+            std::string launch_opts = skip_proton ? existing_lo : merge_launch_options(existing_lo, disc_path);
             matched->set_canonical("appid", signed_id);
             matched->set_canonical("AppName", sp.app_name);
             matched->set_canonical("Exe", exe_str);
@@ -1504,7 +1543,7 @@ ShortcutResult add_gow_shortcuts(
             std::string next_key = std::to_string(max_idx + 1);
             BvdfDict tags;
             tags.entries.emplace_back("0", std::string(kGowTagName));
-            std::string launch_opts = is_native_appimage ? std::string() : merge_launch_options("", disc_path);
+            std::string launch_opts = skip_proton ? std::string() : merge_launch_options("", disc_path);
 
             BvdfDict entry;
             entry.entries.reserve(17);
@@ -1546,7 +1585,7 @@ ShortcutResult add_gow_shortcuts(
         return res;
     }
 
-    if (!is_native_appimage) {
+    if (!skip_proton) {
         std::string tool = compat_tool && !compat_tool->empty() ? *compat_tool : kDefaultCompatTool;
         std::map<uint32_t, std::string> mappings;
         for (const auto& [name, aid] : res.app_ids) mappings[aid] = tool;

@@ -21,7 +21,10 @@
 #endif
 #include <windows.h>
 #include <commdlg.h>
+#include <objbase.h>
 #include <shlobj.h>
+#include <shobjidl.h>
+#include <SDL_syswm.h>
 #endif
 
 #ifndef _WIN32
@@ -175,20 +178,69 @@ PickerResult run_posix_picker(const std::string& cmd) {
 }
 #endif
 
-PickerResult native_pick_folder(const std::string& title) {
 #ifdef _WIN32
-    BROWSEINFOW bi{};
+HWND win32_window_hwnd(SDL_Window* win) {
+    if (!win) return nullptr;
+    SDL_SysWMinfo info{};
+    SDL_VERSION(&info.version);
+    if (SDL_GetWindowWMInfo(win, &info) && info.subsystem == SDL_SYSWM_WINDOWS) {
+        return info.info.win.window;
+    }
+    return nullptr;
+}
+#endif
+
+PickerResult native_pick_folder(const std::string& title, SDL_Window* parent) {
+#ifdef _WIN32
+    HWND hwnd = win32_window_hwnd(parent);
     std::wstring wtitle(title.begin(), title.end());
+
+    HRESULT co_hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool need_uninit = (co_hr == S_OK || co_hr == S_FALSE);
+    IFileOpenDialog* dlg = nullptr;
+    HRESULT dlg_hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                      IID_IFileOpenDialog, reinterpret_cast<void**>(&dlg));
+    if (SUCCEEDED(dlg_hr) && dlg) {
+        DWORD opts = 0;
+        if (SUCCEEDED(dlg->GetOptions(&opts))) {
+            dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
+        }
+        dlg->SetTitle(wtitle.c_str());
+        HRESULT show_hr = dlg->Show(hwnd);
+        PickerResult result{PickerStatus::Cancelled, {}};
+        if (SUCCEEDED(show_hr)) {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+                PWSTR path_ptr = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path_ptr)) && path_ptr) {
+                    result = {PickerStatus::Selected, fs::path(path_ptr)};
+                    CoTaskMemFree(path_ptr);
+                }
+                item->Release();
+            }
+        }
+        dlg->Release();
+        if (need_uninit) CoUninitialize();
+        return result;
+    }
+
+    BROWSEINFOW bi{};
+    bi.hwndOwner = hwnd;
     bi.lpszTitle = wtitle.c_str();
     bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
-    if (!pidl) return {PickerStatus::Cancelled, {}};
+    if (!pidl) {
+        if (need_uninit) CoUninitialize();
+        return {PickerStatus::Cancelled, {}};
+    }
     wchar_t path[MAX_PATH];
     bool ok = SHGetPathFromIDListW(pidl, path) != FALSE;
     CoTaskMemFree(pidl);
+    if (need_uninit) CoUninitialize();
     if (!ok) return {PickerStatus::Cancelled, {}};
     return {PickerStatus::Selected, fs::path(path)};
 #else
+    (void)parent;
     if (command_exists_in_path("zenity")) {
         return run_posix_picker("zenity --file-selection --directory --title=\"" + title + "\" 2>/dev/null");
     }
@@ -199,20 +251,22 @@ PickerResult native_pick_folder(const std::string& title) {
 #endif
 }
 
-PickerResult native_pick_iso(const std::string& title) {
+PickerResult native_pick_iso(const std::string& title, SDL_Window* parent) {
 #ifdef _WIN32
-    wchar_t file[MAX_PATH * 2]{};
+    wchar_t file[MAX_PATH * 4]{};
     std::wstring wtitle(title.begin(), title.end());
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = win32_window_hwnd(parent);
     ofn.lpstrFilter = L"PS3 Disc Image (*.iso)\0*.iso\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = static_cast<DWORD>(std::size(file));
     ofn.lpstrTitle = wtitle.c_str();
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn)) return {PickerStatus::Cancelled, {}};
     return {PickerStatus::Selected, fs::path(file)};
 #else
+    (void)parent;
     if (command_exists_in_path("zenity")) {
         return run_posix_picker("zenity --file-selection --title=\"" + title +
                                 "\" --file-filter=\"PS3 ISO Images (*.iso) | *.iso *.ISO\" 2>/dev/null");
@@ -227,6 +281,7 @@ PickerResult native_pick_iso(const std::string& title) {
 
 std::string steam_mode_label(const std::string& mode) {
     if (mode == "appimage") return "This Launcher (AppImage)";
+    if (mode == "self") return "This Launcher";
     if (mode == "separate") return "GoW I & II Separate";
     if (mode == "launcher") return "Collection (gamesel.exe)";
     return mode;
@@ -317,8 +372,12 @@ void LauncherUI::poll_active_game() {
         active_game_is_umu_ = false;
         running_steady_drawn_ = false;
         if (exit_code != 0) {
+#ifdef _WIN32
+            status_whisper_ = title + " exited with code " + std::to_string(exit_code);
+#else
             status_whisper_ = title + " exited with code " + std::to_string(exit_code) +
                               " — check " + shorten_home_path(paths_.cache_dir / "last-launch.log");
+#endif
             status_is_error_ = true;
         } else {
             status_whisper_.clear();
@@ -338,12 +397,8 @@ bool is_gamescope_session() {
 }
 
 bool is_launched_from_steam() {
-#ifdef _WIN32
-    return false;
-#else
     const char* sg = std::getenv("SteamGameId");
     return (sg && *sg && std::strcmp(sg, "0") != 0);
-#endif
 }
 
 bool is_steam_gaming_mode() {
@@ -351,7 +406,11 @@ bool is_steam_gaming_mode() {
 }
 
 bool LauncherUI::init_sdl_video() {
-#ifndef _WIN32
+#ifdef _WIN32
+#ifdef SDL_HINT_WINDOWS_DPI_AWARENESS
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+#endif
+#else
     // Match the desktop/AppStream ID so Wayland/X11 docks & taskbars show our icon and group windows properly.
     ::setenv("SDL_VIDEO_X11_WMCLASS", kAppId, 0);
 #endif
@@ -624,7 +683,9 @@ bool LauncherUI::consume_async_discovery() {
 
 std::vector<std::string> LauncherUI::available_steam_modes() const {
     std::vector<std::string> modes;
-#ifndef _WIN32
+#ifdef _WIN32
+    modes.push_back("self");
+#else
     bool selected_is_flatpak = false;
     if (!steam_user_entries_.empty()) {
         auto [inst_i, _] = steam_user_entries_[size_t(std::clamp(steam_user_idx_, 0, int(steam_user_entries_.size()) - 1))];
@@ -900,7 +961,11 @@ void flush_input_events_only() {
 void LauncherUI::handle_disc_pick(int status, const fs::path& path) {
     auto st = static_cast<PickerStatus>(status);
     if (st == PickerStatus::Unavailable) {
+#ifdef _WIN32
+        disc_warning_ = "Could not open file picker (run with --setup <path>).";
+#else
         disc_warning_ = "No file picker found (install zenity or kdialog, or run with --setup <path>).";
+#endif
         disc_warning_is_error_ = true;
         dirty_ = true;
         return;
@@ -908,7 +973,12 @@ void LauncherUI::handle_disc_pick(int status, const fs::path& path) {
     if (st != PickerStatus::Selected) return;
     auto res = validate_pick(path);
     if (res.ok && res.location) {
-        if (!save_gowc_ini(paths_.game_dir, res.location->root, true)) {
+#ifdef _WIN32
+        constexpr bool disable_updates = false;
+#else
+        constexpr bool disable_updates = true;
+#endif
+        if (!save_gowc_ini(paths_.game_dir, res.location->root, disable_updates)) {
             disc_warning_ = "Could not save gowc.ini (check game folder permissions).";
             disc_warning_is_error_ = true;
             dirty_ = true;
@@ -928,7 +998,7 @@ void LauncherUI::handle_disc_pick(int status, const fs::path& path) {
 void LauncherUI::on_choose_folder() {
     if (game_is_running()) return;
     modal_open_ = true;
-    auto picked = native_pick_folder("Select PS3 God of War Collection Folder");
+    auto picked = native_pick_folder("Select PS3 God of War Collection Folder", window_);
     flush_input_events_only();
     modal_open_ = false;
     handle_disc_pick(static_cast<int>(picked.status), picked.path);
@@ -937,7 +1007,7 @@ void LauncherUI::on_choose_folder() {
 void LauncherUI::on_choose_iso() {
     if (game_is_running()) return;
     modal_open_ = true;
-    auto picked = native_pick_iso("Select Decrypted PS3 God of War Collection ISO");
+    auto picked = native_pick_iso("Select Decrypted PS3 God of War Collection ISO", window_);
     flush_input_events_only();
     modal_open_ = false;
     handle_disc_pick(static_cast<int>(picked.status), picked.path);
@@ -980,6 +1050,7 @@ void LauncherUI::on_add_to_steam() {
     const auto& inst = steam_installs_[inst_i];
     const auto& user = inst.users[user_i];
     std::optional<std::string> compat;
+#ifndef _WIN32
     auto steam_visible = filter_runners_for_steam(runners_, inst.root, inst.is_flatpak);
     if (const auto* r = selected_runner(); r && r->kind != "umu" && r->kind != "native") {
         auto it = std::find_if(steam_visible.begin(), steam_visible.end(), [r](const ProtonRunner& vr) {
@@ -992,8 +1063,12 @@ void LauncherUI::on_add_to_steam() {
     if (!compat && !steam_visible.empty()) {
         compat = steam_visible.front().compat_tool_id;
     }
+#endif
+    std::optional<fs::path> self_or_appimage = (steam_mode_ == "self")
+                                                   ? std::optional<fs::path>(get_executable_path())
+                                                   : paths_.appimage_path;
     auto res = add_gow_shortcuts(inst, user, paths_.game_dir, steam_mode_, compat,
-                                 paths_.icons_dir, configured_disc_, false, paths_.appimage_path, true);
+                                 paths_.icons_dir, configured_disc_, false, self_or_appimage, true);
     if (res.ok) {
         if (!res.compat_tool_error.empty()) {
             steam_status_ = res.compat_tool_error;
@@ -1226,7 +1301,12 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
         }
     } else if (!bins_ok) {
         draw_diamond_rule(dst, menu_x - 6.0f * s, bar_right, 396.0f * s, false, true, 0.65f);
-        draw_gow_text(dst, fonts_, menu_x, 420.0f * s, "Game executables not installed in game folder.",
+#ifdef _WIN32
+        const char* missing_msg = "Place this launcher in your GOWC-PC folder next to gow1.exe and gow2.exe.";
+#else
+        const char* missing_msg = "Game executables not installed in game folder.";
+#endif
+        draw_gow_text(dst, fonts_, menu_x, 420.0f * s, missing_msg,
                       14.0f * s, kPaletteWarn, TextAlign::Left, false, false, 0.02f, 1.0f, 0.0f, true);
     } else if (!status_whisper_.empty()) {
         draw_gow_text(dst, fonts_, menu_x, whisper_y, status_whisper_, 14.0f * s,

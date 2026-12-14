@@ -1,0 +1,186 @@
+name: Windows Launcher
+
+on:
+  release:
+    types: [published]
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'launcher/**'
+      - 'res/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/windows-launcher.yml'
+  pull_request:
+    paths:
+      - 'launcher/**'
+      - 'res/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/windows-launcher.yml'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'GitHub release tag to publish the Windows launcher to (or "latest")'
+        required: false
+        default: 'latest'
+        type: string
+      publish_to_release:
+        description: 'Upload built Windows launcher .exe and .sha256 to the GitHub Release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-launcher-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-windows:
+    name: Build & Test Windows Launcher (x86_64)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 (MinGW64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-SDL2
+            mingw-w64-x86_64-binutils
+
+      - name: Resolve launcher version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          VER=""
+          if [ "${EVENT_NAME}" = "release" ] && [ -n "${RELEASE_TAG}" ]; then
+            VER="${RELEASE_TAG#v}"
+          elif [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${INPUT_TAG}" ] && [ "${INPUT_TAG}" != "latest" ]; then
+            VER="${INPUT_TAG#v}"
+          else
+            VER="$(sed -n 's/^[[:space:]]*set([[:space:]]*GOWC_VERSION[[:space:]]*"\([^"]*\)".*/\1/p' CMakeLists.txt | head -n 1)"
+          fi
+          VER="${VER:-0.1.5}"
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved Windows launcher version: ${VER}"
+
+      - name: Configure and build static Windows launcher
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cmake -S launcher -B launcher/build-win -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGOWC_VERSION="${APP_VERSION}" \
+            -DSDL2_MINGW_PREFIX=""
+          cmake --build launcher/build-win --parallel
+          strip --strip-unneeded launcher/build-win/gowc-launcher.exe
+
+      - name: Run native Windows CTest unit tests
+        run: |
+          set -euo pipefail
+          ctest --test-dir launcher/build-win --output-on-failure
+
+      - name: Verify zero non-system DLL dependencies and run GUI smoke test
+        run: |
+          set -euo pipefail
+          EXE="launcher/build-win/gowc-launcher.exe"
+          echo "=== PE DLL imports ==="
+          IMPORTS="$(objdump -p "${EXE}" | sed -n 's/^[[:space:]]*DLL Name:[[:space:]]*//p')"
+          echo "${IMPORTS}"
+          # Reject any bundled MinGW / SDL2 runtime DLLs so the .exe stays single-file portable.
+          if echo "${IMPORTS}" | grep -iE '(SDL2|libstdc\+\+|libgcc|libwinpthread|libiconv|msys-)' >/dev/null; then
+            echo "ERROR: Unexpected non-system DLL dependency found in ${EXE}" >&2
+            exit 1
+          fi
+          SDL_VIDEODRIVER=dummy "${EXE}" --smoke-test-gui
+
+      - name: Stage Windows release artifact and SHA-256
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          OUT_NAME="God_of_War_Collection_Launcher-${APP_VERSION}-win64.exe"
+          cp launcher/build-win/gowc-launcher.exe "dist/${OUT_NAME}"
+          (cd dist && sha256sum "${OUT_NAME}" > "${OUT_NAME}.sha256")
+          ls -lh dist/
+
+      - name: Upload Windows launcher artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-launcher
+          path: |
+            dist/God_of_War_Collection_Launcher-*-win64.exe
+            dist/God_of_War_Collection_Launcher-*-win64.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish Windows Launcher to GitHub Release
+    needs: [build-windows]
+    if: >-
+      needs.build-windows.result == 'success' &&
+      (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish_to_release == true))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows launcher artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-launcher
+          path: dist
+
+      - name: Upload Windows launcher and sha256 to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          TARGET_TAG=""
+          if [ "${EVENT_NAME}" = "release" ]; then
+            TARGET_TAG="${RELEASE_EVENT_TAG}"
+          elif [ -n "${INPUT_TAG}" ] && [ "${INPUT_TAG}" != "latest" ]; then
+            TARGET_TAG="${INPUT_TAG}"
+          else
+            TARGET_TAG="$(gh release view --repo "${GITHUB_REPOSITORY}" --json tagName -q .tagName)"
+          fi
+
+          if [ -z "${TARGET_TAG}" ]; then
+            echo "ERROR: Could not determine target GitHub release tag" >&2
+            exit 1
+          fi
+
+          gh release view "${TARGET_TAG}" --repo "${GITHUB_REPOSITORY}" --json tagName >/dev/null
+
+          (cd dist && sha256sum -c God_of_War_Collection_Launcher-*-win64.exe.sha256)
+
+          echo "Uploading Windows launcher assets to release ${TARGET_TAG}"
+          gh release upload "${TARGET_TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --clobber \
+            dist/God_of_War_Collection_Launcher-*-win64.exe \
+            dist/God_of_War_Collection_Launcher-*-win64.exe.sha256

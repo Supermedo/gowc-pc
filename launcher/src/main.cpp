@@ -44,7 +44,7 @@ void print_help() {
         "  --setup <path>            Validate and configure a PS3 folder or .iso in gowc.ini\n"
         "  --launch [target]         Launch gamesel (default), gow1, or gow2\n"
         "  --proton <name>           Preferred Proton runner name or compat tool ID\n"
-        "  --add-steam <mode>        Add Steam shortcuts (separate | launcher | appimage)\n"
+        "  --add-steam <mode>        Add Steam shortcuts (separate | launcher | appimage | self)\n"
         "  --smoke-test-gui          Render one GUI frame and exit 0\n"
         "  --screenshot <path>       Save rendered GUI frame to PNG\n"
         "  --screen <name>           Start on screen (main | onboarding | options | settings)\n"
@@ -253,7 +253,12 @@ int main(int argc, char* argv[]) {
             std::fprintf(stderr, "Error: %s\n", res.problem.c_str());
             return 1;
         }
-        auto ini = gowc::save_gowc_ini(paths.game_dir, res.location->root, true);
+#ifdef _WIN32
+        constexpr bool disable_updates = false;
+#else
+        constexpr bool disable_updates = true;
+#endif
+        auto ini = gowc::save_gowc_ini(paths.game_dir, res.location->root, disable_updates);
         if (!ini) {
             std::fprintf(stderr, "Error: Could not write gowc.ini to %s\n", paths.game_dir.string().c_str());
             return 1;
@@ -302,8 +307,11 @@ int main(int argc, char* argv[]) {
         std::optional<std::string> compat;
         if (!visible.empty()) compat = visible.front().compat_tool_id;
         auto disc = gowc::get_configured_disc(paths.game_dir);
+        std::optional<fs::path> self_or_appimage = (*steam_mode == "self")
+                                                       ? std::optional<fs::path>(gowc::get_executable_path())
+                                                       : paths.appimage_path;
         auto res = gowc::add_gow_shortcuts(installs[0], installs[0].users[0], paths.game_dir,
-                                           *steam_mode, compat, paths.icons_dir, disc, false, paths.appimage_path, true);
+                                           *steam_mode, compat, paths.icons_dir, disc, false, self_or_appimage, true);
         if (!res.ok) {
             std::fprintf(stderr, "Error: %s\n", res.error.c_str());
             return 1;

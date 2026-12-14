@@ -35,6 +35,8 @@ namespace gowc {
 namespace {
 using namespace gowc::util;
 
+#ifndef _WIN32
+
 // Zero-copy streaming VDF token reader (only copies into scratch when escape sequences exist).
 bool next_vdf_tok(std::string_view text, size_t& pos, std::string& scratch,
                   std::string_view& out_tok, bool& out_quoted) {
@@ -186,8 +188,6 @@ bool runner_less(const ProtonRunner& a, const ProtonRunner& b) {
 
     return iless_ascii(a.name, b.name);
 }
-
-#ifndef _WIN32
 
 std::optional<fs::path> find_in_path_sv(std::string_view exe_name, std::string_view path_env) {
     std::string cand;
@@ -1247,10 +1247,9 @@ static int launch_exe_impl(
     SpawnedProcess* out_proc) {
 #ifdef _WIN32
     (void)runner;
+    (void)prefix_dir;
     (void)disc_path;
     (void)log_path;
-    std::error_code ec;
-    fs::create_directories(prefix_dir, ec);
     std::wstring cmdline = L"\"" + exe_path.wstring() + L"\"";
     std::wstring cwd = exe_path.parent_path().wstring();
     STARTUPINFOW si{};

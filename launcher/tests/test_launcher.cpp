@@ -358,6 +358,18 @@ void test_gowc_ini_roundtrip() {
     std::string initial = "\xEF\xBB\xBF# User comment\r\nfullscreen=1\r\ndisc=Z:\\old\\path\r\n";
     gowc::atomic_write_bytes(game_dir / "gowc.ini", initial.data(), initial.size());
 
+#ifdef _WIN32
+    fs::path sample_disc("D:\\Games\\GOW");
+    auto ini_saved = gowc::save_gowc_ini(game_dir, sample_disc, true);
+    CHECK(ini_saved.has_value());
+    auto kv = gowc::read_gowc_ini(game_dir);
+    CHECK(kv["fullscreen"] == "1");
+    CHECK(kv["updates"] == "off");
+    CHECK(kv["disc"] == "D:\\Games\\GOW");
+
+    auto configured = gowc::get_configured_disc(game_dir);
+    CHECK(configured && *configured == sample_disc);
+#else
     auto ini_saved = gowc::save_gowc_ini(game_dir, fs::path("/home/deck/GOW"), true);
     CHECK(ini_saved.has_value());
     auto kv = gowc::read_gowc_ini(game_dir);
@@ -367,6 +379,7 @@ void test_gowc_ini_roundtrip() {
 
     auto configured = gowc::get_configured_disc(game_dir);
     CHECK(configured && *configured == fs::path("/home/deck/GOW"));
+#endif
 
     // Verify comment preserved
     std::ifstream in(game_dir / "gowc.ini");
@@ -493,6 +506,31 @@ void test_game_settings_ini_roundtrip_and_preservation() {
 
 void test_proton_detection_ranking_and_env() {
     TempDir td("proton");
+    // Env cleanup restores GOWC_ORIG_* and drops APPDIR
+    std::map<std::string, std::string> dirty_env = {
+        {"APPDIR", "/tmp/.mount_gowc"},
+        {"APPIMAGE", "/home/user/gowc.AppImage"},
+        {"PATH", "/tmp/.mount_gowc/usr/bin:/usr/bin:/bin"},
+        {"GOWC_ORIG_LD_LIBRARY_PATH", ""},
+        {"LD_LIBRARY_PATH", "/tmp/.mount_gowc/usr/lib"},
+    };
+    auto clean = gowc::clean_host_env(dirty_env);
+    CHECK(clean.count("APPDIR") == 0);
+    CHECK(clean.count("APPIMAGE") == 0);
+    CHECK(clean.count("LD_LIBRARY_PATH") == 0);
+    CHECK(clean["PATH"] == "/usr/bin:/bin");
+
+#ifdef _WIN32
+    auto runners = gowc::detect_proton_runners();
+    CHECK(runners.size() == 1);
+    CHECK(runners[0].kind == "native");
+    auto lc = gowc::build_launch_command(td.path / "gow1.exe", runners[0], td.path / "prefix",
+                                         std::nullopt, std::nullopt, fs::path("D:\\Games\\GOW"));
+    CHECK(lc.argv.size() == 1);
+    CHECK(lc.argv[0] == (td.path / "gow1.exe").string());
+    CHECK(lc.env["GOWC_NO_UPDATE"] == "1");
+    CHECK(lc.env.count("STEAM_COMPAT_MOUNTS") == 0);
+#else
     fs::path steam = td.path / "Steam";
     fs::path ge = steam / "compatibilitytools.d" / "GE-Proton9-22";
     fs::path cachy = steam / "compatibilitytools.d" / "proton-cachyos-9.0";
@@ -512,20 +550,6 @@ void test_proton_detection_ranking_and_env() {
     CHECK(runners[2].compat_tool_id == "proton_experimental");
     CHECK(runners[3].compat_tool_id == "proton_9");
 
-    // Env cleanup restores GOWC_ORIG_* and drops APPDIR
-    std::map<std::string, std::string> dirty_env = {
-        {"APPDIR", "/tmp/.mount_gowc"},
-        {"APPIMAGE", "/home/user/gowc.AppImage"},
-        {"PATH", "/tmp/.mount_gowc/usr/bin:/usr/bin:/bin"},
-        {"GOWC_ORIG_LD_LIBRARY_PATH", ""},
-        {"LD_LIBRARY_PATH", "/tmp/.mount_gowc/usr/lib"},
-    };
-    auto clean = gowc::clean_host_env(dirty_env);
-    CHECK(clean.count("APPDIR") == 0);
-    CHECK(clean.count("APPIMAGE") == 0);
-    CHECK(clean.count("LD_LIBRARY_PATH") == 0);
-    CHECK(clean["PATH"] == "/usr/bin:/bin");
-
     // Launch command builder + H4 exact colon-delimited STEAM_COMPAT_MOUNTS matching
     const char* prev_scm = std::getenv("STEAM_COMPAT_MOUNTS");
     std::string saved_scm = prev_scm ? prev_scm : "";
@@ -541,6 +565,7 @@ void test_proton_detection_ranking_and_env() {
     CHECK(lc.env["STEAM_COMPAT_DATA_PATH"] == (td.path / "prefix").string());
     // "/opt/disc-backup" must NOT suppress "/opt/disc"!
     CHECK(lc.env["STEAM_COMPAT_MOUNTS"] == "/opt/disc-backup:/opt/disc");
+#endif
 }
 
 void test_steam_bvdf_lossless_roundtrip() {
@@ -740,6 +765,17 @@ void test_steam_appimage_upgrade_dedup() {
     CHECK(parsed2.has_value());
     auto* sc2 = parsed2->find_ci("shortcuts");
     CHECK(sc2 && std::holds_alternative<gowc::BvdfDict>(*sc2));
+#ifdef _WIN32
+    // Windows native shortcuts must NEVER inject Linux STEAM_COMPAT_MOUNTS or Proton CompatToolMapping.
+    CHECK(!s1.compat_tool_applied.has_value());
+    CHECK(!s2.compat_tool_applied.has_value());
+    for (const auto& [k, v] : std::get<gowc::BvdfDict>(*sc2).entries) {
+        const auto& d = std::get<gowc::BvdfDict>(v);
+        if (const auto* lo = d.find_ci("LaunchOptions"); lo && std::holds_alternative<std::string>(*lo)) {
+            CHECK(std::get<std::string>(*lo).find("STEAM_COMPAT_MOUNTS") == std::string::npos);
+        }
+    }
+#else
     bool saw_updated_mount = false;
     for (const auto& [k, v] : std::get<gowc::BvdfDict>(*sc2).entries) {
         const auto& d = std::get<gowc::BvdfDict>(v);
@@ -752,6 +788,7 @@ void test_steam_appimage_upgrade_dedup() {
         }
     }
     CHECK(saw_updated_mount);
+#endif
 
     // M4 regression: Flatpak Steam rejects host "appimage" shortcut mode cleanly
     gowc::SteamInstallation fp_inst = inst;
@@ -760,6 +797,45 @@ void test_steam_appimage_upgrade_dedup() {
                                           std::nullopt, std::nullopt, true, app_v2, false);
     CHECK(!fp_res.ok);
     CHECK(fp_res.error.find("Flatpak") != std::string::npos);
+}
+
+void test_steam_self_launcher_shortcut() {
+    // Windows "self" shortcut mode: adds standalone launcher without Proton mapping and deduplicates version upgrades
+    TempDir td("self_shortcut");
+    fs::path steam_root = td.path / "Steam";
+    fs::path user_dir = steam_root / "userdata" / "987654";
+    fs::create_directories(user_dir / "config");
+
+    gowc::SteamInstallation inst;
+    inst.root = steam_root;
+    gowc::SteamUser user{"987654", "WinTester", user_dir, user_dir / "config" / "shortcuts.vdf"};
+
+    fs::path exe_v1 = td.path / "God_of_War_Collection_Launcher-0.1.5-win64.exe";
+    fs::path exe_v2 = td.path / "God_of_War_Collection_Launcher-0.1.6-win64.exe";
+    auto r1 = gowc::add_gow_shortcuts(inst, user, td.path / "game", "self", std::string("proton_experimental"),
+                                      std::nullopt, fs::path("/opt/disc"), true, exe_v1, false);
+    CHECK(r1.ok);
+    CHECK(!r1.compat_tool_applied.has_value());
+
+    auto r2 = gowc::add_gow_shortcuts(inst, user, td.path / "game", "self", std::string("proton_experimental"),
+                                      std::nullopt, fs::path("/opt/disc"), true, exe_v2, false);
+    CHECK(r2.ok);
+    CHECK(!r2.compat_tool_applied.has_value());
+
+    std::ifstream in(user.shortcuts_vdf, std::ios::binary);
+    std::vector<uint8_t> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto parsed = gowc::parse_shortcuts_vdf(raw);
+    CHECK(parsed.has_value());
+    auto* sc = parsed->find_ci("shortcuts");
+    CHECK(sc && std::holds_alternative<gowc::BvdfDict>(*sc));
+    const auto& sc_dict = std::get<gowc::BvdfDict>(*sc);
+    CHECK(sc_dict.entries.size() == 1);
+    const auto& entry = std::get<gowc::BvdfDict>(sc_dict.entries[0].second);
+    const auto* exe_v = entry.find_ci("Exe");
+    CHECK(exe_v && std::get<std::string>(*exe_v).find("0.1.6") != std::string::npos);
+    const auto* lo_v = entry.find_ci("LaunchOptions");
+    CHECK(lo_v && std::get<std::string>(*lo_v).empty());
+    CHECK(!fs::exists(steam_root / "config" / "config.vdf"));
 }
 
 void test_proton_posix_spawn_launch() {
@@ -835,6 +911,7 @@ int main() {
     RUN_TEST(test_steam_grid_artwork_png);
     RUN_TEST(test_steam_vdf_depth_limit);
     RUN_TEST(test_steam_appimage_upgrade_dedup);
+    RUN_TEST(test_steam_self_launcher_shortcut);
     RUN_TEST(test_proton_posix_spawn_launch);
 
     std::cout << "Summary: " << (g_tests_run - g_tests_failed) << "/" << g_tests_run << " passed.\n";

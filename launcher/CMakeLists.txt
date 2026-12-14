@@ -66,7 +66,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
             $<$<CONFIG:Release>:-Wl,-z,now>
         )
     endif()
-    if(GOWC_ENABLE_LTO)
+    if(GOWC_ENABLE_LTO AND NOT (MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             list(APPEND GOWC_OPT_COMPILE_FLAGS $<$<CONFIG:Release>:-flto=thin>)
             list(APPEND GOWC_OPT_LINK_FLAGS $<$<CONFIG:Release>:-flto=thin>)
@@ -116,7 +116,7 @@ set_source_files_properties(third_party/fpng.cpp PROPERTIES
 target_link_libraries(gowc_core PUBLIC Threads::Threads)
 if(MINGW)
     target_compile_definitions(gowc_core PUBLIC UNICODE _UNICODE)
-    target_link_libraries(gowc_core PUBLIC comdlg32 shell32 ole32 advapi32)
+    target_link_libraries(gowc_core PUBLIC comdlg32 shell32 ole32 uuid advapi32)
 elseif(UNIX)
     target_link_libraries(gowc_core PUBLIC m)
 endif()
@@ -154,30 +154,49 @@ target_link_libraries(gowc-launcher PRIVATE gowc_core)
 
 if(MINGW)
     set(SDL2_MINGW_PREFIX "/opt/sdl2-mingw" CACHE PATH "Path to x86_64-w64-mingw32 SDL2 devel prefix")
-    target_include_directories(gowc-launcher PRIVATE
-        "${SDL2_MINGW_PREFIX}/include"
-        "${SDL2_MINGW_PREFIX}/include/SDL2"
-        "${CMAKE_CURRENT_SOURCE_DIR}/../res"
-    )
     target_compile_definitions(gowc-launcher PRIVATE SDL_MAIN_HANDLED UNICODE _UNICODE)
-    target_link_libraries(gowc-launcher PRIVATE
-        "${SDL2_MINGW_PREFIX}/lib/libSDL2.a"
-        m
-        dinput8
-        dxguid
-        user32
-        gdi32
-        winmm
-        imm32
-        ole32
-        oleaut32
-        version
-        uuid
-        advapi32
-        setupapi
-        shell32
-        comdlg32
-    )
+    target_include_directories(gowc-launcher PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../res")
+    if(SDL2_MINGW_PREFIX AND EXISTS "${SDL2_MINGW_PREFIX}/lib/libSDL2.a")
+        target_include_directories(gowc-launcher PRIVATE
+            "${SDL2_MINGW_PREFIX}/include"
+            "${SDL2_MINGW_PREFIX}/include/SDL2"
+        )
+        target_link_libraries(gowc-launcher PRIVATE
+            "${SDL2_MINGW_PREFIX}/lib/libSDL2.a"
+            m
+            dinput8
+            dxguid
+            user32
+            gdi32
+            winmm
+            imm32
+            ole32
+            oleaut32
+            version
+            uuid
+            advapi32
+            setupapi
+            shell32
+            comdlg32
+        )
+    else()
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(SDL2 REQUIRED sdl2)
+        target_include_directories(gowc-launcher PRIVATE ${SDL2_STATIC_INCLUDE_DIRS})
+        set(_gowc_sdl2_static_libs ${SDL2_STATIC_LIBRARIES})
+        list(REMOVE_ITEM _gowc_sdl2_static_libs "SDL2main" "mingw32")
+        target_link_directories(gowc-launcher PRIVATE ${SDL2_STATIC_LIBRARY_DIRS})
+        target_link_libraries(gowc-launcher PRIVATE
+            ${_gowc_sdl2_static_libs}
+            user32
+            gdi32
+            ole32
+            uuid
+            advapi32
+            shell32
+            comdlg32
+        )
+    endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         target_link_options(gowc-launcher PRIVATE
             -mwindows
@@ -234,6 +253,9 @@ if(GOWC_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(test_launcher PRIVATE -Wall -Wextra -Wpedantic ${GOWC_OPT_COMPILE_FLAGS})
         target_link_options(test_launcher PRIVATE ${GOWC_OPT_LINK_FLAGS})
+    endif()
+    if(MINGW)
+        target_link_options(test_launcher PRIVATE -static -static-libgcc -static-libstdc++)
     endif()
     add_test(NAME gowc_launcher_unit_tests COMMAND test_launcher)
 endif()

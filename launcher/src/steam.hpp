@@ -109,7 +109,7 @@ ShortcutResult add_gow_shortcuts(
     const SteamInstallation& install,
     const SteamUser& user,
     const std::filesystem::path& game_dir,
-    const std::string& mode,  // "separate", "launcher", or "appimage"
+    const std::string& mode,  // "separate", "launcher", "appimage", or "self"
     const std::optional<std::string>& compat_tool = std::nullopt,
     const std::optional<std::filesystem::path>& icons_dir = std::nullopt,
     const std::optional<std::filesystem::path>& disc_path = std::nullopt,
