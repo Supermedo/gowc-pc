@@ -679,23 +679,23 @@ void draw_label_gilded(Ctx& c, const char* s, float cap, float du, float dv) {
     gilded(c, mask_fn(m), dv - cap * 0.5f, dv + cap * 0.5f, 0.026f, C3{1, 1, 1}, 0.0f);
 }
 
-void draw_bumper(Ctx& c, bool right) {
+void draw_bumper(Ctx& c, bool right, const char* label = nullptr) {
     const float hw = 0.74f, hh = 0.30f;
     auto d = [&](float u, float v) {
         // the outer top corner rounder (the controller's shoulder)
         return right ? sd_rbox4(u, v, hw, hh, 0.13f, 0.27f, 0.11f, 0.11f) : sd_rbox4(u, v, hw, hh, 0.27f, 0.13f, 0.11f, 0.11f);
     };
     plate(c, d, 0.075f, 0.25f);
-    draw_label_gilded(c, right ? "RB" : "LB", 0.27f, 0.0f, 0.0f);
+    draw_label_gilded(c, label ? label : right ? "RB" : "LB", 0.27f, 0.0f, 0.0f);
 }
 
-void draw_trigger(Ctx& c, bool right) {
+void draw_trigger(Ctx& c, bool right, const char* label = nullptr) {
     const float hw = 0.40f, hh = 0.48f;
     auto d = [&](float u, float v) {
         return right ? sd_rbox4(u, v, hw, hh, 0.16f, 0.36f, 0.10f, 0.10f) : sd_rbox4(u, v, hw, hh, 0.36f, 0.16f, 0.10f, 0.10f);
     };
     plate(c, d, 0.075f, 0.25f);
-    draw_label_gilded(c, right ? "RT" : "LT", 0.25f, 0.0f, 0.06f);
+    draw_label_gilded(c, label ? label : right ? "RT" : "LT", 0.25f, 0.0f, 0.06f);
 }
 
 void draw_small_disc_glyph(Ctx& c, bool menu) {
@@ -886,6 +886,59 @@ std::shared_ptr<Sprite> make_pad(uint8_t in, int hpx) {
     });
 }
 
+// ---- the PlayStation set (icon set 3): the PS3 buttons themselves, for the PC's own screens (the games draw their
+// own PS icons in play). Like the games' PS icons: a dark stone disc, the symbol in one muted colour.
+void draw_ps_face(Ctx& c, int action) {
+    disc(c, 0.96f, false, C3{}, false);
+    C3 col;
+    std::function<float(float, float)> d;
+    switch (action) {
+        case bd::kCross:
+            col = {0.42f, 0.58f, 0.86f};
+            d = [](float u, float v) {
+                const float a = (u + v) * 0.70710678f, b = (v - u) * 0.70710678f;
+                return std::min(sd_rbox(a, b, 0.20f, 0.034f, 0.02f), sd_rbox(a, b, 0.034f, 0.20f, 0.02f));
+            };
+            break;
+        case bd::kCircle:
+            col = {0.86f, 0.30f, 0.26f};
+            d = [](float u, float v) { return std::fabs(sd_circle(u, v, 0.175f)) - 0.036f; };
+            break;
+        case bd::kSquare:
+            col = {0.86f, 0.50f, 0.74f};
+            d = [](float u, float v) { return std::fabs(sd_rbox(u, v, 0.155f, 0.155f, 0.015f)) - 0.034f; };
+            break;
+        default:   // triangle
+            col = {0.36f, 0.78f, 0.62f};
+            d = [](float u, float v) { return std::fabs(sd_arrow(u, v + 0.03f, 0.34f, 0)) - 0.034f; };
+            break;
+    }
+    layer(c, [&](int, int, float u, float v, C3& out) {
+        out = col;
+        return c.cov(d(u, v));
+    });
+}
+
+std::shared_ptr<Sprite> make_ps(int action, int hpx) {
+    const bool wide = action == bd::kL1 || action == bd::kR1 || action == bd::kStart || action == bd::kSelect;
+    return render(hpx, wide ? 1.52f : 1.0f, [&](Ctx& c) {
+        switch (action) {
+            case bd::kCross: case bd::kCircle: case bd::kSquare: case bd::kTriangle: draw_ps_face(c, action); break;
+            case bd::kL1: case bd::kR1: draw_bumper(c, action == bd::kR1, action == bd::kR1 ? "R1" : "L1"); break;
+            case bd::kL2: case bd::kR2: draw_trigger(c, action == bd::kR2, action == bd::kR2 ? "R2" : "L2"); break;
+            case bd::kStart: case bd::kSelect: draw_bumper(c, false, action == bd::kStart ? "START" : "SELECT"); break;
+            case bd::kL3: case bd::kR3: draw_stick(c, action == bd::kR3, 4); break;
+            case bd::kUp: case bd::kDown: case bd::kLeft: case bd::kRight: draw_dpad(c, action - bd::kUp); break;
+            case -1: case -2: draw_stick(c, action == -2, -1); break;
+            default:
+                if (action >= bd::kLsUp && action <= bd::kLsRight) draw_stick(c, false, action - bd::kLsUp);
+                else if (action >= bd::kRsUp && action <= bd::kRsRight) draw_stick(c, true, action - bd::kRsUp);
+                else disc(c, 0.84f, false, C3{}, false), draw_label_gilded(c, "-", 0.3f, 0, 0);
+                break;
+        }
+    });
+}
+
 std::shared_ptr<Sprite> make_key(const std::string& lab, int hpx, bool compact) {
     const KeyFit fit = key_fit(lab, float(hpx), compact);
     return render(hpx, fit.width, [&](Ctx& c) { draw_key(c, 0.0f, 0.0f, fit.width * 0.5f, 0.45f, lab, 1.0f, &fit); });
@@ -941,6 +994,8 @@ bool stick_keys(int action, std::string k[4]) {
 }
 
 std::shared_ptr<Sprite> action_sprite(int action, int set, int hpx, bool compact = false) {
+    if (set == 3)   // (the PlayStation set: the PS3 button itself, whatever it is bound to)
+        return cached("ps" + std::to_string(action) + "/" + std::to_string(hpx), [&] { return make_ps(action, hpx); });
     if (set == 2) {
         if (action == -1 || action == -2) {
             std::string k[4];

@@ -405,17 +405,63 @@ bool overlay_wanted() { return g_photo == kFlying && g_help; }
 void draw(ui::Canvas& c) {
     if (!overlay_wanted()) return;
     using namespace ui;
+    namespace bd = bindings;
     const float k = float(c.h) / 720.0f;
-    const float x0 = 28 * k, y0 = float(c.h) - 150 * k, x1 = 560 * k, y1 = float(c.h) - 24 * k;
-    panel(c, x0, y0, x1, y1, 0.85f);
-    text(c, x0 + 24 * k, y0 + 26 * k, "Photo mode", 22 * k, kTitle, 0);
-    const char* lines[] = {
-        "Left stick move    Right stick / mouse drag look",
-        "L2 / R2 down / up    L1 slow    R1 fast",
-        "D-pad up / down zoom    left / right roll",
-        "Triangle reset    Square hide this    Circle / R3 exit",
+    const int set = bd::icon_set();   // the icons the games show now: Xbox, keyboard or PlayStation
+    const float ih = 26 * k, tpx = 15 * k, gap = 6 * k, entry_gap = 26 * k, pad = 22 * k, row_h = 34 * k;
+    // an action has an icon to show when it is bound in the set in use (a stick: any of its four directions)
+    auto bound = [&](int a) {
+        auto one = [&](int x) {
+            const bd::Binding b = bd::get(bd::Action(x));
+            return set == 2 ? (b.key[0] || b.key[1]) : b.pad != bd::kPadNone;
+        };
+        if (set == 3) return true;   // (the PlayStation set shows the PS3 button itself)
+        if (a == -1 || a == -2) {   // a whole stick
+            const int base = a == -1 ? bd::kLsUp : bd::kRsUp;
+            return one(base) || one(base + 1) || one(base + 2) || one(base + 3);
+        }
+        return one(a);
     };
-    for (int i = 0; i < 4; ++i) text(c, x0 + 24 * k, y0 + (54 + 20 * i) * k, lines[i], 13 * k, kDim, 0);
+    // (action ids: the PS3 inputs, -1 / -2 the whole left / right stick, kNone none)
+    constexpr int kNone = -100;
+    struct Entry { int icons[2]; const char* label; };
+    const bool keys = set == 2;
+    const Entry rows[4][3] = {
+        {{{-1, kNone}, "Move"}, {{-2, kNone}, keys ? "Look (or drag the mouse)" : "Look"}, {{kNone, kNone}, nullptr}},
+        {{{bd::kL2, bd::kR2}, "Down / up"}, {{bd::kL1, bd::kR1}, "Slow / fast"}, {{kNone, kNone}, nullptr}},
+        {{{bd::kUp, bd::kDown}, "Zoom"}, {{bd::kLeft, bd::kRight}, "Roll"}, {{kNone, kNone}, nullptr}},
+        {{{bd::kTriangle, kNone}, "Reset"}, {{bd::kSquare, kNone}, "Hide this"}, {{bd::kCircle, bd::kR3}, "Exit"}},
+    };
+    // one pass measures (draw false), the next draws at the measured size
+    auto layout = [&](bool draw_it, float x0, float y0) {
+        float widest = text_width("Photo mode", 22 * k);
+        if (draw_it) text(c, x0 + pad, y0 + pad + 10 * k, "Photo mode", 22 * k, kTitle, 0);
+        for (int r = 0; r < 4; ++r) {
+            float x = x0 + pad;
+            const float y = y0 + pad + 10 * k + 34 * k + r * row_h;
+            for (const Entry& e : rows[r]) {
+                if (!e.label) continue;
+                for (int a : e.icons) {
+                    if (a == kNone || !bound(a)) continue;
+                    // (a whole stick on the keyboard shows its four keys together, "WASD": not the one-key cap)
+                    const bool compact = a >= 0;
+                    const float h = !compact && set == 2 ? ih * 1.4f : ih;   // (the two-row key cluster, a little larger)
+                    const float w = action_icon_width(a, set, h, compact);
+                    if (draw_it) action_icon(c, x + w * 0.5f, y, h, a, set, 1.0f, compact);
+                    x += w + gap;
+                }
+                const float tw = draw_it ? text(c, x, y, e.label, tpx, kSelected, 0) : text_width(e.label, tpx);
+                x += tw + entry_gap;
+            }
+            widest = std::max(widest, x - entry_gap - (x0 + pad));
+        }
+        return widest;
+    };
+    const float w = layout(false, 0, 0) + 2 * pad;
+    const float h = pad * 2 + 10 * k + 34 * k + 3 * row_h + 8 * k;
+    const float x0 = 28 * k, y1 = float(c.h) - 24 * k, y0 = y1 - h;
+    panel(c, x0, y0, x0 + w, y1, 0.88f);
+    layout(true, x0, y0);
 }
 
 }  // namespace gowc::platform::pc_camera
