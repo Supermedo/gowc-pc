@@ -962,6 +962,19 @@ std::string steam_proton_compat_id(const std::string& folder_name) {
     return slug.empty() ? folder_name : slug;
 }
 
+ProtonRunner make_native_linux_runner(const fs::path& game_dir) {
+    return ProtonRunner{
+        "Native Linux (Vulkan 1.3)",
+        kNativeLinuxCompatId,
+        game_dir,
+        "native",
+        true,
+        "Built-in",
+        std::nullopt,
+        false,
+    };
+}
+
 std::vector<ProtonRunner> detect_proton_runners(
     const std::optional<std::vector<fs::path>>& steam_roots) {
 #ifdef _WIN32
@@ -1046,6 +1059,26 @@ std::vector<ProtonRunner> detect_proton_runners(
 
     std::sort(unique.begin(), unique.end(), runner_less);
     return unique;
+#endif
+}
+
+std::vector<ProtonRunner> detect_runtime_runners(
+    const fs::path& game_dir,
+    const std::optional<std::vector<fs::path>>& steam_roots) {
+#ifdef _WIN32
+    (void)game_dir;
+    return detect_proton_runners(steam_roots);
+#else
+    const bool native_ok = has_native_binaries(game_dir);
+    const bool win_ok = has_windows_binaries(game_dir);
+    if (native_ok && !win_ok) {
+        return {make_native_linux_runner(game_dir)};
+    }
+    auto runners = detect_proton_runners(steam_roots);
+    if (native_ok) {
+        runners.insert(runners.begin(), make_native_linux_runner(game_dir));
+    }
+    return runners;
 #endif
 }
 
@@ -1190,6 +1223,33 @@ LaunchCommand build_launch_command(
     lc.env["GOWC_NO_UPDATE"] = "1";
     return lc;
 #else
+    if (runner.kind == "native") {
+        lc.argv = {exe_path.string()};
+        lc.env["GOWC_NO_UPDATE"] = "1";
+        if (disc_path && !disc_path->empty()) {
+            lc.env["GOWC_DISC"] = disc_path->string();
+        }
+        if (lc.env.find("GOWC_VK_SHADER_CACHE") == lc.env.end()) {
+            std::string cache_home;
+            if (auto it = lc.env.find("XDG_CACHE_HOME"); it != lc.env.end() && !it->second.empty()) {
+                cache_home = it->second;
+            } else {
+                cache_home = (get_home_dir() / ".cache").string();
+            }
+            lc.env["GOWC_VK_SHADER_CACHE"] = cache_home + "/gowc-pc/vk_shader_cache";
+        }
+        fs::path bundled_lib = lc.cwd / "lib";
+        if (fast_is_dir_cstr(bundled_lib.c_str())) {
+            auto it = lc.env.find("LD_LIBRARY_PATH");
+            if (it != lc.env.end() && !it->second.empty()) {
+                it->second = bundled_lib.string() + ":" + it->second;
+            } else {
+                lc.env["LD_LIBRARY_PATH"] = bundled_lib.string();
+            }
+        }
+        return lc;
+    }
+
     if (auto mnt = needs_compat_mount(disc_path)) {
         std::string existing = lc.env.count("STEAM_COMPAT_MOUNTS") ? lc.env["STEAM_COMPAT_MOUNTS"] : "";
         std::string ms = mnt->string();
@@ -1275,12 +1335,14 @@ static int launch_exe_impl(
     }
     return 0;
 #else
-    if (!fast_is_dir_cstr(prefix_dir.c_str())) {
+    const bool is_native = (runner.kind == "native");
+    if (!is_native && !fast_is_dir_cstr(prefix_dir.c_str())) {
         std::error_code ec;
         fs::create_directories(prefix_dir, ec);
     }
 
-    auto umu = (runner.kind == "umu") ? std::optional<fs::path>(runner.path) : detect_umu_run();
+    auto umu = is_native ? std::optional<fs::path>(std::nullopt)
+                         : ((runner.kind == "umu") ? std::optional<fs::path>(runner.path) : detect_umu_run());
     LaunchCommand lc = build_launch_command(exe_path, runner, prefix_dir, std::nullopt, umu, disc_path);
     if (lc.argv.empty()) return -1;
 

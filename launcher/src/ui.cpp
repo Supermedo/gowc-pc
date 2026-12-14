@@ -225,9 +225,9 @@ PickerResult native_pick_iso(const std::string& title) {
 #endif
 }
 
-std::string steam_mode_label(const std::string& mode) {
+std::string steam_mode_label(const std::string& mode, bool native_linux) {
     if (mode == "appimage") return "This Launcher (AppImage)";
-    if (mode == "separate") return "GoW I & II Separate";
+    if (mode == "separate") return native_linux ? "GoW I & II (Native Linux)" : "GoW I & II Separate";
     if (mode == "launcher") return "Collection (gamesel.exe)";
     return mode;
 }
@@ -247,6 +247,15 @@ bool LauncherUI::requires_compat_layer() const {
 #endif
 }
 
+bool LauncherUI::using_native_linux() const {
+#ifdef _WIN32
+    return false;
+#else
+    if (const auto* r = selected_runner()) return r->kind == "native";
+    return has_native_binaries_;
+#endif
+}
+
 bool LauncherUI::supports_steam_shortcuts() const {
 #ifdef _WIN32
     return !steam_installs_.empty();
@@ -255,10 +264,22 @@ bool LauncherUI::supports_steam_shortcuts() const {
 #endif
 }
 
-bool LauncherUI::binaries_ready() const { return opts_.demo_ready || has_binaries_; }
+bool LauncherUI::binaries_ready() const {
+    if (opts_.demo_ready) return true;
+#ifdef _WIN32
+    return has_binaries_;
+#else
+    if (const auto* r = selected_runner()) {
+        return (r->kind == "native") ? has_native_binaries_ : has_binaries_;
+    }
+    return has_native_binaries_ || has_binaries_;
+#endif
+}
 bool LauncherUI::disc_ready() const { return opts_.demo_ready || (disc_validation_ && disc_validation_->ok); }
 bool LauncherUI::runner_ready() const {
-    return opts_.demo_ready || !requires_compat_layer() || !runners_loaded_ || selected_runner() != nullptr;
+    if (opts_.demo_ready || !requires_compat_layer()) return true;
+    if (has_native_binaries_) return true;
+    return !runners_loaded_ || selected_runner() != nullptr;
 }
 bool LauncherUI::can_launch() const { return binaries_ready() && disc_ready() && runner_ready(); }
 
@@ -315,6 +336,7 @@ void LauncherUI::poll_active_game() {
         active_game_proc_.reset();
         active_game_title_.clear();
         active_game_is_umu_ = false;
+        active_game_is_native_ = false;
         running_steady_drawn_ = false;
         if (exit_code != 0) {
             status_whisper_ = title + " exited with code " + std::to_string(exit_code) +
@@ -522,6 +544,7 @@ std::string LauncherUI::controller_kind_from_sdl(SDL_GameController* ctrl) const
 
 void LauncherUI::refresh_disc_state() {
     has_binaries_ = has_windows_binaries(paths_.game_dir);
+    has_native_binaries_ = has_native_binaries(paths_.game_dir);
     configured_disc_ = get_configured_disc(paths_.game_dir);
     game_settings_ = load_game_settings(paths_.game_dir);
     upscaler_avail_ = detect_upscaler_availability(paths_.game_dir);
@@ -566,7 +589,7 @@ void LauncherUI::apply_discovery_result(AsyncDiscoveryResult&& res) {
 
 void LauncherUI::refresh_discovery_sync() {
     AsyncDiscoveryResult res;
-    res.runners = detect_proton_runners();
+    res.runners = detect_runtime_runners(paths_.game_dir);
     res.protonplus = detect_protonplus();
     res.steam_installs = detect_steam_installations();
     apply_discovery_result(std::move(res));
@@ -582,9 +605,10 @@ void LauncherUI::start_async_discovery() {
     join_async_discovery();
     discovery_ready_.store(false, std::memory_order_release);
     const Uint32 ev_type = discovery_event_type_;
-    discovery_thread_ = std::thread([this, ev_type]() {
+    const fs::path game_dir = paths_.game_dir;
+    discovery_thread_ = std::thread([this, ev_type, game_dir]() {
         AsyncDiscoveryResult res;
-        res.runners = detect_proton_runners();
+        res.runners = detect_runtime_runners(game_dir);
         res.protonplus = detect_protonplus();
         res.steam_installs = detect_steam_installations();
         {
@@ -633,7 +657,13 @@ std::vector<std::string> LauncherUI::available_steam_modes() const {
     if (paths_.appimage_path && !selected_is_flatpak) modes.push_back("appimage");
 #endif
     modes.push_back("separate");
+#ifdef _WIN32
     modes.push_back("launcher");
+#else
+    if (has_binaries_ || opts_.demo_ready || !has_native_binaries_) {
+        modes.push_back("launcher");
+    }
+#endif
     return modes;
 }
 
@@ -859,20 +889,32 @@ void LauncherUI::on_launch(const std::string& target) {
     join_async_discovery();
     consume_async_discovery();
 
-    std::string exe_name = (target == "gow1") ? "gow1.exe" : (target == "gow2" ? "gow2.exe" : "gamesel.exe");
     std::string game_title = (target == "gow1") ? "God of War"
                            : (target == "gow2") ? "God of War II"
                                                 : "God of War Collection";
-    fs::path exe_path = paths_.game_dir / exe_name;
     const ProtonRunner* r = selected_runner();
-    if (!r && requires_compat_layer()) {
+    if (!r && requires_compat_layer() && !has_native_binaries_) {
         status_whisper_ = "No Proton runner detected.";
         status_is_error_ = true;
         dirty_ = true;
         return;
     }
+#ifdef _WIN32
     ProtonRunner fallback{"Native Windows", "native", fs::path("."), "native", true, "Windows", std::nullopt, false};
     const ProtonRunner& chosen = r ? *r : fallback;
+    const bool is_native_linux = false;
+#else
+    ProtonRunner fallback = make_native_linux_runner(paths_.game_dir);
+    const ProtonRunner& chosen = r ? *r : fallback;
+    const bool is_native_linux = (chosen.kind == "native");
+#endif
+    std::string exe_name;
+    if (is_native_linux) {
+        exe_name = (target == "gow2") ? "gow2" : "gow1";
+    } else {
+        exe_name = (target == "gow1") ? "gow1.exe" : (target == "gow2" ? "gow2.exe" : "gamesel.exe");
+    }
+    fs::path exe_path = paths_.game_dir / exe_name;
     SpawnedProcess proc = spawn_exe(exe_path, chosen, paths_.prefix_dir,
                                     configured_disc_, paths_.cache_dir / "last-launch.log");
     if (!proc.valid()) {
@@ -883,6 +925,7 @@ void LauncherUI::on_launch(const std::string& target) {
         active_game_title_ = game_title;
         active_game_started_ms_ = SDL_GetTicks64();
         active_game_is_umu_ = (chosen.kind == "umu");
+        active_game_is_native_ = is_native_linux;
         running_steady_drawn_ = false;
         status_whisper_.clear();
         status_is_error_ = false;
@@ -993,7 +1036,8 @@ void LauncherUI::on_add_to_steam() {
         compat = steam_visible.front().compat_tool_id;
     }
     auto res = add_gow_shortcuts(inst, user, paths_.game_dir, steam_mode_, compat,
-                                 paths_.icons_dir, configured_disc_, false, paths_.appimage_path, true);
+                                 paths_.icons_dir, configured_disc_, false, paths_.appimage_path, true,
+                                 using_native_linux());
     if (res.ok) {
         if (!res.compat_tool_error.empty()) {
             steam_status_ = res.compat_tool_error;
@@ -1208,6 +1252,8 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
         std::string label;
         if (is_running_steady) {
             label = active_game_title_ + " — Running";
+        } else if (active_game_is_native_) {
+            label = "Launching " + active_game_title_ + " (Native Vulkan)";
         } else if (active_game_is_umu_) {
             label = "Preparing GE-Proton for " + active_game_title_;
         } else {
@@ -1296,7 +1342,9 @@ void LauncherUI::paint_onboarding(CanvasView dst, const LayoutMetrics& L) {
         float px;
         std::function<void()> cb;
     };
-    std::string opt_cap = requires_compat_layer() ? "Proton, Steam shortcuts & game folder" : "Game folder & settings";
+    std::string opt_cap = has_native_binaries_
+                              ? "Runtime, Steam shortcuts & game folder"
+                              : (requires_compat_layer() ? "Proton, Steam shortcuts & game folder" : "Game folder & settings");
     std::vector<ActionItem> actions = {
         {"onb_choose_folder", "Choose Game Folder", "Folder containing PS3_GAME", 22.0f * s, [this]() { on_choose_folder(); }},
         {"onb_choose_iso", "Choose Disc Image (.iso)", "Decrypted PS3 .iso file", 22.0f * s, [this]() { on_choose_iso(); }},
@@ -1460,19 +1508,24 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
         cur_y += base_step;
     }
 
-    // Row 2: Proton (hidden on Windows)
+    // Row 2: Runtime / Proton (hidden on Windows)
     if (requires_compat_layer()) {
-        bool active = draw_row_hdr("opt_proton", "Proton:", cur_y);
+        const bool show_protonplus = has_binaries_ || !has_native_binaries_;
+        bool active = draw_row_hdr("opt_proton", has_native_binaries_ ? "Runtime:" : "Proton:", cur_y);
         bool has_rec = std::any_of(runners_.begin(), runners_.end(), [](const auto& r) { return r.recommended; });
-        RectF pr = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "ProtonPlus", 13.0f * s,
-                                        hover_hit_id_ == "opt_protonplus", !has_rec, true, TextAlign::Right);
-        RectF rr = draw_engraved_action(dst, fonts_, pr.x - 14.0f * s, cur_y, "Refresh", 13.0f * s,
+        float refresh_right_x = action_right_x;
+        if (show_protonplus) {
+            RectF pr = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "ProtonPlus", 13.0f * s,
+                                            hover_hit_id_ == "opt_protonplus", !has_rec, true, TextAlign::Right);
+            hitboxes_.push_back(HitBox{"opt_protonplus", "opt_proton", pr.x, pr.y, pr.w, pr.h, true, [this]() { on_open_protonplus(); }});
+            refresh_right_x = pr.x - 14.0f * s;
+        }
+        RectF rr = draw_engraved_action(dst, fonts_, refresh_right_x, cur_y, "Refresh", 13.0f * s,
                                         hover_hit_id_ == "opt_refresh_proton", false, true, TextAlign::Right);
         draw_cycler("opt_proton", "proton_prev", "proton_next", runner_display_label(),
                     runners_.empty() ? kPaletteWarn : (active ? kPaletteSelected : kPaletteOptionValue),
                     cur_y, active, runners_.size() > 1, [this](int d) { cycle_runner(d); });
         hitboxes_.push_back(HitBox{"opt_refresh_proton", "opt_proton", rr.x, rr.y, rr.w, rr.h, true, [this]() { on_refresh_runners(); }});
-        hitboxes_.push_back(HitBox{"opt_protonplus", "opt_proton", pr.x, pr.y, pr.w, pr.h, true, [this]() { on_open_protonplus(); }});
         cur_y += base_step;
     }
 
@@ -1483,7 +1536,8 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
         bool can_add = !steam_user_entries_.empty() && !gaming_mode;
         RectF sr = draw_engraved_action(dst, fonts_, action_right_x, cur_y, "Add to Steam", 13.0f * s,
                                         hover_hit_id_ == "opt_add_steam", can_add, can_add, TextAlign::Right);
-        draw_cycler("opt_steam_mode", "steam_mode_prev", "steam_mode_next", steam_mode_label(steam_mode_),
+        draw_cycler("opt_steam_mode", "steam_mode_prev", "steam_mode_next",
+                    steam_mode_label(steam_mode_, using_native_linux()),
                     active ? kPaletteSelected : kPaletteOptionValue, cur_y, active,
                     available_steam_modes().size() > 1, [this](int d) { cycle_steam_mode(d); });
         hitboxes_.push_back(HitBox{"opt_add_steam", "opt_steam_mode", sr.x, sr.y, sr.w, sr.h, can_add, [this]() { on_add_to_steam(); }});

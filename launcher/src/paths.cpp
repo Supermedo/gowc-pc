@@ -196,7 +196,7 @@ bool is_protected_relpath(const fs::path& rel) {
     auto next = std::next(it);
     if (next == rel.end()) {
         if (first == "gowc.ini" || first == "settings.ini" || first == "gowc.log" ||
-            first == ".gowc_version" || first == "version") {
+            first == ".gowc_version" || first == ".gowc_native_version" || first == "version") {
             return true;
         }
     }
@@ -212,6 +212,31 @@ bool should_sync_bundled_file(const fs::path& rel) {
     if (name.find("license") != std::string::npos || first == "licenses") return true;
     return ext == ".exe" || ext == ".dll";
 }
+
+#ifndef _WIN32
+bool should_sync_native_file(const fs::path& rel) {
+    if (is_protected_relpath(rel)) return false;
+    auto it = rel.begin();
+    if (it == rel.end()) return false;
+    std::string first = to_lower_ascii(it->string());
+    std::string name = rel.filename().string();
+    std::string lower_name = to_lower_ascii(name);
+    if (lower_name == "gowc-launcher" || lower_name == "gowc-launcher.exe") return false;
+    auto next = std::next(it);
+    if (next == rel.end()) {
+        for (const char* req : kRequiredNativeBinaries) {
+            if (name == req) return true;
+        }
+        return false;
+    }
+    if (first == "lib") {
+        // Sync shared libraries (lib*.so or lib*.so.*) inside lib/
+        return name.find(".so") != std::string::npos;
+    }
+    if (first == "licenses" || lower_name.find("license") != std::string::npos) return true;
+    return false;
+}
+#endif
 
 #ifdef _WIN32
 std::optional<fs::path> first_existing_dir(const std::vector<fs::path>& cands) {
@@ -465,9 +490,17 @@ AppPaths get_paths() {
         return std::nullopt;
     };
 
+    if (auto nd = get_env_sv("GOWC_NATIVE_DIR"); !nd.empty()) {
+        fs::path c(nd);
+        if (fast_is_dir_cstr(c.c_str())) p.bundled_native_dir = std::move(c);
+    }
+
     if (p.appdir) {
         fs::path share = *p.appdir / "usr" / "share" / "gowc";
         if (fast_is_dir_cstr((share / "win").c_str())) p.bundled_win_dir = share / "win";
+        if (!p.bundled_native_dir && fast_is_dir_cstr((share / "native").c_str())) {
+            p.bundled_native_dir = share / "native";
+        }
         if (fast_is_dir_cstr((share / "icons").c_str())) p.bundled_icons_dir = share / "icons";
         if (fast_is_dir_cstr((share / "umu").c_str())) p.bundled_umu_dir = share / "umu";
         if (fast_is_dir_cstr((share / "assets").c_str())) p.assets_dir = share / "assets";
@@ -476,6 +509,25 @@ AppPaths get_paths() {
     if (!p.bundled_win_dir) {
         fs::path c = exe_parent / "share" / "gowc" / "win";
         if (fast_is_dir_cstr(c.c_str())) p.bundled_win_dir = std::move(c);
+    }
+    if (!p.bundled_native_dir) {
+        fs::path c = exe_parent / "share" / "gowc" / "native";
+        if (fast_is_dir_cstr(c.c_str())) {
+            p.bundled_native_dir = std::move(c);
+        } else {
+            fs::path cwd = fs::current_path(ec);
+            for (const fs::path& dev_c : {
+                     p.exe_dir,
+                     exe_parent / "build" / "linux",
+                     exe_grand / "build" / "linux",
+                     cwd / "build" / "linux",
+                 }) {
+                if (!dev_c.empty() && has_native_binaries(dev_c)) {
+                    p.bundled_native_dir = dev_c;
+                    break;
+                }
+            }
+        }
     }
     if (!p.bundled_umu_dir) {
         fs::path c = exe_parent / "share" / "gowc" / "umu";
@@ -627,6 +679,24 @@ bool has_windows_binaries(const fs::path& game_dir) {
         if (!fs::is_regular_file(game_dir / name, ec)) return false;
     }
     return true;
+#endif
+}
+
+bool has_native_binaries(const fs::path& game_dir) {
+#ifndef _WIN32
+    const std::string& base = game_dir.native();
+    std::string buf;
+    buf.reserve(base.size() + 16);
+    for (const char* name : kRequiredNativeBinaries) {
+        buf.assign(base);
+        if (!buf.empty() && buf.back() != '/') buf.push_back('/');
+        buf.append(name);
+        if (!fast_is_file_cstr(buf.c_str()) || ::access(buf.c_str(), X_OK) != 0) return false;
+    }
+    return true;
+#else
+    (void)game_dir;
+    return false;
 #endif
 }
 
@@ -886,6 +956,90 @@ SyncResult sync_bundled_files(const AppPaths& paths, bool force) {
     }
 #endif
 
+#ifndef _WIN32
+    // Sync bundled Native Linux Vulkan binaries (gow1, gow2, and lib/*.so*) into game_dir
+    // so Native Linux and Proton seamlessly share gowc.ini, settings.ini, and userdata/.
+    bool native_copy_ok = true;
+    res.installed_native_version = read_text_stripped(paths.game_dir / ".gowc_native_version");
+    if (paths.bundled_native_dir && path_is_dir(*paths.bundled_native_dir)) {
+        for (const auto& marker : {
+                 *paths.bundled_native_dir / ".gowc_version",
+                 *paths.bundled_native_dir / "VERSION",
+                 paths.bundled_native_dir->parent_path() / "VERSION",
+             }) {
+            if (auto v = read_text_stripped(marker)) {
+                res.bundled_native_version = v;
+                break;
+            }
+        }
+        if (!res.bundled_native_version) res.bundled_native_version = kAppVersion;
+
+        bool same_native_dir = false;
+        {
+            std::error_code eq_ec;
+            same_native_dir = fs::equivalent(*paths.bundled_native_dir, paths.game_dir, eq_ec) && !eq_ec;
+        }
+        if (!same_native_dir) {
+            std::vector<std::pair<fs::path, fs::path>> native_cands;
+            std::error_code iter_ec;
+            for (auto it = fs::recursive_directory_iterator(
+                     *paths.bundled_native_dir, fs::directory_options::skip_permission_denied, iter_ec);
+                 !iter_ec && it != fs::recursive_directory_iterator();
+                 it.increment(iter_ec)) {
+                std::error_code st_ec;
+                if (!it->is_regular_file(st_ec) || it->is_symlink(st_ec)) continue;
+                fs::path rel = fs::relative(it->path(), *paths.bundled_native_dir, st_ec);
+                if (!st_ec && should_sync_native_file(rel)) {
+                    native_cands.emplace_back(it->path(), rel);
+                }
+            }
+            std::sort(native_cands.begin(), native_cands.end(),
+                      [](const auto& a, const auto& b) { return a.second < b.second; });
+
+            bool currently_has_native = has_native_binaries(paths.game_dir);
+            bool need_native_sync = false;
+            if (!native_cands.empty()) {
+                if (force || !currently_has_native) {
+                    need_native_sync = true;
+                } else if (res.bundled_native_version) {
+                    if (!res.installed_native_version) {
+                        need_native_sync = true;
+                    } else {
+                        need_native_sync = is_newer_version(res.bundled_native_version, res.installed_native_version);
+                    }
+                }
+            }
+
+            if (need_native_sync) {
+                size_t copied_native = 0;
+                for (const auto& [src, rel] : native_cands) {
+                    fs::path dst = paths.game_dir / rel;
+                    if (atomic_copy_file(src, dst)) {
+                        std::string fname = rel.filename().string();
+                        bool is_exec = (rel.parent_path().empty() && (fname == "gow1" || fname == "gow2"));
+                        if (is_exec) ::chmod(dst.c_str(), 0755);
+                        res.files_copied.push_back(rel.generic_string());
+                        ++copied_native;
+                    } else {
+                        native_copy_ok = false;
+                    }
+                }
+                if (native_copy_ok && copied_native > 0 && res.bundled_native_version) {
+                    std::string payload = *res.bundled_native_version + "\n";
+                    if (atomic_write_bytes(paths.game_dir / ".gowc_native_version", payload.data(), payload.size())) {
+                        res.installed_native_version = res.bundled_native_version;
+                    }
+                }
+                res.native_synced = (copied_native > 0);
+            }
+        }
+    }
+    res.has_native_binaries = has_native_binaries(paths.game_dir);
+#else
+    bool native_copy_ok = true;
+    res.has_native_binaries = false;
+#endif
+
     res.installed_version = read_text_stripped(paths.game_dir / ".gowc_version");
     if (paths.bundled_win_dir && path_is_dir(*paths.bundled_win_dir)) {
         for (const auto& marker : {
@@ -904,9 +1058,18 @@ SyncResult sync_bundled_files(const AppPaths& paths, bool force) {
     bool currently_has = has_windows_binaries(paths.game_dir);
     if (!paths.bundled_win_dir || !path_is_dir(*paths.bundled_win_dir)) {
         res.has_binaries = currently_has;
-        res.message = currently_has
-                          ? "No bundled Windows binaries directory found; existing installation preserved."
-                          : "No bundled Windows binaries found; download the latest release to install them.";
+        res.synced = res.native_synced;
+        res.ok = native_copy_ok;
+        if (res.native_synced) {
+            res.message = "Synced " + std::to_string(res.files_copied.size()) +
+                          " native Linux file(s) to " + paths.game_dir.string();
+        } else if (res.has_native_binaries) {
+            res.message = "Native Linux binaries are already up to date.";
+        } else {
+            res.message = currently_has
+                              ? "No bundled Windows binaries directory found; existing installation preserved."
+                              : "No bundled game binaries found; download the latest release to install them.";
+        }
         return res;
     }
 
@@ -915,7 +1078,12 @@ SyncResult sync_bundled_files(const AppPaths& paths, bool force) {
         std::error_code eq_ec;
         if (fs::equivalent(*paths.bundled_win_dir, paths.game_dir, eq_ec) && !eq_ec) {
             res.has_binaries = currently_has;
-            res.message = "Windows binaries are already up to date.";
+            res.synced = res.native_synced;
+            res.ok = native_copy_ok;
+            res.message = res.native_synced
+                              ? "Synced " + std::to_string(res.files_copied.size()) +
+                                    " native Linux file(s) to " + paths.game_dir.string()
+                              : "Windows binaries are already up to date.";
             return res;
         }
     }
@@ -938,7 +1106,12 @@ SyncResult sync_bundled_files(const AppPaths& paths, bool force) {
 
     if (candidates.empty()) {
         res.has_binaries = currently_has;
-        res.message = "Bundled Windows directory contains no binaries.";
+        res.synced = res.native_synced;
+        res.ok = native_copy_ok;
+        res.message = res.native_synced
+                          ? "Synced " + std::to_string(res.files_copied.size()) +
+                                " native Linux file(s) to " + paths.game_dir.string()
+                          : "Bundled Windows directory contains no binaries.";
         return res;
     }
 
@@ -955,20 +1128,27 @@ SyncResult sync_bundled_files(const AppPaths& paths, bool force) {
 
     if (!need_sync) {
         res.has_binaries = true;
-        res.message = "Windows binaries are already up to date.";
+        res.synced = res.native_synced;
+        res.ok = native_copy_ok;
+        res.message = res.native_synced
+                          ? "Synced " + std::to_string(res.files_copied.size()) +
+                                " native Linux file(s) to " + paths.game_dir.string()
+                          : "Game binaries are already up to date.";
         return res;
     }
 
-    bool all_copied = true;
+    bool all_copied = native_copy_ok;
+    size_t win_copied = 0;
     for (const auto& [src, rel] : candidates) {
         fs::path dst = paths.game_dir / rel;
         if (atomic_copy_file(src, dst)) {
             res.files_copied.push_back(rel.generic_string());
+            ++win_copied;
         } else {
             all_copied = false;
         }
     }
-    if (all_copied && !res.files_copied.empty() && res.bundled_version) {
+    if (all_copied && win_copied > 0 && res.bundled_version) {
         std::string payload = *res.bundled_version + "\n";
         if (atomic_write_bytes(paths.game_dir / ".gowc_version", payload.data(), payload.size())) {
             res.installed_version = res.bundled_version;
@@ -976,10 +1156,10 @@ SyncResult sync_bundled_files(const AppPaths& paths, bool force) {
     }
     res.synced = !res.files_copied.empty();
     res.has_binaries = has_windows_binaries(paths.game_dir);
-    res.ok = all_copied && res.has_binaries;
+    res.ok = all_copied && (res.has_binaries || res.has_native_binaries);
     if (!all_copied) {
-        res.message = "Partially synced " + std::to_string(res.files_copied.size()) + " of " +
-                      std::to_string(candidates.size()) + " file(s) to " + paths.game_dir.string();
+        res.message = "Partially synced " + std::to_string(res.files_copied.size()) + " file(s) to " +
+                      paths.game_dir.string();
     } else {
         res.message = "Synced " + std::to_string(res.files_copied.size()) + " file(s) to " + paths.game_dir.string();
     }

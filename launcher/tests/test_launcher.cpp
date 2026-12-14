@@ -818,6 +818,133 @@ void test_proton_posix_spawn_launch() {
 #endif
 }
 
+void test_native_linux_binaries_and_sync() {
+#ifndef _WIN32
+    TempDir td("native_sync");
+    fs::path game_dir = td.path / "game";
+    fs::path bundled_native = td.path / "bundled_native";
+    fs::create_directories(game_dir);
+    fs::create_directories(bundled_native / "lib");
+
+    CHECK(!gowc::has_native_binaries(game_dir));
+    write_bytes(bundled_native / "gow1", {'#', '!', '/', 'b', 'i', 'n', '/', 's', 'h', '\n'});
+    write_bytes(bundled_native / "gow2", {'#', '!', '/', 'b', 'i', 'n', '/', 's', 'h', '\n'});
+    write_bytes(bundled_native / "lib" / "libSDL3.so.0", {0x7F, 'E', 'L', 'F'});
+    write_bytes(bundled_native / "gowc-launcher", {0x7F, 'E', 'L', 'F'});  // excluded
+    write_bytes(bundled_native / "gowc.ini", {'b', 'a', 'd'});            // protected
+    write_bytes(game_dir / "gowc.ini", {'k', 'e', 'e', 'p'});
+
+    gowc::AppPaths p;
+    p.game_dir = game_dir;
+    p.icons_dir = td.path / "icons";
+    p.umu_dir = td.path / "umu";
+    p.bundled_native_dir = bundled_native;
+
+    auto res = gowc::sync_bundled_files(p, false);
+    CHECK(res.ok);
+    CHECK(res.synced);
+    CHECK(res.native_synced);
+    CHECK(res.has_native_binaries);
+    CHECK(gowc::has_native_binaries(game_dir));
+    CHECK(fs::is_regular_file(game_dir / "lib" / "libSDL3.so.0"));
+    CHECK(fs::is_regular_file(game_dir / ".gowc_native_version"));
+    CHECK(!fs::exists(game_dir / "gowc-launcher"));
+
+    // Preserve user gowc.ini
+    std::ifstream in(game_dir / "gowc.ini");
+    std::string keep;
+    std::getline(in, keep);
+    CHECK(keep == "keep");
+
+    // Re-running without force is a clean no-op
+    auto res2 = gowc::sync_bundled_files(p, false);
+    CHECK(res2.ok);
+    CHECK(!res2.native_synced);
+    CHECK(res2.has_native_binaries);
+#endif
+}
+
+void test_native_linux_runtime_launch_and_steam() {
+#ifndef _WIN32
+    TempDir td("native_run");
+    fs::path game_dir = td.path / "game";
+    fs::create_directories(game_dir / "lib");
+    fs::path gow1 = game_dir / "gow1";
+    fs::path gow2 = game_dir / "gow2";
+    {
+        std::ofstream ofs(gow1);
+        ofs << "#!/bin/sh\necho NATIVE_OK:$GOWC_DISC:$GOWC_NO_UPDATE:$LD_LIBRARY_PATH\nexit 0\n";
+    }
+    {
+        std::ofstream ofs(gow2);
+        ofs << "#!/bin/sh\nexit 0\n";
+    }
+    ::chmod(gow1.c_str(), 0755);
+    ::chmod(gow2.c_str(), 0755);
+
+    // Native-only game_dir returns only Native Linux (Vulkan 1.3)
+    auto runners = gowc::detect_runtime_runners(game_dir, std::vector<fs::path>{});
+    CHECK(runners.size() == 1);
+    CHECK(runners[0].kind == "native");
+    CHECK(runners[0].recommended);
+    CHECK(runners[0].compat_tool_id == gowc::kNativeLinuxCompatId);
+
+    // Launch command uses direct ELF exec, sets GOWC_DISC, GOWC_VK_SHADER_CACHE, LD_LIBRARY_PATH, and zero Proton vars
+    fs::path disc = "/mnt/ps3/God of War Collection";
+    auto lc = gowc::build_launch_command(gow1, runners[0], td.path / "pfx", std::nullopt, std::nullopt, disc);
+    CHECK(lc.argv.size() == 1 && lc.argv[0] == gow1.string());
+    CHECK(lc.cwd == game_dir);
+    CHECK(lc.env["GOWC_NO_UPDATE"] == "1");
+    CHECK(lc.env["GOWC_DISC"] == disc.string());
+    CHECK(lc.env.count("GOWC_VK_SHADER_CACHE") == 1);
+    CHECK(lc.env["LD_LIBRARY_PATH"].find((game_dir / "lib").string()) == 0);
+    CHECK(lc.env.count("STEAM_COMPAT_DATA_PATH") == 0);
+    CHECK(lc.env.count("WINEPREFIX") == 0);
+
+    // Execute native binary directly and verify captured output
+    fs::path log_file = td.path / "native.log";
+    int rc = gowc::launch_exe(gow1, runners[0], td.path / "pfx", true, disc, log_file);
+    CHECK(rc == 0);
+    std::ifstream lin(log_file);
+    std::string log_text((std::istreambuf_iterator<char>(lin)), std::istreambuf_iterator<char>());
+    CHECK(log_text.find("NATIVE_OK:/mnt/ps3/God of War Collection:1:") != std::string::npos);
+
+    // Native Linux Steam shortcuts point directly to gow1 / gow2 with no CompatToolMapping
+    fs::path steam_root = td.path / "Steam";
+    fs::path user_dir = steam_root / "userdata" / "99999";
+    fs::create_directories(user_dir / "config");
+    fs::create_directories(steam_root / "config");
+    gowc::SteamInstallation inst;
+    inst.root = steam_root;
+    gowc::SteamUser user{"99999", "LinuxUser", user_dir, user_dir / "config" / "shortcuts.vdf"};
+    auto sr = gowc::add_gow_shortcuts(inst, user, game_dir, "separate", std::nullopt,
+                                      std::nullopt, disc, true, std::nullopt, false, true);
+    CHECK(sr.ok);
+    CHECK(sr.added_or_updated.size() == 2);
+    CHECK(!sr.compat_tool_applied.has_value());
+    CHECK(!fs::exists(steam_root / "config" / "config.vdf"));
+
+    std::ifstream sin(user.shortcuts_vdf, std::ios::binary);
+    std::vector<uint8_t> raw((std::istreambuf_iterator<char>(sin)), std::istreambuf_iterator<char>());
+    auto parsed = gowc::parse_shortcuts_vdf(raw);
+    CHECK(parsed.has_value());
+    auto* sc = parsed->find_ci("shortcuts");
+    CHECK(sc && std::holds_alternative<gowc::BvdfDict>(*sc));
+    bool saw_native_gow1 = false;
+    for (const auto& [k, v] : std::get<gowc::BvdfDict>(*sc).entries) {
+        const auto& d = std::get<gowc::BvdfDict>(v);
+        const auto* ex = d.find_ci("Exe");
+        const auto* lo = d.find_ci("LaunchOptions");
+        if (ex && std::get<std::string>(*ex) == ("\"" + gow1.string() + "\"")) {
+            saw_native_gow1 = true;
+            CHECK(lo && std::get<std::string>(*lo).find("GOWC_DISC=") != std::string::npos);
+            CHECK(lo && std::get<std::string>(*lo).find("STEAM_COMPAT_MOUNTS") == std::string::npos);
+        }
+    }
+    CHECK(saw_native_gow1);
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -836,6 +963,8 @@ int main() {
     RUN_TEST(test_steam_vdf_depth_limit);
     RUN_TEST(test_steam_appimage_upgrade_dedup);
     RUN_TEST(test_proton_posix_spawn_launch);
+    RUN_TEST(test_native_linux_binaries_and_sync);
+    RUN_TEST(test_native_linux_runtime_launch_and_steam);
 
     std::cout << "Summary: " << (g_tests_run - g_tests_failed) << "/" << g_tests_run << " passed.\n";
     return g_tests_failed == 0 ? 0 : 1;

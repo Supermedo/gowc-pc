@@ -149,6 +149,7 @@ def build_game(game: int, cxx: str, base_flags: list[str], plat_objs: list[Path]
         cxx,
         "-no-pie",
         "-rdynamic",
+        "-Wl,-rpath,$ORIGIN/lib",
         f"@{rsp}",
         "-o",
         str(out_bin),

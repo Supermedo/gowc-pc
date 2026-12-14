@@ -22,10 +22,10 @@
     </p>
     <p>
       The launcher validates your game copy, syncs port updates without touching
-      your saves or settings, launches the games using Proton-GE or Proton-CachyOS
-      (easily installed and managed via ProtonPlus), creates Steam shortcuts for
-      Desktop and Steam Deck Gaming Mode, and supports automatic zsync delta
-      updates through Gear Lever.
+      your saves or settings, launches the Native Linux Vulkan 1.3 port directly
+      or falls back to Proton-GE / Proton-CachyOS (managed via ProtonPlus),
+      creates Steam shortcuts for Desktop and Steam Deck Gaming Mode, and
+      supports automatic zsync delta updates through Gear Lever.
     </p>
   </description>
   <url type="homepage">https://github.com/Supermedo/gowc-pc</url>

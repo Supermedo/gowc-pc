@@ -91,10 +91,64 @@ if [[ ! -x "${CACHE_ROOT}/AppRun" ]]; then
     trap - EXIT
 fi
 
+export APPIMAGE="${SELF}"
 exec "${CACHE_ROOT}/AppRun" "$@"
 exit 0
 __GOWC_SQUASHFS_PAYLOAD__
 """
+
+
+def stage_native_dir(stage_dir: Path, gow1: Path, gow2: Path) -> None:
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    (stage_dir / "lib").mkdir(parents=True)
+
+    for name, src in (("gow1", gow1), ("gow2", gow2)):
+        dst = stage_dir / name
+        shutil.copy2(src, dst)
+        subprocess.run(["strip", "--strip-unneeded", str(dst)], check=True)
+        dst.chmod(dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        print(f"[stage] {name}: {src.stat().st_size / (1024*1024):.1f} MiB -> stripped {dst.stat().st_size / (1024*1024):.1f} MiB")
+
+    # Bundle portable runtime libraries (zlib, SDL3, shaderc + SPIRV-Tools); keep glibc/libstdc++/libvulkan from host.
+    for soname in (
+        "libz.so.1",
+        "libSDL3.so.0",
+        "libshaderc_shared.so.1",
+        "libSPIRV-Tools.so",
+        "libSPIRV-Tools-opt.so",
+    ):
+        for libdir in (Path("/usr/lib64"), Path("/usr/lib/x86_64-linux-gnu"), Path("/usr/lib")):
+            src_lib = libdir / soname
+            if src_lib.exists():
+                dst_lib = stage_dir / "lib" / soname
+                shutil.copy2(src_lib.resolve(), dst_lib)
+                print(f"[stage] bundled {soname} ({dst_lib.stat().st_size / (1024*1024):.2f} MiB)")
+                break
+
+
+def pack_appdir(appdir: Path, out_appimage: Path) -> None:
+    appimagetool = shutil.which("appimagetool")
+    if appimagetool:
+        env = os.environ.copy()
+        env["ARCH"] = "x86_64"
+        subprocess.run([appimagetool, str(appdir), str(out_appimage)], env=env, check=True)
+        print(f"[appimage] Built Type-2 AppImage via appimagetool: {out_appimage}")
+        return
+
+    if SQUASHFS_TMP.exists():
+        SQUASHFS_TMP.unlink()
+    subprocess.run(
+        ["mksquashfs", str(appdir), str(SQUASHFS_TMP), "-comp", "zstd", "-no-xattrs", "-noappend", "-quiet"],
+        check=True,
+    )
+    with open(out_appimage, "wb") as out:
+        out.write(LAUNCHER_HEADER.encode("utf-8"))
+        with open(SQUASHFS_TMP, "rb") as sq:
+            shutil.copyfileobj(sq, out)
+    SQUASHFS_TMP.unlink()
+    out_appimage.chmod(out_appimage.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    print(f"[appimage] Built self-contained zstd SquashFS AppImage: {out_appimage} ({out_appimage.stat().st_size / (1024*1024):.1f} MiB)")
 
 
 def main() -> int:
@@ -103,6 +157,35 @@ def main() -> int:
     if not gow1.is_file() or not gow2.is_file():
         print("Error: build/linux/gow1 and build/linux/gow2 must be built first.", file=sys.stderr)
         return 1
+
+    # Prefer staging the unified C++20/SDL2 AppImage launcher + Native Linux Vulkan binaries when built.
+    launcher_candidates = [
+        REPO_ROOT / "launcher" / "build-release",
+        REPO_ROOT / "launcher" / "build-linux-release",
+        BUILD_DIR / "launcher",
+    ]
+    if len(sys.argv) >= 2 and sys.argv[1] == "--launcher-dir" and len(sys.argv) >= 3:
+        launcher_candidates.insert(0, Path(sys.argv[2]))
+
+    launcher_build = next((d for d in launcher_candidates if (d / "gowc-launcher").is_file()), None)
+    build_sh = REPO_ROOT / "launcher" / "packaging" / "build_appimage.sh"
+    if launcher_build and build_sh.is_file():
+        native_stage = BUILD_DIR / "native-stage"
+        stage_native_dir(native_stage, gow1, gow2)
+        cmd = [
+            "bash",
+            str(build_sh),
+            "--build-dir",
+            str(launcher_build),
+            "--native-dir",
+            str(native_stage),
+            "--out-appdir",
+            str(APPDIR),
+            "--no-zsync",
+        ]
+        subprocess.run(cmd, check=True)
+        pack_appdir(APPDIR, APPIMAGE)
+        return 0
 
     if APPDIR.exists():
         shutil.rmtree(APPDIR)
@@ -115,7 +198,6 @@ def main() -> int:
         subprocess.run(["strip", "--strip-unneeded", str(dst)], check=True)
         print(f"[appdir] {name}: {src.stat().st_size / (1024*1024):.1f} MiB -> stripped {dst.stat().st_size / (1024*1024):.1f} MiB")
 
-    # Bundle portable runtime libraries (zlib, SDL3, shaderc + SPIRV-Tools); keep glibc/libstdc++/libvulkan from host.
     for soname in (
         "libz.so.1",
         "libSDL3.so.0",
@@ -123,11 +205,13 @@ def main() -> int:
         "libSPIRV-Tools.so",
         "libSPIRV-Tools-opt.so",
     ):
-        src_lib = Path("/usr/lib64") / soname
-        if src_lib.exists():
-            dst_lib = APPDIR / "usr" / "lib" / soname
-            shutil.copy2(src_lib.resolve(), dst_lib)
-            print(f"[appdir] bundled {soname} ({dst_lib.stat().st_size / (1024*1024):.2f} MiB)")
+        for libdir in (Path("/usr/lib64"), Path("/usr/lib/x86_64-linux-gnu"), Path("/usr/lib")):
+            src_lib = libdir / soname
+            if src_lib.exists():
+                dst_lib = APPDIR / "usr" / "lib" / soname
+                shutil.copy2(src_lib.resolve(), dst_lib)
+                print(f"[appdir] bundled {soname} ({dst_lib.stat().st_size / (1024*1024):.2f} MiB)")
+                break
 
     apprun = APPDIR / "AppRun"
     apprun.write_text(APPRUN, encoding="utf-8")
@@ -139,27 +223,7 @@ def main() -> int:
         shutil.copy2(icon_src, APPDIR / "gowc.png")
         os.symlink("gowc.png", APPDIR / ".DirIcon")
 
-    appimagetool = shutil.which("appimagetool")
-    if appimagetool:
-        env = os.environ.copy()
-        env["ARCH"] = "x86_64"
-        subprocess.run([appimagetool, str(APPDIR), str(APPIMAGE)], env=env, check=True)
-        print(f"[appimage] Built Type-2 AppImage via appimagetool: {APPIMAGE}")
-    else:
-        if SQUASHFS_TMP.exists():
-            SQUASHFS_TMP.unlink()
-        subprocess.run(
-            ["mksquashfs", str(APPDIR), str(SQUASHFS_TMP), "-comp", "zstd", "-no-xattrs", "-noappend", "-quiet"],
-            check=True,
-        )
-        with open(APPIMAGE, "wb") as out:
-            out.write(LAUNCHER_HEADER.encode("utf-8"))
-            with open(SQUASHFS_TMP, "rb") as sq:
-                shutil.copyfileobj(sq, out)
-        SQUASHFS_TMP.unlink()
-        APPIMAGE.chmod(APPIMAGE.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        print(f"[appimage] Built self-contained zstd SquashFS AppImage: {APPIMAGE} ({APPIMAGE.stat().st_size / (1024*1024):.1f} MiB)")
-
+    pack_appdir(APPDIR, APPIMAGE)
     return 0
 
 

@@ -142,6 +142,7 @@ private:
     void paint_footer(CanvasView dst, const LayoutMetrics& L);
 
     bool requires_compat_layer() const;
+    bool using_native_linux() const;
     bool supports_steam_shortcuts() const;
     bool binaries_ready() const;
     bool disc_ready() const;
@@ -183,6 +184,7 @@ private:
     std::string active_game_title_;
     uint64_t active_game_started_ms_ = 0;
     bool active_game_is_umu_ = false;
+    bool active_game_is_native_ = false;
     bool running_steady_drawn_ = false;
 
     Screen screen_ = Screen::Main;
@@ -193,6 +195,7 @@ private:
 
     // Launcher state
     bool has_binaries_ = false;
+    bool has_native_binaries_ = false;
     std::optional<std::filesystem::path> configured_disc_;
     bool disc_exists_ = false;
     std::optional<ValidationResult> disc_validation_;

@@ -18,6 +18,7 @@ OUT_DIR=""
 OUT_APPIMAGE=""
 RUNTIME_FILE="${APPIMAGE_RUNTIME_FILE:-}"
 WIN_DIR=""
+NATIVE_DIR=""
 UMU_DIR=""
 UMU_CUSTOM_VERSION=""
 UMU_CUSTOM_SOURCE_URL=""
@@ -39,6 +40,7 @@ Options:
   --out-appimage FILE   Explicit output .AppImage path (overrides --out-dir naming)
   --runtime FILE        AppImage runtime-x86_64 binary for offline appimagetool packing
   --win-dir DIR         Bundle Windows game binaries (.exe/.dll) into usr/share/gowc/win
+  --native-dir DIR      Bundle Native Linux Vulkan binaries (gow1/gow2 + lib/*.so*) into usr/share/gowc/native
   --umu-dir DIR         Bundle pre-staged umu-run directory into usr/share/gowc/umu
   --umu-version VER     Version label for custom --umu-dir GPL-3.0 notice
   --umu-source-url URL  Source archive URL for custom --umu-dir GPL-3.0 notice
@@ -60,6 +62,7 @@ while [[ $# -gt 0 ]]; do
         --out-appimage) OUT_APPIMAGE="$2"; shift 2 ;;
         --runtime)      RUNTIME_FILE="$2"; shift 2 ;;
         --win-dir)        WIN_DIR="$2"; shift 2 ;;
+        --native-dir)     NATIVE_DIR="$2"; shift 2 ;;
         --umu-dir)        UMU_DIR="$2"; shift 2 ;;
         --umu-version)    UMU_CUSTOM_VERSION="$2"; shift 2 ;;
         --umu-source-url) UMU_CUSTOM_SOURCE_URL="$2"; shift 2 ;;
@@ -178,6 +181,33 @@ if [[ -n "${WIN_DIR}" && -d "${WIN_DIR}" ]]; then
     printf '%s\n' "${VERSION}" > "${OUT_APPDIR}/usr/share/gowc/win/.gowc_version"
     WIN_COUNT="$(find "${OUT_APPDIR}/usr/share/gowc/win" -type f ! -name '.gowc_version' | wc -l)"
     echo "[build_appimage] Bundled ${WIN_COUNT} Windows binary/support file(s)"
+fi
+
+# Bundle Native Linux Vulkan 1.3 binaries (gow1, gow2) and optional runtime libs (lib/*.so*)
+if [[ -n "${NATIVE_DIR}" && -d "${NATIVE_DIR}" ]]; then
+    mkdir -p "${OUT_APPDIR}/usr/share/gowc/native"
+    for nbin in gow1 gow2; do
+        if [[ -f "${NATIVE_DIR}/${nbin}" ]]; then
+            cp -L "${NATIVE_DIR}/${nbin}" "${OUT_APPDIR}/usr/share/gowc/native/${nbin}"
+            strip --strip-unneeded "${OUT_APPDIR}/usr/share/gowc/native/${nbin}" 2>/dev/null || true
+            chmod 0755 "${OUT_APPDIR}/usr/share/gowc/native/${nbin}"
+        fi
+    done
+    if [[ -d "${NATIVE_DIR}/lib" ]]; then
+        mkdir -p "${OUT_APPDIR}/usr/share/gowc/native/lib"
+        while IFS= read -r -d '' nlib; do
+            nbase="$(basename "${nlib}")"
+            cp -L "${nlib}" "${OUT_APPDIR}/usr/share/gowc/native/lib/${nbase}"
+            strip --strip-unneeded "${OUT_APPDIR}/usr/share/gowc/native/lib/${nbase}" 2>/dev/null || true
+        done < <(find "${NATIVE_DIR}/lib" -maxdepth 1 \( -type f -o -type l \) -name '*.so*' -print0)
+    fi
+    if [[ -d "${NATIVE_DIR}/licenses" ]]; then
+        mkdir -p "${OUT_APPDIR}/usr/share/gowc/native/licenses"
+        cp -a "${NATIVE_DIR}/licenses/." "${OUT_APPDIR}/usr/share/gowc/native/licenses/"
+    fi
+    printf '%s\n' "${VERSION}" > "${OUT_APPDIR}/usr/share/gowc/native/.gowc_version"
+    NATIVE_COUNT="$(find "${OUT_APPDIR}/usr/share/gowc/native" -type f ! -name '.gowc_version' | wc -l)"
+    echo "[build_appimage] Bundled ${NATIVE_COUNT} Native Linux binary/support file(s)"
 fi
 
 # Bundle umu-launcher zipapp for Steamless GE-Proton execution

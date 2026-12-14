@@ -2,7 +2,7 @@
 
 This guide covers running **God of War Collection PC** on Linux desktops and the Steam Deck using the native C++20 + SDL2 **AppImage** launcher.
 
-> **Requirements:** x86_64 Linux with `glibc 2.35+` (Ubuntu 22.04+, SteamOS 3+, Fedora 36+, Arch, Debian 12+, or newer) and a Vulkan/Direct3D 12-capable GPU (for Proton/VKD3D-Proton).
+> **Requirements:** x86_64 Linux with `glibc 2.35+` (Ubuntu 22.04+, SteamOS 3+, Fedora 36+, Arch, Debian 12+, or newer) and a Vulkan 1.3-capable GPU (for Native Linux Vulkan or Proton/VKD3D-Proton).
 
 > **Legal notice:** No PlayStation 3 disc files or extracted game data are included in this repository or in the AppImage. You must supply your own legally obtained PS3 **God of War Collection** dump (US disc `BCUS98229`): either a folder containing `PS3_GAME` or a decrypted `.iso` image.
 
@@ -24,9 +24,15 @@ This guide covers running **God of War Collection PC** on Linux desktops and the
 
 ---
 
-## 2. Install Proton-GE or Proton-CachyOS via ProtonPlus
+## 2. Runtime Selection: Native Linux (Vulkan 1.3) & Proton
 
-For the best Direct3D 12 performance and compatibility, use **Proton-GE** or **Proton-CachyOS**. The easiest way to install and manage them is **[ProtonPlus](https://flathub.org/apps/com.vysp3r.ProtonPlus)**:
+When bundled native Linux binaries (`gow1` and `gow2`) are present, the launcher automatically selects **`Native Linux (Vulkan 1.3)`** as the default recommended runtime. It runs directly on Linux with SDL3 and Vulkan 1.3 (zero Wine, Proton, or Steam required) while sharing the exact same `gowc.ini`, `settings.ini`, and `userdata/` saves in `~/.local/share/gowc-pc/game/` as the Windows build.
+
+You can switch between **`Native Linux (Vulkan 1.3)`** and any installed **Proton-GE / Proton-CachyOS / umu** build at any time under **Options -> Runtime** (when Windows `.exe` binaries are also present).
+
+### Optional: Install Proton-GE or Proton-CachyOS via ProtonPlus
+
+If you also want to run the Windows Direct3D 12 binaries via Proton, **Proton-GE** or **Proton-CachyOS** can be installed with **[ProtonPlus](https://flathub.org/apps/com.vysp3r.ProtonPlus)**:
 
 1. Install **ProtonPlus** from Flathub or Steam Deck **Discover**:
    ```bash
@@ -133,6 +139,8 @@ When the AppImage updates, only the port's `.exe` and bundled `.dll` files are r
 ./God_of_War_Collection-*.AppImage --status
 ./God_of_War_Collection-*.AppImage --setup /path/to/BCUS98229
 ./God_of_War_Collection-*.AppImage --launch gow1
+./God_of_War_Collection-*.AppImage --launch gow1 --native
+./God_of_War_Collection-*.AppImage --launch gow1 --proton GE-Proton
 ./God_of_War_Collection-*.AppImage --add-steam appimage
 ./God_of_War_Collection-*.AppImage --add-steam separate
 ./God_of_War_Collection-*.AppImage --smoke-test-gui
@@ -154,6 +162,7 @@ ctest --test-dir launcher/build-release --output-on-failure
 # Build a zsync-enabled AppImage (requires appimagetool and zsyncmake)
 ./launcher/packaging/build_appimage.sh \
   --build-dir launcher/build-release \
+  --native-dir build/linux \
   --win-dir /path/to/GOWC-PC \
   --bundle-umu \
   --out-dir dist

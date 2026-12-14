@@ -412,7 +412,17 @@ bool is_disc_line(const std::string& l, std::string* value) {
 
 std::optional<fs::path> ini_disc() {
     std::string text;
-    if (!read_whole(exe_dir() / L"gowc.ini", text)) return std::nullopt;
+    fs::path ini_base = exe_dir();
+    if (!read_whole(ini_base / L"gowc.ini", text)) {
+#ifndef _WIN32
+        std::error_code ec;
+        fs::path cwd = fs::current_path(ec);
+        if (ec || cwd.empty() || cwd == ini_base || !read_whole(cwd / "gowc.ini", text)) return std::nullopt;
+        ini_base = std::move(cwd);
+#else
+        return std::nullopt;
+#endif
+    }
     if (text.rfind("\xef\xbb\xbf", 0) == 0) text.erase(0, 3);
     size_t s = 0;
     while (s <= text.size()) {
@@ -424,9 +434,16 @@ std::optional<fs::path> ini_disc() {
 #ifdef _WIN32
             fs::path p(widen(v));
 #else
+            // Accept Wine Z:\ paths written by gowc-launcher so Native Linux and Proton share one gowc.ini.
+            if (v.size() >= 2 && (v[0] == 'Z' || v[0] == 'z') && v[1] == ':') {
+                std::string posix = v.substr(2);
+                std::replace(posix.begin(), posix.end(), '\\', '/');
+                if (posix.empty() || posix[0] != '/') posix.insert(posix.begin(), '/');
+                v = std::move(posix);
+            }
             fs::path p(v);
 #endif
-            return p.is_relative() ? exe_dir() / p : p;
+            return p.is_relative() ? ini_base / p : p;
         }
         s = e + 1;
     }

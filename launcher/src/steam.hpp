@@ -115,6 +115,7 @@ ShortcutResult add_gow_shortcuts(
     const std::optional<std::filesystem::path>& disc_path = std::nullopt,
     bool allow_running = false,
     const std::optional<std::filesystem::path>& appimage_path = std::nullopt,
-    bool install_artwork = true);
+    bool install_artwork = true,
+    bool native_linux = false);
 
 }  // namespace gowc

@@ -10,12 +10,16 @@ on:
     paths:
       - 'launcher/**'
       - 'res/**'
+      - 'src/platform/**'
+      - 'tools/linux/**'
       - 'CMakeLists.txt'
       - '.github/workflows/linux-appimage.yml'
   pull_request:
     paths:
       - 'launcher/**'
       - 'res/**'
+      - 'src/platform/**'
+      - 'tools/linux/**'
       - 'CMakeLists.txt'
       - '.github/workflows/linux-appimage.yml'
   workflow_dispatch:
@@ -333,12 +337,45 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  build-native-linux:
+    name: Build Native Linux Vulkan Binaries (Ubuntu 22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install native Linux toolchain dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils \
+            g++ \
+            python3 \
+            zlib1g-dev
+
+      - name: Build native Linux gow1 and gow2
+        run: |
+          python3 tools/linux/build_linux.py gow1 gow2
+          mkdir -p native-stage/lib
+          cp build/linux/gow1 build/linux/gow2 native-stage/
+          strip --strip-unneeded native-stage/gow1 native-stage/gow2
+
+      - name: Upload native Linux binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-binaries
+          path: native-stage/
+          if-no-files-found: error
+          retention-days: 1
+
   build-appimage:
     name: Build & Smoke-Test AppImage (Ubuntu 22.04)
-    needs: [test, windows-binaries, build-windows]
+    needs: [test, build-native-linux, windows-binaries, build-windows]
     if: >-
       always() &&
       needs.test.result == 'success' &&
+      needs.build-native-linux.result == 'success' &&
       needs.windows-binaries.result == 'success' &&
       (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped')
     runs-on: ubuntu-22.04
@@ -425,6 +462,12 @@ jobs:
             -DGOWC_SDL2_STATIC_PREFIX="${RUNNER_TEMP}/sdl2-static/prefix"
           cmake --build launcher/build-release --parallel
 
+      - name: Download native Linux binaries artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: native-linux-binaries
+          path: native-stage
+
       - name: Download Windows binaries artifact
         if: >-
           needs.windows-binaries.outputs.has_win_binaries == 'true' ||
@@ -447,6 +490,9 @@ jobs:
             --out-dir dist
             --bundle-umu
           )
+          if [ -d native-stage ] && [ -f native-stage/gow1 ] && [ -f native-stage/gow2 ]; then
+            BUILD_ARGS+=(--native-dir native-stage)
+          fi
           if [ -d win-stage ] && [ -n "$(ls -A win-stage)" ]; then
             BUILD_ARGS+=(--win-dir win-stage)
           fi
