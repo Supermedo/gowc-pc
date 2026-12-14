@@ -198,7 +198,7 @@ void run(const bd::RawPad* p, bool focused) {
     } else if (g.sel == kAspectRow && (e.left || e.right)) {
         st::set(st::kAspectRatio, (st::get(st::kAspectRatio) + (e.right ? 1 : -1) + 6) % 6);
     } else if (g.sel == kHudAspectRow && (e.left || e.right)) {
-        st::set(st::kHudAspect, (st::get(st::kHudAspect) + (e.right ? 1 : -1) + 3) % 3);
+        st::set(st::kHudAspect, (st::get(st::kHudAspect) + (e.right ? 1 : -1) + 5) % 5);
     } else if (g.sel == kCutsceneAspectRow && (e.left || e.right)) {
         st::set(st::kCutsceneAspect, (st::get(st::kCutsceneAspect) + (e.right ? 1 : -1) + 5) % 5);
     } else if (action_row) {
@@ -220,7 +220,7 @@ void run(const bd::RawPad* p, bool focused) {
         } else if (g.sel == kAspectRow) {
             st::set(st::kAspectRatio, (st::get(st::kAspectRatio) + 1) % 6);
         } else if (g.sel == kHudAspectRow) {
-            st::set(st::kHudAspect, (st::get(st::kHudAspect) + 1) % 3);
+            st::set(st::kHudAspect, (st::get(st::kHudAspect) + 1) % 5);
         } else if (g.sel == kCutsceneAspectRow) {
             st::set(st::kCutsceneAspect, (st::get(st::kCutsceneAspect) + 1) % 5);
         } else if (action_row) {
@@ -343,13 +343,13 @@ void draw(ui::Canvas& c) {
             if (row == kUpsRow && !none) text(c, c_name + wn + 14 * k, y, "applies at once", 14 * k, kDim, 0);
         } else if (row >= kAspectRow && row <= kCutsceneAspectRow) {   // (PC) aspect ratio settings
             static const char* const kAspects[6] = {"Auto", "Original PS2 (4:3)", "16:10", "16:9", "21:9", "32:9"};
-            static const char* const kHudAspects[3] = {"16:9", "Original PS2 (4:3)", "Match Gameplay"};
+            static const char* const kHudAspects[5] = {"Wide (16:9)", "Wide (PS2 4:3)", "16:9", "Original PS2 (4:3)", "Stretch"};
             static const char* const kCutAspects[5] = {"Auto", "Original PS2 (4:3)", "16:9", "Fill (Zoom)", "Stretch"};
             const bool live = gowc::rsx::g.video_configured.load(std::memory_order_relaxed);
             const char* label = row == kAspectRow ? "Game aspect"
                               : row == kHudAspectRow ? "HUD / Menu aspect" : "Cutscene aspect";
             const char* val = row == kAspectRow ? kAspects[std::clamp(st::get(st::kAspectRatio), 0, 5)]
-                            : row == kHudAspectRow ? kHudAspects[std::clamp(st::get(st::kHudAspect), 0, 2)]
+                            : row == kHudAspectRow ? kHudAspects[std::clamp(st::get(st::kHudAspect), 0, 4)]
                             : kCutAspects[std::clamp(st::get(st::kCutsceneAspect), 0, 4)];
             const float wn = text(c, c_name, y, label, 22 * k, ts, 0);
             char v[48];

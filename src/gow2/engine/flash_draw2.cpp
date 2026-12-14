@@ -167,9 +167,12 @@ void flash_slot_draw2(u8* entry, s32 list) {
     render::gs_draw_projection(ptr<u8>(w32(w32(e + 8) + 0xc68)), 2, reinterpret_cast<Mat4*>(mesh->matrix));
 
     const u32 parts = w32(shape);
-    if (rsx::hud_is_cropped() && !is_full_stage_veil2(node, parts, mesh->mesh.get(), m, mesh->matrix)) {
+    const bool uw_uncropped = (w32(e + 0x14) & 0x40000000u) != 0;
+    if (rsx::hud_is_cropped() && (uw_uncropped || !is_full_stage_veil2(node, parts, mesh->mesh.get(), m, mesh->matrix))) {
         mesh->matrix[0] = f32(mesh->matrix[0]) * rsx::game_hud_scale_x();
-        for (render::RenderNode* s = node; s; s = s->next.get()) render::uw_crop_mark(addr_of(s));
+        if (!uw_uncropped) {
+            for (render::RenderNode* s = node; s; s = s->next.get()) render::uw_crop_mark(addr_of(s));
+        }
     }
     render::ModelDrawLayer layer;
     std::memset(&layer, 0, sizeof(layer));   // the PS3 leaves _00 of an untextured part from the stack
@@ -226,7 +229,7 @@ void flash_slot_draw2(u8* entry, s32 list) {
         arena->hi = ds;
         const u64 second = list == 0 ? 0 : 0x0280000000000000ull;
         model_draw_slot_set_one2(ds, &layer, list == 0 ? 0 : 5);
-        const u32 flag = w32(e + 0x14);
+        const u32 flag = w32(e + 0x14) & ~0x40000000u;
         const u32 idx = ((flag != 0 ? 2u : 0u) + (tex ? 1u : 0u)) * 2 + (tex ? 1u : 0u);
         word(node->material.get(), 0x78) = basic_shader_state2(idx);
         const u32 c = u32(dl.count) + 1;

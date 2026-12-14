@@ -17,6 +17,7 @@
 #include "gow1/game/game_object.h"
 #include "gow1/platform/media.h"
 #include "gow1/platform/trophy.h"
+#include "gow1/render/draw_list.h"
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
 #include "gow2/engine/flash_player2.h"
@@ -100,6 +101,10 @@ u32 named_sound_find2(const char* name);                // 0x2a91ac
 namespace gowc::render {
 void set_screen_aa(u8 mode);   // 0x23fe8c (screen_targets.cpp)
 void view_add_camera(View* v, engine::Camera* cam, u32 priority);   // 0x298d80 (src/engine/render/view_cameras.cpp)
+}
+
+namespace gowc::engine {
+bool uw_hud_anchored2();   // src/gow2/engine/flash_display2.cpp
 }
 
 namespace gowc::game {
@@ -273,6 +278,7 @@ void screen_go_draw2(u32 sprite, u32 mode, engine::Mat4* m) {
         return;
     }
     if (mode != 0) return;
+    if (engine::uw_hud_anchored2()) render::uw_uncropped_inst_mark(inst);
     const u32 view = g_007f2e4c;
     const u32 vhead = view + 0x360;
     const u32 cam = u32(sw(vhead)) != vhead ? u32(sw(u32(sw(vhead)) + 8)) : 0u;

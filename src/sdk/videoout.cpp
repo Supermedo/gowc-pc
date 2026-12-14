@@ -67,15 +67,22 @@ float compute_display_aspect(uint32_t win_w, uint32_t win_h) {
 float compute_hud_scale_x(float aspect) {
     if (!g.video_configured.load(std::memory_order_relaxed) || !(aspect > 0.0f)) return 1.0f;
     const int hud_mode = platform::settings::get(platform::settings::kHudAspect);
-    if (hud_mode == 2) return 1.0f;   // Match Gameplay
-    const float target = hud_mode == 1 ? kAspect4x3 : kAspect16x9;
+    if (hud_mode == 4) return 1.0f;   // Stretch
+    const float target = (hud_mode == 1 || hud_mode == 3) ? kAspect4x3 : kAspect16x9;
     return aspect > target + 1e-3f ? (target / aspect) : 1.0f;
+}
+
+bool compute_hud_anchor(float aspect) {
+    if (!g.video_configured.load(std::memory_order_relaxed) || !(aspect > 0.0f)) return false;
+    const int hud_mode = platform::settings::get(platform::settings::kHudAspect);
+    return (hud_mode == 0 || hud_mode == 1) && compute_hud_scale_x(aspect) < 1.0f - 1e-3f;
 }
 
 void latch_game_aspect() {
     const float a = g.display_aspect.load(std::memory_order_relaxed);
     g.game_aspect.store(a, std::memory_order_relaxed);
     g.game_hud_scale_x.store(compute_hud_scale_x(a), std::memory_order_relaxed);
+    g.game_hud_anchor.store(compute_hud_anchor(a), std::memory_order_relaxed);
 }
 
 }  // namespace gowc::rsx

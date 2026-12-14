@@ -417,7 +417,8 @@ void mesh_draw2(f32 alpha, u8* lod, ModelObj* o, u32 part, u32 group, u32 level,
     }
     std::memcpy(mesh + 0x4c, &rec->projection, 0x40);
     if (part == 1) part_mesh_vertices2(o, 1, group, level, entry, mesh);
-    const bool uw_crop_shell = f32(ptr<render::View>(u32(g_007f2e4c))->aspect) > 0.0f;
+    const bool uw_crop_shell = f32(ptr<render::View>(u32(g_007f2e4c))->aspect) > 0.0f &&
+                               !render::uw_uncropped_inst_marked(addr_of(o->owner.get()));
     const u32 joints_at = 4 * pass + 0x18, frame_at = 4 * pass + 0x20;
     for (u32 off = 0;; off += 4) {
         if (uw_crop_shell) render::uw_crop_mark(addr_of(node));

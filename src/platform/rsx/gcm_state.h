@@ -96,6 +96,7 @@ struct State {
     std::atomic<float> display_aspect{16.0f / 9.0f};   // the effective display aspect (4:3, 16:10, base_aspect, or ultrawide): what flips are scaled to
     std::atomic<float> game_aspect{16.0f / 9.0f};      // frame-latched display_aspect for game-thread projections/UI/crops
     std::atomic<float> game_hud_scale_x{1.0f};         // frame-latched horizontal scale for centered HUD/menu box (<= 1.0)
+    std::atomic<bool> game_hud_anchor{false};          // frame-latched: anchor gameplay HUD widgets to outer screen edges
     std::mutex io_mx;
 };
 extern State g;
@@ -108,9 +109,11 @@ inline bool is_ultrawide(float aspect) { return aspect > kAspect16x9 + 1e-3f; }
 inline float game_aspect() { return g.game_aspect.load(std::memory_order_relaxed); }
 inline float game_hud_scale_x() { return g.game_hud_scale_x.load(std::memory_order_relaxed); }
 inline bool hud_is_cropped() { return game_hud_scale_x() < 1.0f - 1e-3f; }
+inline bool hud_anchor_enabled() { return g.game_hud_anchor.load(std::memory_order_relaxed) && hud_is_cropped(); }
 float compute_display_aspect(uint32_t win_w, uint32_t win_h);   // effective gameplay/display aspect
 float compute_hud_scale_x(float aspect);                        // horizontal scale for HUD/menu box inside `aspect`
-void latch_game_aspect();                                       // latch display_aspect + hud_scale_x for the next game frame
+bool compute_hud_anchor(float aspect);                          // true when Wide HUD corner-anchoring is active
+void latch_game_aspect();                                       // latch display_aspect + hud_scale_x + hud_anchor for the next game frame
 
 // io offset -> PS3 address (0 if unmapped)
 inline u32 io_to_ea(u32 io) {

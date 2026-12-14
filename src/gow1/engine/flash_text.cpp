@@ -357,6 +357,8 @@ void flash_edit_release(FlashEdit* o) {
 // PC feature (src/engine/engine/pc_button_icons.cpp): the PlayStation button art drawn as the PC's icons
 bool pc_button_shape(FlashPlayer* p, const u8* shape, const Mat4* m, const be<u16>* cx);
 void pc_button_queued(be<u32>* flag);
+int g_uw_hud_anchor_depth = 0;
+bool uw_hud_anchored() { return g_uw_hud_anchor_depth > 0; }
 void flash_shape_draw(const u8* shape, FlashPlayer* p, u32 depth, const Mat4* m, const be<u16>* cx, u32 flag) {
     (void)depth;
     const u16 idx = *reinterpret_cast<const be<u16>*>(shape);
@@ -379,7 +381,7 @@ void flash_shape_draw(const u8* shape, FlashPlayer* p, u32 depth, const Mat4* m,
     auto* e = reinterpret_cast<SlotShape*>(slot_alloc(sizeof(SlotShape)));
     e->type = 0;
     e->matrix = mm;
-    e->flag = flag;
+    e->flag = flag | (uw_hud_anchored() ? 0x40000000u : 0u);
     e->player = p;
     e->shape = shape;
     slot_append(e);

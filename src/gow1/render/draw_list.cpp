@@ -39,11 +39,15 @@ void view_destroy(SceneView* v) {
 const SceneViewVt g_view_vt = {view_destruct, view_destroy};   // @gow1 004d7e18 @gow2 00512e80
 
 std::unordered_set<u32> g_uw_crop_nodes;
+std::unordered_set<u32> g_uw_uncropped_insts;
 u16 g_uw_pass_scissor[4] = {0, 0, 0xfff, 0xfff};
 
 }  // namespace
 
-void uw_crop_clear() { g_uw_crop_nodes.clear(); }
+void uw_crop_clear() {
+    g_uw_crop_nodes.clear();
+    g_uw_uncropped_insts.clear();
+}
 
 void uw_crop_set_pass_scissor(u16 x, u16 y, u16 w, u16 h) {
     g_uw_pass_scissor[0] = x;
@@ -59,6 +63,15 @@ void uw_crop_mark(u32 node_addr) {
 
 bool uw_crop_marked(u32 node_addr) {
     return !g_uw_crop_nodes.empty() && g_uw_crop_nodes.count(node_addr) != 0;
+}
+
+void uw_uncropped_inst_mark(u32 inst_addr) {
+    if (!inst_addr) return;
+    if (rsx::hud_anchor_enabled()) g_uw_uncropped_insts.insert(inst_addr);
+}
+
+bool uw_uncropped_inst_marked(u32 inst_addr) {
+    return !g_uw_uncropped_insts.empty() && g_uw_uncropped_insts.count(inst_addr) != 0;
 }
 
 void uw_crop_apply(bool crop) {

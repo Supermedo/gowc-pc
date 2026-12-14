@@ -106,7 +106,8 @@ void gs_packet_build2(u8* tables, u32 group, u32 kind, u32 slot) {
 
         engine::Mat4 proj{};
         gs_draw_projection(cam, kind == 4 ? 1 : 0, &proj);
-        if (kind == 4 || f32(view->aspect) > 0.0f) uw_crop_mark(addr_of(packet));
+        if ((kind == 4 || f32(view->aspect) > 0.0f) && !uw_uncropped_inst_marked(w32(obj, 0x18)))
+            uw_crop_mark(addr_of(packet));
         u8* extra_obj = nullptr;
         if (def54 & 0x80) extra_obj = p8(p8(p8(p8(p8(obj, 0xd0), 8), 0), 0x54), 0x44);
         if (def54 & 0x6040) {

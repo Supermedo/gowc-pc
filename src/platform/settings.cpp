@@ -38,7 +38,7 @@ constexpr Def kDefs[kKeyCount] = {
     {"UpscaleMode", 1, 0, 4},
     {"Sharpness", 3, 0, 10},
     {"AspectRatio", 0, 0, 5},
-    {"HudAspect", 0, 0, 2},
+    {"HudAspect", 0, 0, 4},
     {"CutsceneAspect", 0, 0, 4},
 };
 
@@ -46,13 +46,13 @@ constexpr Def kDefs[kKeyCount] = {
 const char* const kUpscalerNames[] = {"Off", "DLSS", "FSR"};
 const char* const kUpscaleModeNames[] = {"Native", "Quality", "Balanced", "Performance", "UltraPerformance"};
 const char* const kAspectRatioNames[] = {"Auto", "4:3", "16:10", "16:9", "21:9", "32:9"};
-const char* const kHudAspectNames[] = {"16:9", "4:3", "Match"};
+const char* const kHudAspectNames[] = {"Wide", "Wide4:3", "16:9", "4:3", "Stretch"};
 const char* const kCutsceneAspectNames[] = {"Auto", "4:3", "16:9", "Fill", "Stretch"};
 int value_count(Key k, const char* const** names) {
     if (k == kUpscaler) { *names = kUpscalerNames; return 3; }
     if (k == kUpscaleMode) { *names = kUpscaleModeNames; return 5; }
     if (k == kAspectRatio) { *names = kAspectRatioNames; return 6; }
-    if (k == kHudAspect) { *names = kHudAspectNames; return 3; }
+    if (k == kHudAspect) { *names = kHudAspectNames; return 5; }
     if (k == kCutsceneAspect) { *names = kCutsceneAspectNames; return 5; }
     return 0;
 }
@@ -69,11 +69,20 @@ int parse_value(Key k, const char* text) {
     for (int i = 0; i < count; ++i)
         if (_stricmp(v, names[i]) == 0) return i;
     if (k == kUpscaleMode && (_stricmp(v, "DLAA") == 0 || _stricmp(v, "NativeAA") == 0)) return 0;
-    if ((k == kAspectRatio || k == kHudAspect || k == kCutsceneAspect) &&
+    if ((k == kAspectRatio || k == kCutsceneAspect) &&
         (_stricmp(v, "PS2") == 0 || _stricmp(v, "Original PS2") == 0 || _stricmp(v, "Original PS2 (4:3)") == 0))
         return 1;
-    if (k == kHudAspect && (_stricmp(v, "Match Gameplay") == 0 || _stricmp(v, "Full") == 0 || _stricmp(v, "Stretch") == 0))
-        return 2;
+    if (k == kHudAspect) {
+        if (_stricmp(v, "Wide (16:9)") == 0 || _stricmp(v, "Wide16:9") == 0 || _stricmp(v, "Ultrawide") == 0 || _stricmp(v, "Auto") == 0)
+            return 0;
+        if (_stricmp(v, "Wide (PS2 4:3)") == 0 || _stricmp(v, "WidePS2") == 0 || _stricmp(v, "Ultrawide4:3") == 0)
+            return 1;
+        if (_stricmp(v, "Centered") == 0) return 2;
+        if (_stricmp(v, "PS2") == 0 || _stricmp(v, "Original PS2") == 0 || _stricmp(v, "Original PS2 (4:3)") == 0)
+            return 3;
+        if (_stricmp(v, "Match") == 0 || _stricmp(v, "Match Gameplay") == 0 || _stricmp(v, "Full") == 0)
+            return 4;
+    }
     if (k == kCutsceneAspect && (_stricmp(v, "Fill (Zoom)") == 0 || _stricmp(v, "Zoom") == 0))
         return 3;
     return std::atoi(v);

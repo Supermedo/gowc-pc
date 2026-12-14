@@ -71,6 +71,8 @@ void uw_crop_clear();
 void uw_crop_set_pass_scissor(u16 x, u16 y, u16 w, u16 h);
 void uw_crop_mark(u32 node_addr);
 bool uw_crop_marked(u32 node_addr);
+void uw_uncropped_inst_mark(u32 inst_addr);
+bool uw_uncropped_inst_marked(u32 inst_addr);
 void uw_crop_apply(bool crop);
 
 }  // namespace gowc::render

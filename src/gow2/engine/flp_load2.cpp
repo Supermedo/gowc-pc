@@ -935,6 +935,8 @@ void flp_bind_list2(ObjClass*, FlpMovie2*, u8* list) {
 
 }  // namespace
 
+u32 g_flp_huda_addr2 = 0;
+
 // @gow2 0027788c  the flash server's slot 0x28: an FLP record
 ObjHdr* flp_record_load2(ObjClass* cls, RecordHeader* rec, u8* payload) {
     u8* data = payload;
@@ -964,6 +966,7 @@ ObjHdr* flp_record_load2(ObjClass* cls, RecordHeader* rec, u8* payload) {
             if (rp(font + 4)) flp_bind_list2(cls, flp, rp(font + 4) + j * 8);
         }
     }
+    if (std::strcmp(rec->name, "FLP_HUDA") == 0) g_flp_huda_addr2 = addr_of(flp);
     return reinterpret_cast<ObjHdr*>(flp);
 }
 

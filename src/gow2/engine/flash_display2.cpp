@@ -13,6 +13,7 @@
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
 #include "gow2/engine/flash_player2.h"
+#include "platform/rsx/gcm_state.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_007f2e4c;   // the view the frame is drawn in (render_view2.cpp)
@@ -28,8 +29,36 @@ namespace gowc::engine {
 
 void pc_flash_start(const void* player);         // src/engine/engine/pc_options.cpp (PC: unlocked frame rate)
 s32 pc_flash_ticks(const void* player, s32 ticks);
+extern u32 g_flp_huda_addr2;                     // src/gow2/engine/flp_load2.cpp
+
+// PC feature (ultrawide HUD): nonzero while updating a corner-anchored gameplay HUD sprite
+int g_uw_hud_anchor_depth2 = 0;
+bool uw_hud_anchored2() { return g_uw_hud_anchor_depth2 > 0; }
 
 namespace {
+
+u32 g_uw_main_meter_sprite2 = 0;
+f32 g_uw_main_meter_delta_x2 = 0.0f;
+
+f32 uw_hud_sprite_dir2(const char* name, s32 frame, bool& is_main_meter) {
+    is_main_meter = false;
+    if (!name || !*name) return 0.0f;
+    if (std::strcmp(name, "MainMeterT") == 0) {
+        is_main_meter = true;
+        if (frame == 13 || frame == 14) return 0.0f;
+        if (frame == 12 || frame == 15) return -0.25f;
+        if (frame == 11 || frame == 16) return -0.50f;
+        if (frame == 10 || frame == 17) return -0.75f;
+        return -1.0f;
+    }
+    if (std::strcmp(name, "Loading") == 0 || std::strcmp(name, "HourGlassMeter") == 0 ||
+        std::strcmp(name, "HitCounterFX") == 0 || std::strcmp(name, "HitCounter") == 0 ||
+        std::strcmp(name, "ComboMilestone") == 0 || std::strcmp(name, "ComboEXP") == 0 ||
+        std::strcmp(name, "TMA") == 0) {
+        return 1.0f;
+    }
+    return 0.0f;
+}
 
 u32 w32(u32 a) { return *ptr<be<u32>>(a); }
 be<u32>& wr(u32 a) { return *ptr<be<u32>>(a); }
@@ -267,7 +296,7 @@ void flash_shape_draw2(u32 shape, u32 parent, u32 depth, const Mat4* m, const be
     const u32 e = slot_entry2(u32(list), 0x18);
     wr(e + 4) = 0;
     wr(e + 0xc) = addr_of(mm);
-    wr(e + 0x14) = extra;
+    wr(e + 0x14) = extra | (uw_hud_anchored2() ? 0x40000000u : 0u);
     wr(e + 8) = p;
     wr(e + 0x10) = shape;
     slot_append2(u32(list), e);
@@ -442,7 +471,19 @@ void timeline_update2(u32 def, u32 parent, u32 slots, u32 p, u32 depth, const Ma
         const u32 idx = hr(ch + 2);
         switch (u32(hr(ch))) {
             case 1:
-                if (u32(c[3]) != 0) flash_shape_draw2(w32(mv + 8) + idx * 8, parent, u16(at), &pm, c, flag, 0);
+                if (u32(c[3]) != 0) {
+                    if (parent == g_uw_main_meter_sprite2 && d == 0) {
+                        // MainMeterT's d=0 track is a full-stage dimming veil during MeterBarGrow: keep centered and full-width.
+                        Mat4 um = pm;
+                        um.m[12] = f32(um.m[12]) - g_uw_main_meter_delta_x2;
+                        const int saved = g_uw_hud_anchor_depth2;
+                        g_uw_hud_anchor_depth2 = 0;
+                        flash_shape_draw2(w32(mv + 8) + idx * 8, parent, u16(at), &um, c, flag, 0);
+                        g_uw_hud_anchor_depth2 = saved;
+                    } else {
+                        flash_shape_draw2(w32(mv + 8) + idx * 8, parent, u16(at), &pm, c, flag, 0);
+                    }
+                }
                 break;
             case 4:
                 if (u32(c[3]) == 0) break;
@@ -617,14 +658,38 @@ void flash_sprite_update2(u32 def, u32 s, u32 depth, const Mat4* m, const be<u16
     Mat4 world;
     render::mat4_mul(&world, &local, m);
     local = world;
+    bool anchored = false;
+    bool is_main_meter = false;
+    f32 anchor_dx = 0.0f;
+    const u32 mv = w32(p + 0xc50);
+    if (rsx::hud_anchor_enabled() && g_flp_huda_addr2 && mv == g_flp_huda_addr2 &&
+        w32(s + 4) == w32(p + 0xc54) && w32(s + 8) != 0) {
+        const f32 dir = uw_hud_sprite_dir2(ptr<const char>(w32(s + 8)), s32(w32(s + 0x10)), is_main_meter);
+        if (dir != 0.0f) {
+            const f32 sx = rsx::game_hud_scale_x();
+            anchor_dx = dir * (f32(u32(hr(mv + 0x34))) * 0.05f) * (1.0f / sx - 1.0f);
+            local.m[12] = f32(local.m[12]) + anchor_dx;
+            anchored = true;
+        }
+    }
     be<u16> c[4];
     for (u32 i = 0; i < 4; ++i) c[i] = cx[i];
     const f32 alpha = fr(s + 0x54);
     if (alpha != 100.0f) c[3] = u16(s32((alpha / 100.0f) * f32(s32(s16(u16(cx[3]))))));
+    const u32 prev_mm = g_uw_main_meter_sprite2;
+    const f32 prev_mm_dx = g_uw_main_meter_delta_x2;
+    if (anchored) ++g_uw_hud_anchor_depth2;
+    if (is_main_meter && anchored) {
+        g_uw_main_meter_sprite2 = s;
+        g_uw_main_meter_delta_x2 = anchor_dx;
+    }
     if (auto hook = *ptr<bfn<void(u32, u32, Mat4*)>>(s + 0x5c)) hook(s, 0, &local);
     pc_button_sprite2(def, p, &local, c);   // PC feature: a level movie's button sprite starts
     timeline_update2(def, s, w32(s + 0x28), p, u16(depth), &local, c, flag, hr(s + 0x12));
     pc_button_sprite2_done(def);            // PC feature
+    g_uw_main_meter_sprite2 = prev_mm;
+    g_uw_main_meter_delta_x2 = prev_mm_dx;
+    if (anchored) --g_uw_hud_anchor_depth2;
 }
 
 namespace {
