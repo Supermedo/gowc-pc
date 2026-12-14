@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=God of War Collection
+GenericName=Game Launcher
+Comment=God of War Collection launcher
+Exec=gowc-launcher
+Icon=io.github.supermedo.gowc_pc
+Categories=Game;ActionGame;
+Keywords=God of War;PS3;Proton;Steam Deck;Launcher;
+StartupNotify=true
+StartupWMClass=io.github.supermedo.gowc_pc
+Terminal=false

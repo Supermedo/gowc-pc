@@ -1,6 +1,8 @@
 # build folders
 /build*/
+/launcher/build*/
 /out/
+/dist/
 
 # SDK files you add yourself (see third_party/README.md)
 /third_party/dlss/
