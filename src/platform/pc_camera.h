@@ -7,8 +7,8 @@
 //     the designers' angles.
 //   - Controller presets (ControlPreset, 0 Classic), set on the games' own Controller Display screen (the controller
 //     diagram in Options), whose labels and hints follow the preset:
-//       Classic      the PS3's.
-//       Classic+     the PS3's sticks and buttons in play; Circle goes back in menus (Triangle still does) and Start
+//       Classic      the original PS2 controls (which the PS3 collection kept), with none of the PC additions.
+//       Classic+     the original sticks and buttons in play; Circle goes back in menus (Triangle still does) and Start
 //                    pauses (Select opens the menus) in the game and its menus.
 //       Modern       Classic+, and: the right stick looks around (the camera orbits its point by a few degrees and
 //                    springs back), L1 held then the left stick tilted rolls (sent to the game as the right stick),
