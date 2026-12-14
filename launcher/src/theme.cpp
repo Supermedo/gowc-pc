@@ -1994,6 +1994,52 @@ RectF draw_engraved_action(
     return {bx, by, bw, bh};
 }
 
+RectF draw_inline_input_box(
+    CanvasView dst, FontCache& fonts, float cx, float cy,
+    float width, float height, const std::string& text, float font_px,
+    bool select_all, bool show_caret, bool has_error) {
+    const float bx = cx - width * 0.5f;
+    const float by = cy - height * 0.5f;
+    const float r = std::max(3.0f, height * 0.20f);
+
+    // Subtle outer glow (steel-blue when active, crimson when validation failed)
+    const Rgba glow = has_error ? Rgba{0.92f, 0.36f, 0.26f, 0.28f} : Rgba{0.68f, 0.82f, 1.00f, 0.26f};
+    draw_rounded_box(dst, bx - 2.0f, by - 2.0f, width + 4.0f, height + 4.0f, r + 2.0f, glow, glow);
+
+    // Outer engraved border
+    const Rgba rim_top = has_error ? Rgba{0.96f, 0.54f, 0.44f, 0.96f} : Rgba{0.84f, 0.91f, 1.00f, 0.96f};
+    const Rgba rim_bot = has_error ? Rgba{0.62f, 0.24f, 0.18f, 0.96f} : Rgba{0.50f, 0.62f, 0.84f, 0.96f};
+    draw_rounded_box(dst, bx, by, width, height, r, rim_top, rim_bot);
+
+    // Recessed obsidian interior
+    const float inset = 1.6f;
+    draw_rounded_box(dst, bx + inset, by + inset, width - inset * 2.0f, height - inset * 2.0f,
+                     std::max(1.5f, r - 1.2f),
+                     {0.04f, 0.045f, 0.06f, 0.94f}, {0.07f, 0.065f, 0.075f, 0.94f});
+
+    // Centered typed text (with optional select-all highlight + blinking caret)
+    std::string disp = ellipsize_to_width(fonts, text, font_px, std::max(24.0f, width - 22.0f),
+                                          false, false, 0.02f, false);
+    auto [tw, th] = measure_gow_text(fonts, disp, font_px, false, false, 0.02f, false);
+    if (select_all && !disp.empty()) {
+        const float hl_w = std::min(width - 12.0f, tw + 8.0f);
+        const float hl_h = std::min(height - 8.0f, std::max(font_px + 4.0f, th + 4.0f));
+        fill_rect_alpha(dst, cx - hl_w * 0.5f, cy - hl_h * 0.5f, hl_w, hl_h,
+                        {0.46f, 0.64f, 0.92f, 0.34f});
+    }
+    if (!disp.empty()) {
+        draw_gow_text(dst, fonts, cx, cy, disp, font_px, kPaletteSelected,
+                      TextAlign::Center, false, false, 0.02f, 1.0f, 0.55f, false);
+    }
+    if (show_caret && !select_all) {
+        const float caret_x = disp.empty() ? cx : (cx + tw * 0.5f + 2.5f);
+        const float caret_h = std::min(height - 9.0f, font_px * 1.12f);
+        fill_rect_alpha(dst, std::min(bx + width - 6.0f, caret_x), cy - caret_h * 0.5f,
+                        1.8f, caret_h, {0.96f, 0.97f, 1.00f, 0.95f});
+    }
+    return {bx, by, width, height};
+}
+
 float measure_stone_keycap_width(FontCache& fonts, const std::string& key_label, float height) {
     std::string up = key_label;
     for (char& c : up) {

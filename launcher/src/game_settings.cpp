@@ -471,6 +471,70 @@ void step_max_fps(GameSettings& s, int delta) {
     s.max_fps = kMaxFpsPresets[idx];
 }
 
+std::optional<std::pair<int, int>> parse_custom_window_size(std::string_view input) {
+    input = trim_sv(input);
+    if (input.empty()) return std::nullopt;
+
+    auto read_uint = [](std::string_view sv, size_t& pos) -> std::optional<long> {
+        while (pos < sv.size() && std::isspace(static_cast<unsigned char>(sv[pos]))) ++pos;
+        if (pos >= sv.size() || !std::isdigit(static_cast<unsigned char>(sv[pos]))) return std::nullopt;
+        long val = 0;
+        while (pos < sv.size() && std::isdigit(static_cast<unsigned char>(sv[pos]))) {
+            if (val < 100000L) val = val * 10L + (sv[pos] - '0');
+            ++pos;
+        }
+        return val;
+    };
+
+    size_t pos = 0;
+    auto w = read_uint(input, pos);
+    if (!w) return std::nullopt;
+
+    size_t sep_start = pos;
+    while (pos < input.size() && std::isspace(static_cast<unsigned char>(input[pos]))) ++pos;
+    bool has_sep = (pos > sep_start);
+    if (pos < input.size()) {
+        char c = input[pos];
+        if (c == 'x' || c == 'X' || c == '*' || c == ',' || c == ':') {
+            has_sep = true;
+            ++pos;
+        }
+    }
+    if (!has_sep) return std::nullopt;
+
+    auto h = read_uint(input, pos);
+    if (!h) return std::nullopt;
+
+    while (pos < input.size() && std::isspace(static_cast<unsigned char>(input[pos]))) ++pos;
+    if (pos != input.size()) return std::nullopt;
+
+    return std::pair<int, int>{
+        static_cast<int>(std::clamp<long>(*w, 320, 7680)),
+        static_cast<int>(std::clamp<long>(*h, 240, 4320)),
+    };
+}
+
+std::optional<int> parse_custom_max_fps(std::string_view input) {
+    input = trim_sv(input);
+    if (input.empty()) return std::nullopt;
+    if (iequals_ascii(input, "auto") || iequals_ascii(input, "refresh") ||
+        iequals_ascii(input, "auto (refresh)")) {
+        return 0;
+    }
+
+    size_t pos = 0;
+    if (!std::isdigit(static_cast<unsigned char>(input[pos]))) return std::nullopt;
+    long val = 0;
+    while (pos < input.size() && std::isdigit(static_cast<unsigned char>(input[pos]))) {
+        if (val < 100000L) val = val * 10L + (input[pos] - '0');
+        ++pos;
+    }
+    std::string_view rest = trim_sv(input.substr(pos));
+    if (!rest.empty() && !iequals_ascii(rest, "fps")) return std::nullopt;
+
+    return static_cast<int>(std::clamp<long>(val, 0, 1000));
+}
+
 std::string summarize_game_settings(const GameSettings& s, const UpscalerAvailability& avail) {
     std::string out = s.fullscreen ? "Fullscreen" : ("Windowed " + format_window_size(s.window_width, s.window_height));
     const int eff = effective_upscaler(s.upscaler, avail);

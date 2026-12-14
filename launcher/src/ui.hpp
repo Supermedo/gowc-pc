@@ -54,7 +54,8 @@ struct HitBox {
     float w = 0.0f;
     float h = 0.0f;
     bool enabled = true;
-    std::function<void()> on_click;
+    std::function<void()> on_click = nullptr;
+    std::function<void()> on_double_click = nullptr;
 
     bool contains(float px, float py) const {
         return px >= x && px <= x + w && py >= y && py <= y + h;
@@ -129,6 +130,10 @@ private:
     void on_open_controls();
     void on_install_update();
     void step_game_setting(const std::string& row_id, int delta);
+    void begin_setting_edit(const std::string& row_id);
+    bool commit_setting_edit();
+    void cancel_setting_edit();
+    void append_setting_edit_text(const char* utf8);
     void on_reset_game_settings();
     void on_reset_controls();
     void begin_control_capture(int row_idx, int slot);
@@ -236,6 +241,11 @@ private:
     float scrollbar_grab_offset_ = 0.0f;
     std::string settings_status_;
     bool settings_status_is_error_ = false;
+    std::string editing_setting_id_;
+    std::string editing_setting_buf_;
+    bool editing_select_all_ = false;
+    bool editing_caret_visible_ = true;
+    uint64_t editing_started_ms_ = 0;
 
     ControlsConfig controls_;
     int controls_scroll_ = 0;

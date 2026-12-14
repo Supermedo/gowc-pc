@@ -277,6 +277,11 @@ RectF draw_engraved_action(
     bool emphasized = false, bool enabled = true, TextAlign align = TextAlign::Left,
     ActionIcon icon = ActionIcon::None);
 
+RectF draw_inline_input_box(
+    CanvasView dst, FontCache& fonts, float cx, float cy,
+    float width, float height, const std::string& text, float font_px,
+    bool select_all = false, bool show_caret = true, bool has_error = false);
+
 float measure_stone_keycap_width(
     FontCache& fonts, const std::string& key_label, float height = 24.0f);
 

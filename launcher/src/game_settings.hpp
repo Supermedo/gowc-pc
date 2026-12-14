@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace gowc {
@@ -71,5 +73,9 @@ std::string format_button_icons(int icons);
 
 void step_window_size(GameSettings& s, int delta);
 void step_max_fps(GameSettings& s, int delta);
+
+// Parse user-typed custom values (clamped to upstream bounds; nullopt on invalid syntax).
+std::optional<std::pair<int, int>> parse_custom_window_size(std::string_view input);
+std::optional<int> parse_custom_max_fps(std::string_view input);
 
 }  // namespace gowc

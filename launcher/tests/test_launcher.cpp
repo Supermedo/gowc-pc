@@ -500,6 +500,36 @@ void test_game_settings_ini_roundtrip_and_preservation() {
     CHECK(patched.fullscreen == true);
     CHECK(patched.vsync == false);  // Concurrent VSync=0 edit preserved!
 
+    // Custom inline resolution & Max FPS parsers (clamping + flexible separators + validation)
+    auto r1 = gowc::parse_custom_window_size("1600x900");
+    CHECK(r1 && r1->first == 1600 && r1->second == 900);
+    auto r2 = gowc::parse_custom_window_size(" 2560 X 1080 ");
+    CHECK(r2 && r2->first == 2560 && r2->second == 1080);
+    auto r3 = gowc::parse_custom_window_size("1920, 1200");
+    CHECK(r3 && r3->first == 1920 && r3->second == 1200);
+    auto r4 = gowc::parse_custom_window_size("100x100");
+    CHECK(r4 && r4->first == 320 && r4->second == 240);  // clamped to min bounds
+    auto r5 = gowc::parse_custom_window_size("9999x9999");
+    CHECK(r5 && r5->first == 7680 && r5->second == 4320);  // clamped to max bounds
+    CHECK(!gowc::parse_custom_window_size("1920"));
+    CHECK(!gowc::parse_custom_window_size("1920x"));
+    CHECK(!gowc::parse_custom_window_size("abcx720"));
+    CHECK(!gowc::parse_custom_window_size("1280x720px"));
+
+    auto f1 = gowc::parse_custom_max_fps("75");
+    CHECK(f1 && *f1 == 75);
+    auto f2 = gowc::parse_custom_max_fps(" 144 fps ");
+    CHECK(f2 && *f2 == 144);
+    auto f3 = gowc::parse_custom_max_fps("auto");
+    CHECK(f3 && *f3 == 0);
+    auto f4 = gowc::parse_custom_max_fps("0");
+    CHECK(f4 && *f4 == 0);
+    auto f5 = gowc::parse_custom_max_fps("9999");
+    CHECK(f5 && *f5 == 1000);  // clamped to max bound
+    CHECK(!gowc::parse_custom_max_fps(""));
+    CHECK(!gowc::parse_custom_max_fps("-60"));
+    CHECK(!gowc::parse_custom_max_fps("120hz"));
+
     // H3 regression: unreadable existing settings.ini is NOT overwritten
     TempDir td_unr("settings_unr");
     fs::create_directories(td_unr.path / "settings.ini");  // directory cannot be opened/read as regular file

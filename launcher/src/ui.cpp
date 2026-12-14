@@ -442,6 +442,7 @@ bool LauncherUI::init_sdl_video() {
         return false;
     }
     SDL_SetWindowMinimumSize(window_, kMinWindowWidth, kMinWindowHeight);
+    SDL_StopTextInput();
 
     load_fonts();
     return true;
@@ -461,6 +462,10 @@ void LauncherUI::init_deferred_subsystems() {
 }
 
 void LauncherUI::shutdown_sdl() {
+    if (!editing_setting_id_.empty()) {
+        SDL_StopTextInput();
+        editing_setting_id_.clear();
+    }
     if (active_game_proc_) {
         close_process_handle(*active_game_proc_);
         active_game_proc_.reset();
@@ -862,6 +867,12 @@ void LauncherUI::set_screen(Screen s) {
     Screen prev = screen_;
     screen_ = s;
     hover_hit_id_.clear();
+    if (!editing_setting_id_.empty()) {
+        editing_setting_id_.clear();
+        editing_setting_buf_.clear();
+        editing_select_all_ = false;
+        SDL_StopTextInput();
+    }
     capturing_bind_ = false;
     capture_row_idx_ = -1;
     dragging_scrollbar_ = false;
@@ -1477,6 +1488,118 @@ void LauncherUI::step_game_setting(const std::string& row_id, int delta) {
     dirty_ = true;
 }
 
+void LauncherUI::begin_setting_edit(const std::string& row_id) {
+    if (screen_ != Screen::GameSettings) return;
+    if (row_id != "gs_window_size" && row_id != "gs_max_fps") return;
+    focus_id_ = row_id;
+    editing_setting_id_ = row_id;
+    if (row_id == "gs_window_size") {
+        editing_setting_buf_ = format_window_size(game_settings_.window_width, game_settings_.window_height);
+        settings_status_ = "Type custom resolution (e.g. 1600x900)";
+    } else {
+        editing_setting_buf_ = std::to_string(game_settings_.max_fps);
+        settings_status_ = "Type custom FPS cap (0 = Auto, max 1000)";
+    }
+    settings_status_is_error_ = false;
+    editing_select_all_ = true;
+    editing_caret_visible_ = true;
+    editing_started_ms_ = SDL_GetTicks64();
+    SDL_StartTextInput();
+    dirty_ = true;
+}
+
+void LauncherUI::cancel_setting_edit() {
+    if (editing_setting_id_.empty()) return;
+    editing_setting_id_.clear();
+    editing_setting_buf_.clear();
+    editing_select_all_ = false;
+    settings_status_.clear();
+    settings_status_is_error_ = false;
+    SDL_StopTextInput();
+    dirty_ = true;
+}
+
+bool LauncherUI::commit_setting_edit() {
+    if (editing_setting_id_.empty()) return true;
+    const std::string row_id = editing_setting_id_;
+    if (row_id == "gs_window_size") {
+        auto parsed = parse_custom_window_size(editing_setting_buf_);
+        if (!parsed) {
+            settings_status_ = "Invalid resolution - use WxH (e.g. 1600x900)";
+            settings_status_is_error_ = true;
+            dirty_ = true;
+            return false;
+        }
+        game_settings_.window_width = parsed->first;
+        game_settings_.window_height = parsed->second;
+    } else if (row_id == "gs_max_fps") {
+        auto parsed = parse_custom_max_fps(editing_setting_buf_);
+        if (!parsed) {
+            settings_status_ = "Invalid FPS - enter 0 to 1000 (0 = Auto)";
+            settings_status_is_error_ = true;
+            dirty_ = true;
+            return false;
+        }
+        game_settings_.max_fps = *parsed;
+    } else {
+        cancel_setting_edit();
+        return true;
+    }
+
+    editing_setting_id_.clear();
+    editing_setting_buf_.clear();
+    editing_select_all_ = false;
+    SDL_StopTextInput();
+
+    if (save_game_setting_patch(paths_.game_dir, serialize_setting_row(row_id, game_settings_))) {
+        settings_status_ = "Saved to settings.ini";
+        settings_status_is_error_ = false;
+    } else {
+        settings_status_ = "Failed to save settings.ini";
+        settings_status_is_error_ = true;
+    }
+    dirty_ = true;
+    return true;
+}
+
+void LauncherUI::append_setting_edit_text(const char* utf8) {
+    if (editing_setting_id_.empty() || !utf8) return;
+    const bool is_res = (editing_setting_id_ == "gs_window_size");
+    const size_t max_len = is_res ? 15u : 10u;
+    bool changed = false;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(utf8); *p != 0; ++p) {
+        const char ch = static_cast<char>(*p);
+        bool allowed = false;
+        if (is_res) {
+            allowed = (ch >= '0' && ch <= '9') || ch == 'x' || ch == 'X' ||
+                      ch == '*' || ch == ',' || ch == ':' || ch == ' ';
+        } else {
+            allowed = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') ||
+                      (ch >= 'A' && ch <= 'Z') || ch == ' ';
+        }
+        if (!allowed) continue;
+        if (editing_select_all_) {
+            editing_setting_buf_.clear();
+            editing_select_all_ = false;
+            changed = true;
+        }
+        if (editing_setting_buf_.size() < max_len) {
+            editing_setting_buf_.push_back(ch);
+            changed = true;
+        }
+    }
+    if (changed) {
+        editing_started_ms_ = SDL_GetTicks64();
+        editing_caret_visible_ = true;
+        if (settings_status_is_error_) {
+            settings_status_is_error_ = false;
+            settings_status_ = is_res ? "Type custom resolution (e.g. 1600x900)"
+                                      : "Type custom FPS cap (0 = Auto, max 1000)";
+        }
+        dirty_ = true;
+    }
+}
+
 void LauncherUI::on_reset_game_settings() {
     game_settings_ = GameSettings{};
     if (save_game_settings(paths_.game_dir, game_settings_)) {
@@ -2034,7 +2157,12 @@ void LauncherUI::paint_game_settings(CanvasView dst, const LayoutMetrics& L) {
     // Subtle settings.ini status line
     const int first_vis = std::clamp(settings_scroll_, 0, std::max(0, kGameSettingCount - kGameSettingsVisible));
     const int last_vis = std::min(kGameSettingCount, first_vis + kGameSettingsVisible);
-    const std::string status_left = settings_status_.empty() ? "settings.ini" : settings_status_;
+    const bool focus_editable = (focus_id_ == "gs_window_size" || focus_id_ == "gs_max_fps");
+    const std::string status_left = !settings_status_.empty()
+                                        ? settings_status_
+                                        : ((focus_editable && input_mode_ == "keyboard")
+                                               ? "Double-click or press F2 to enter a custom value"
+                                               : "settings.ini");
     const TextPalette& status_pal = settings_status_.empty()
                                         ? kPaletteMuted
                                         : (settings_status_is_error_ ? kPaletteError : kPaletteGold);
@@ -2091,19 +2219,39 @@ void LauncherUI::paint_game_settings(CanvasView dst, const LayoutMetrics& L) {
         draw_gow_text(dst, fonts_, label_x, cur_y, r.label, 16.5f * s, lpal,
                       TextAlign::Left, true, true, 0.04f, alpha, active ? 0.9f : 0.0f, false);
 
-        std::string disp = ellipsize_to_width(fonts_, r.value, 15.0f * s, cycle_max_w, false, false, 0.02f, false);
-        draw_option_arrow(dst, cycle_left_x, cur_y, true, 12.0f * s, active, hover_hit_id_ == prev_id, r.can_cycle);
-        draw_option_arrow(dst, cycle_right_x, cur_y, false, 12.0f * s, active, hover_hit_id_ == next_id, r.can_cycle);
-        draw_gow_text(dst, fonts_, cx, cur_y, disp, 15.0f * s, vpal,
-                      TextAlign::Center, false, false, 0.02f, alpha, active ? 0.65f : 0.0f, false);
+        const bool is_editable = (rid == "gs_window_size" || rid == "gs_max_fps");
+        const bool is_editing_this = (editing_setting_id_ == rid);
 
-        hitboxes_.push_back(HitBox{rid, rid, cursor_x - 8.0f * s, cur_y - 20.0f * s,
-                                   (cycle_right_x + 22.0f * s) - (cursor_x - 8.0f * s), 40.0f * s, r.can_cycle,
-                                   [this, rid]() { step_game_setting(rid, 1); }});
+        draw_option_arrow(dst, cycle_left_x, cur_y, true, 12.0f * s, active && !is_editing_this,
+                          hover_hit_id_ == prev_id, r.can_cycle && !is_editing_this);
+        draw_option_arrow(dst, cycle_right_x, cur_y, false, 12.0f * s, active && !is_editing_this,
+                          hover_hit_id_ == next_id, r.can_cycle && !is_editing_this);
+
+        if (is_editing_this) {
+            const float box_w = std::min(220.0f * s, cycle_max_w);
+            const float box_h = 30.0f * s;
+            draw_inline_input_box(dst, fonts_, cx, cur_y, box_w, box_h, editing_setting_buf_, 15.0f * s,
+                                  editing_select_all_, editing_caret_visible_, settings_status_is_error_);
+        } else {
+            std::string disp = ellipsize_to_width(fonts_, r.value, 15.0f * s, cycle_max_w, false, false, 0.02f, false);
+            draw_gow_text(dst, fonts_, cx, cur_y, disp, 15.0f * s, vpal,
+                          TextAlign::Center, false, false, 0.02f, alpha, active ? 0.65f : 0.0f, false);
+        }
+
+        if (is_editable) {
+            hitboxes_.push_back(HitBox{rid, rid, cursor_x - 8.0f * s, cur_y - 20.0f * s,
+                                       (cycle_right_x + 22.0f * s) - (cursor_x - 8.0f * s), 40.0f * s, r.can_cycle,
+                                       nullptr,
+                                       [this, rid]() { begin_setting_edit(rid); }});
+        } else {
+            hitboxes_.push_back(HitBox{rid, rid, cursor_x - 8.0f * s, cur_y - 20.0f * s,
+                                       (cycle_right_x + 22.0f * s) - (cursor_x - 8.0f * s), 40.0f * s, r.can_cycle,
+                                       [this, rid]() { step_game_setting(rid, 1); }, nullptr});
+        }
         hitboxes_.push_back(HitBox{prev_id, rid, cycle_left_x - 18.0f * s, cur_y - 18.0f * s, 36.0f * s, 36.0f * s, r.can_cycle,
-                                   [this, rid]() { step_game_setting(rid, -1); }});
+                                   [this, rid]() { step_game_setting(rid, -1); }, nullptr});
         hitboxes_.push_back(HitBox{next_id, rid, cycle_right_x - 18.0f * s, cur_y - 18.0f * s, 36.0f * s, 36.0f * s, r.can_cycle,
-                                   [this, rid]() { step_game_setting(rid, 1); }});
+                                   [this, rid]() { step_game_setting(rid, 1); }, nullptr});
         cur_y += row_step;
     }
 
@@ -2344,6 +2492,11 @@ void LauncherUI::paint_footer(CanvasView dst, const LayoutMetrics& L) {
                 {"footer_back", "ESC", "back", "BACK", [this]() { handle_nav("back", input_mode_); }},
             };
         }
+    } else if (screen_ == Screen::GameSettings && !editing_setting_id_.empty()) {
+        prompts = {
+            {"footer_save", "ENTER", "confirm", "SAVE", [this]() { commit_setting_edit(); }},
+            {"footer_cancel", "ESC", "back", "CANCEL", [this]() { cancel_setting_edit(); }},
+        };
     } else {
         prompts = {
             {"footer_select", "ENTER", "confirm", "SELECT", [this]() { handle_nav("confirm", input_mode_); }},
@@ -2542,9 +2695,43 @@ int LauncherUI::run() {
                             window_focused_ = false;
                         }
                         break;
+                    case SDL_TEXTINPUT: {
+                        if (game_is_running() || modal_open_) break;
+                        if (!editing_setting_id_.empty() && screen_ == Screen::GameSettings) {
+                            append_setting_edit_text(ev.text.text);
+                        }
+                        break;
+                    }
                     case SDL_KEYDOWN: {
                         if (game_is_running() || modal_open_) break;
                         SDL_Keycode k = ev.key.keysym.sym;
+                        if (!editing_setting_id_.empty() && screen_ == Screen::GameSettings) {
+                            const bool ctrl = (ev.key.keysym.mod & KMOD_CTRL) != 0;
+                            if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+                                commit_setting_edit();
+                            } else if (k == SDLK_ESCAPE) {
+                                cancel_setting_edit();
+                            } else if (k == SDLK_BACKSPACE) {
+                                if (editing_select_all_) {
+                                    editing_setting_buf_.clear();
+                                    editing_select_all_ = false;
+                                } else if (!editing_setting_buf_.empty()) {
+                                    editing_setting_buf_.pop_back();
+                                }
+                                editing_started_ms_ = SDL_GetTicks64();
+                                editing_caret_visible_ = true;
+                                dirty_ = true;
+                            } else if (ctrl && k == SDLK_a) {
+                                editing_select_all_ = true;
+                                dirty_ = true;
+                            } else if (ctrl && k == SDLK_v) {
+                                if (char* clip = SDL_GetClipboardText()) {
+                                    append_setting_edit_text(clip);
+                                    SDL_free(clip);
+                                }
+                            }
+                            break;
+                        }
                         if (capturing_bind_ && screen_ == Screen::Controls) {
                             if (k == SDLK_ESCAPE) {
                                 capturing_bind_ = false;
@@ -2567,6 +2754,10 @@ int LauncherUI::run() {
                         else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) handle_nav("confirm", "keyboard");
                         else if (k == SDLK_BACKSPACE && screen_ == Screen::Main && !available_update_version_.empty()) {
                             on_install_update();
+                        } else if (k == SDLK_F2 && screen_ == Screen::GameSettings &&
+                                   (focus_id_ == "gs_window_size" || focus_id_ == "gs_max_fps")) {
+                            input_mode_ = "keyboard";
+                            begin_setting_edit(focus_id_);
                         } else if (k == SDLK_DELETE && screen_ == Screen::Controls) {
                             clear_focused_control_slot();
                         } else if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) handle_nav("back", "keyboard");
@@ -2625,7 +2816,7 @@ int LauncherUI::run() {
                         for (auto it = hitboxes_.rbegin(); it != hitboxes_.rend(); ++it) {
                             if (it->contains(mx, my)) {
                                 new_hover = it->hit_id;
-                                if (!capturing_bind_ && !it->row_id.empty() && focus_id_ != it->row_id) {
+                                if (!capturing_bind_ && editing_setting_id_.empty() && !it->row_id.empty() && focus_id_ != it->row_id) {
                                     focus_id_ = it->row_id;
                                     dirty_ = true;
                                 }
@@ -2640,7 +2831,7 @@ int LauncherUI::run() {
                     }
                     case SDL_MOUSEWHEEL:
                         if (!modal_open_ && !game_is_running() && ev.wheel.y != 0) {
-                            if (screen_ == Screen::GameSettings) {
+                            if (screen_ == Screen::GameSettings && editing_setting_id_.empty()) {
                                 int max_scroll = std::max(0, kGameSettingCount - kGameSettingsVisible);
                                 int next_scroll = std::clamp(settings_scroll_ - ev.wheel.y, 0, max_scroll);
                                 if (next_scroll != settings_scroll_) {
@@ -2669,6 +2860,25 @@ int LauncherUI::run() {
                     case SDL_MOUSEBUTTONDOWN:
                         if (ev.button.button == SDL_BUTTON_LEFT && !modal_open_ && !game_is_running()) {
                             auto [mx, my] = to_surface_coords(ev.button.x, ev.button.y);
+                            if (!editing_setting_id_.empty()) {
+                                std::string hit_target;
+                                for (auto it = hitboxes_.rbegin(); it != hitboxes_.rend(); ++it) {
+                                    if (it->enabled && it->contains(mx, my)) {
+                                        hit_target = it->hit_id;
+                                        break;
+                                    }
+                                }
+                                if (hit_target == editing_setting_id_) {
+                                    editing_select_all_ = false;
+                                    editing_started_ms_ = SDL_GetTicks64();
+                                    editing_caret_visible_ = true;
+                                    dirty_ = true;
+                                    break;
+                                }
+                                if (hit_target != "footer_save" && hit_target != "footer_cancel") {
+                                    if (!commit_setting_edit()) cancel_setting_edit();
+                                }
+                            }
                             bool handled_click = false;
                             for (auto it = hitboxes_.rbegin(); it != hitboxes_.rend(); ++it) {
                                 if (it->enabled && it->contains(mx, my)) {
@@ -2708,7 +2918,12 @@ int LauncherUI::run() {
                                         break;
                                     }
                                     if (!it->row_id.empty()) focus_id_ = it->row_id;
-                                    if (it->on_click) it->on_click();
+                                    if (ev.button.clicks >= 2 && it->on_double_click) {
+                                        input_mode_ = "keyboard";
+                                        it->on_double_click();
+                                    } else if (it->on_click) {
+                                        it->on_click();
+                                    }
                                     dirty_ = true;
                                     break;
                                 }
@@ -2750,6 +2965,11 @@ int LauncherUI::run() {
                         if (!window_focused_ || game_is_running() || modal_open_) break;
                         SDL_GameController* c = SDL_GameControllerFromInstanceID(ev.cbutton.which);
                         std::string mode = controller_kind_from_sdl(c);
+                        if (!editing_setting_id_.empty() && screen_ == Screen::GameSettings) {
+                            if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_A) commit_setting_edit();
+                            else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_B) cancel_setting_edit();
+                            break;
+                        }
                         if (capturing_bind_ && screen_ == Screen::Controls && capture_slot_ == 2) {
                             PadInput pi = sdl_button_to_pad_input(ev.cbutton.button);
                             if (pi != PadInput::None) apply_captured_pad(pi);
@@ -2778,6 +2998,7 @@ int LauncherUI::run() {
                         if (!window_focused_ || game_is_running() || modal_open_) break;
                         SDL_GameController* c = SDL_GameControllerFromInstanceID(ev.caxis.which);
                         std::string mode = controller_kind_from_sdl(c);
+                        if (!editing_setting_id_.empty() && screen_ == Screen::GameSettings) break;
                         if (capturing_bind_ && screen_ == Screen::Controls && capture_slot_ == 2) {
                             PadInput pi = sdl_axis_to_pad_input(ev.caxis.axis, ev.caxis.value);
                             if (pi != PadInput::None) apply_captured_pad(pi);
@@ -2823,6 +3044,13 @@ int LauncherUI::run() {
             }
         }
 
+        if (!editing_setting_id_.empty() && !editing_select_all_ && window_visible_ && window_focused_) {
+            const bool vis = (((SDL_GetTicks64() - editing_started_ms_) / 530u) % 2u) == 0u;
+            if (vis != editing_caret_visible_) {
+                editing_caret_visible_ = vis;
+                dirty_ = true;
+            }
+        }
         if (dirty_ && running_) {
             render_frame();
         }
