@@ -39,6 +39,37 @@ namespace {
 
 u32 g_uw_main_meter_sprite2 = 0;
 f32 g_uw_main_meter_delta_x2 = 0.0f;
+u32 g_uw_wide_menu_sprite2 = 0;
+int g_uw_wide_menu_kind2 = 0;   // 1 PowerUpMenu, 2 StatusMenu
+f32 g_uw_wide_menu_edge_dx2 = 0.0f;
+
+f32 uw_menu_track_dir2(int kind, u32 d) {
+    if (kind == 1) {   // FLP_HUDA PowerUpMenu (22 depths)
+        switch (d) {
+            case 1: case 2: case 3: case 4: case 5: case 6: case 13: case 20: case 21:
+                return -1.0f;   // left Spartan helmet, blood vial/bubbles ScreenGO, chain, medallions, orbs, fire
+            case 9:
+                return 1.0f;    // bottom-right bronze relic gear (SubWeapon)
+            case 7: case 8: case 10: case 11: case 12: case 14: case 15: case 16:
+                return 0.20f;   // right header banner + skull flame ScreenGO, upgrade text, needed orbs, button legend
+            default:
+                return 0.0f;    // d=0 BG, d=17 LevelUpScreen, d=18 FirstTimeScreen, d=19 Overlay
+        }
+    }
+    if (kind == 2) {   // FLP_HUDA StatusMenu (13 depths, mirrored)
+        switch (d) {
+            case 1: case 2: case 3: case 4: case 5: case 6: case 12:
+                return 1.0f;    // right Spartan helmet, fill/overlay, chain, medallions, fire
+            case 7: case 8: case 9:
+                return -0.20f;  // left header banner + skull flame ScreenGO, upgrade info, button legend
+            case 10:
+                return 0.20f;   // Cannot prompt
+            default:
+                return 0.0f;    // d=0 BG, d=11 Overlay
+        }
+    }
+    return 0.0f;
+}
 
 f32 uw_hud_sprite_dir2(const char* name, s32 frame, bool& is_main_meter) {
     is_main_meter = false;
@@ -460,6 +491,15 @@ void timeline_update2(u32 def, u32 parent, u32 slots, u32 p, u32 depth, const Ma
         Mat4 pm;
         if (u32(hr(rec + 4)) == 0) pm = *m;
         else place_matrix2(&pm, w32(mv + 0x24) + u32(hr(rec + 4)) * 0x14, m);
+        bool track_anchored = false;
+        if (parent == g_uw_wide_menu_sprite2 && g_uw_wide_menu_kind2 != 0) {
+            const f32 dir = uw_menu_track_dir2(g_uw_wide_menu_kind2, d);
+            if (dir != 0.0f) {
+                pm.m[12] = f32(pm.m[12]) + dir * g_uw_wide_menu_edge_dx2;
+                track_anchored = true;
+                ++g_uw_hud_anchor_depth2;
+            }
+        }
         be<u16> c[4];
         if (u32(hr(rec + 6)) == 0) {
             for (u32 i = 0; i < 4; ++i) c[i] = cx[i];
@@ -539,6 +579,7 @@ void timeline_update2(u32 def, u32 parent, u32 slots, u32 p, u32 depth, const Ma
             default:
                 break;
         }
+        if (track_anchored) --g_uw_hud_anchor_depth2;
     }
 }
 
@@ -660,16 +701,26 @@ void flash_sprite_update2(u32 def, u32 s, u32 depth, const Mat4* m, const be<u16
     local = world;
     bool anchored = false;
     bool is_main_meter = false;
+    int wide_menu_kind = 0;
     f32 anchor_dx = 0.0f;
+    f32 menu_edge_dx = 0.0f;
     const u32 mv = w32(p + 0xc50);
     if (rsx::hud_anchor_enabled() && g_flp_huda_addr2 && mv == g_flp_huda_addr2 &&
         w32(s + 4) == w32(p + 0xc54) && w32(s + 8) != 0) {
-        const f32 dir = uw_hud_sprite_dir2(ptr<const char>(w32(s + 8)), s32(w32(s + 0x10)), is_main_meter);
+        const char* nm = ptr<const char>(w32(s + 8));
+        const f32 sx = rsx::game_hud_scale_x();
+        const f32 edge_dx = (f32(u32(hr(mv + 0x34))) * 0.05f) * (1.0f / sx - 1.0f);
+        const f32 dir = uw_hud_sprite_dir2(nm, s32(w32(s + 0x10)), is_main_meter);
         if (dir != 0.0f) {
-            const f32 sx = rsx::game_hud_scale_x();
-            anchor_dx = dir * (f32(u32(hr(mv + 0x34))) * 0.05f) * (1.0f / sx - 1.0f);
+            anchor_dx = dir * edge_dx;
             local.m[12] = f32(local.m[12]) + anchor_dx;
             anchored = true;
+        } else if (std::strcmp(nm, "PowerUpMenu") == 0) {
+            wide_menu_kind = 1;
+            menu_edge_dx = edge_dx;
+        } else if (std::strcmp(nm, "StatusMenu") == 0) {
+            wide_menu_kind = 2;
+            menu_edge_dx = edge_dx;
         }
     }
     be<u16> c[4];
@@ -678,10 +729,18 @@ void flash_sprite_update2(u32 def, u32 s, u32 depth, const Mat4* m, const be<u16
     if (alpha != 100.0f) c[3] = u16(s32((alpha / 100.0f) * f32(s32(s16(u16(cx[3]))))));
     const u32 prev_mm = g_uw_main_meter_sprite2;
     const f32 prev_mm_dx = g_uw_main_meter_delta_x2;
+    const u32 prev_wm = g_uw_wide_menu_sprite2;
+    const int prev_wm_kind = g_uw_wide_menu_kind2;
+    const f32 prev_wm_dx = g_uw_wide_menu_edge_dx2;
     if (anchored) ++g_uw_hud_anchor_depth2;
     if (is_main_meter && anchored) {
         g_uw_main_meter_sprite2 = s;
         g_uw_main_meter_delta_x2 = anchor_dx;
+    }
+    if (wide_menu_kind != 0) {
+        g_uw_wide_menu_sprite2 = s;
+        g_uw_wide_menu_kind2 = wide_menu_kind;
+        g_uw_wide_menu_edge_dx2 = menu_edge_dx;
     }
     if (auto hook = *ptr<bfn<void(u32, u32, Mat4*)>>(s + 0x5c)) hook(s, 0, &local);
     pc_button_sprite2(def, p, &local, c);   // PC feature: a level movie's button sprite starts
@@ -689,6 +748,9 @@ void flash_sprite_update2(u32 def, u32 s, u32 depth, const Mat4* m, const be<u16
     pc_button_sprite2_done(def);            // PC feature
     g_uw_main_meter_sprite2 = prev_mm;
     g_uw_main_meter_delta_x2 = prev_mm_dx;
+    g_uw_wide_menu_sprite2 = prev_wm;
+    g_uw_wide_menu_kind2 = prev_wm_kind;
+    g_uw_wide_menu_edge_dx2 = prev_wm_dx;
     if (anchored) --g_uw_hud_anchor_depth2;
 }
 

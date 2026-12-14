@@ -39,6 +39,37 @@ namespace {
 
 const FlashObj* g_uw_main_meter_sprite = nullptr;
 f32 g_uw_main_meter_delta_x = 0.0f;
+const FlashObj* g_uw_wide_menu_sprite = nullptr;
+int g_uw_wide_menu_kind = 0;   // 1 PowerUpMenu, 2 StatusMenu
+f32 g_uw_wide_menu_edge_dx = 0.0f;
+
+f32 uw_menu_track_dir(int kind, u32 d) {
+    if (kind == 1) {   // FLP_HUD PowerUpMenu (24 depths)
+        switch (d) {
+            case 2: case 3: case 4: case 6: case 7: case 12: case 13: case 14: case 15:
+                return -1.0f;   // left stone tablet, medallion chain, scroll, orb counters
+            case 1:
+                return 1.0f;    // bottom-right corner flourish
+            case 5: case 8: case 9: case 10: case 11: case 16: case 17: case 18: case 19: case 20: case 21:
+                return 0.20f;   // right header banner, description, needed orbs, button legend
+            default:
+                return 0.0f;    // d=0 full-stage backdrop, d=22/23 centered popups
+        }
+    }
+    if (kind == 2) {   // FLP_HUD StatusMenu (16 depths, mirrored)
+        switch (d) {
+            case 1: case 2: case 3: case 4: case 6: case 11:
+                return 1.0f;    // right stone tablet, medallion chain, scroll
+            case 7:
+                return -1.0f;   // bottom-left corner flourish
+            case 5: case 8: case 9: case 10: case 12: case 13: case 14: case 15:
+                return -0.20f;  // left header banner, status text, button legend
+            default:
+                return 0.0f;
+        }
+    }
+    return 0.0f;
+}
 
 f32 uw_hud_sprite_dir(const char* name, s32 frame, bool& is_main_meter) {
     is_main_meter = false;
@@ -510,15 +541,25 @@ void flash_sprite_update(const FlashSpriteDef* def, FlashSprite* s, u32 depth, c
     render::mat4_mul(&world, &local, m);
     bool anchored = false;
     bool is_main_meter = false;
+    int wide_menu_kind = 0;
     f32 anchor_dx = 0.0f;
+    f32 menu_edge_dx = 0.0f;
     if (rsx::hud_anchor_enabled() && s->parent.get() == p->root.get() && p->movie.get() &&
         addr_of(p->movie.get()) == u32(*reinterpret_cast<be<u32>*>(g_0069e7e8 + 0x38))) {
-        const f32 dir = uw_hud_sprite_dir(s->name.get(), s32(s->frame), is_main_meter);
+        const char* nm = s->name.get();
+        const f32 sx = rsx::game_hud_scale_x();
+        const f32 edge_dx = (f32(u32(p->movie->c)) * 0.05f) * (1.0f / sx - 1.0f);
+        const f32 dir = uw_hud_sprite_dir(nm, s32(s->frame), is_main_meter);
         if (dir != 0.0f) {
-            const f32 sx = rsx::game_hud_scale_x();
-            anchor_dx = dir * (f32(u32(p->movie->c)) * 0.05f) * (1.0f / sx - 1.0f);
+            anchor_dx = dir * edge_dx;
             world.m[12] = f32(world.m[12]) + anchor_dx;
             anchored = true;
+        } else if (nm && std::strcmp(nm, "PowerUpMenu") == 0) {
+            wide_menu_kind = 1;
+            menu_edge_dx = edge_dx;
+        } else if (nm && std::strcmp(nm, "StatusMenu") == 0) {
+            wide_menu_kind = 2;
+            menu_edge_dx = edge_dx;
         }
     }
     be<u16> c[4] = {cx[0], cx[1], cx[2], cx[3]};
@@ -529,10 +570,18 @@ void flash_sprite_update(const FlashSpriteDef* def, FlashSprite* s, u32 depth, c
     }
     const FlashObj* prev_mm = g_uw_main_meter_sprite;
     const f32 prev_mm_dx = g_uw_main_meter_delta_x;
+    const FlashObj* prev_wm = g_uw_wide_menu_sprite;
+    const int prev_wm_kind = g_uw_wide_menu_kind;
+    const f32 prev_wm_dx = g_uw_wide_menu_edge_dx;
     if (anchored) ++g_uw_hud_anchor_depth;
     if (is_main_meter && anchored) {
         g_uw_main_meter_sprite = s;
         g_uw_main_meter_delta_x = anchor_dx;
+    }
+    if (wide_menu_kind != 0) {
+        g_uw_wide_menu_sprite = s;
+        g_uw_wide_menu_kind = wide_menu_kind;
+        g_uw_wide_menu_edge_dx = menu_edge_dx;
     }
     if (!pc_button_sprite(p, def, &world, c)) {   // PC feature (not PS3 code): the PC's button icon
         timeline_update(def, s, s->slots.get(), p, depth, &world, c, u16(u32(s->frame)));
@@ -540,6 +589,9 @@ void flash_sprite_update(const FlashSpriteDef* def, FlashSprite* s, u32 depth, c
     }
     g_uw_main_meter_sprite = prev_mm;
     g_uw_main_meter_delta_x = prev_mm_dx;
+    g_uw_wide_menu_sprite = prev_wm;
+    g_uw_wide_menu_kind = prev_wm_kind;
+    g_uw_wide_menu_edge_dx = prev_wm_dx;
     if (anchored) --g_uw_hud_anchor_depth;
 }
 
@@ -601,6 +653,15 @@ void timeline_update(const FlashSpriteDef* def, FlashObj* parent, FlashSlot* slo
             pm = *m;
         } else {
             place_matrix(&pm, table(0x4c) + u32(rec->matrix) * 0x14, m);
+        }
+        bool track_anchored = false;
+        if (parent == g_uw_wide_menu_sprite && g_uw_wide_menu_kind != 0) {
+            const f32 dir = uw_menu_track_dir(g_uw_wide_menu_kind, d);
+            if (dir != 0.0f) {
+                pm.m[12] = f32(pm.m[12]) + dir * g_uw_wide_menu_edge_dx;
+                track_anchored = true;
+                ++g_uw_hud_anchor_depth;
+            }
         }
         be<u16> c[4];
         if (u32(rec->cxform) == 0) {
@@ -692,6 +753,7 @@ void timeline_update(const FlashSpriteDef* def, FlashObj* parent, FlashSlot* slo
             default:
                 break;
         }
+        if (track_anchored) --g_uw_hud_anchor_depth;
     }
 }
 
