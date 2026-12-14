@@ -882,9 +882,10 @@ void test_native_linux_runtime_launch_and_steam() {
     ::chmod(gow1.c_str(), 0755);
     ::chmod(gow2.c_str(), 0755);
 
-    // Native-only game_dir returns only Native Linux (Vulkan 1.3)
+    // Native-only game_dir returns only Native Linux (Vulkan)
     auto runners = gowc::detect_runtime_runners(game_dir, std::vector<fs::path>{});
     CHECK(runners.size() == 1);
+    CHECK(runners[0].name == "Native Linux (Vulkan)");
     CHECK(runners[0].kind == "native");
     CHECK(runners[0].recommended);
     CHECK(runners[0].compat_tool_id == gowc::kNativeLinuxCompatId);

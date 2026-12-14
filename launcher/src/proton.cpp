@@ -964,7 +964,7 @@ std::string steam_proton_compat_id(const std::string& folder_name) {
 
 ProtonRunner make_native_linux_runner(const fs::path& game_dir) {
     return ProtonRunner{
-        "Native Linux (Vulkan 1.3)",
+        "Native Linux (Vulkan)",
         kNativeLinuxCompatId,
         game_dir,
         "native",

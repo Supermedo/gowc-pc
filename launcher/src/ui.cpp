@@ -1056,7 +1056,7 @@ void LauncherUI::on_choose_native_migration(bool switch_to_native) {
     save_launcher_prefs(paths_.config_dir, prefs_);
     apply_preferred_runtime();
     if (switch_to_native) {
-        status_whisper_ = "Switched to Native Linux (Vulkan 1.3). Your saves and settings are preserved.";
+        status_whisper_ = "Switched to Native Linux (Vulkan). Your saves and settings are preserved.";
     } else {
         status_whisper_ = "Keeping Proton runtime. You can switch anytime in Options -> Runtime.";
     }
@@ -1535,7 +1535,7 @@ void LauncherUI::paint_native_migration(CanvasView dst, const LayoutMetrics& L) 
         std::function<void()> cb;
     };
     std::vector<ActionItem> actions = {
-        {"mig_switch_native", "Yes, Switch to Linux Native", "Native Vulkan 1.3 (Recommended, 18-85% faster)", 21.5f * s, [this]() { on_choose_native_migration(true); }},
+        {"mig_switch_native", "Yes, Switch to Linux Native", "Native Vulkan (Recommended, 18-85% faster)", 21.5f * s, [this]() { on_choose_native_migration(true); }},
         {"mig_stay_proton",   "No, Stay on Proton",          "Keep using Proton (switch anytime in Options)",  20.5f * s, [this]() { on_choose_native_migration(false); }},
     };
 
