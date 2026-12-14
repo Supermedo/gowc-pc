@@ -48,6 +48,8 @@ struct Backend {
 
 extern Backend* g_backend;
 Backend* create_d3d12_backend();   // d3d12.cpp (needs the window)
+Backend* create_vulkan_backend();  // vulkan.cpp (optional Vulkan 1.3 backend; returns null if unavailable)
+bool vulkan_available();           // true when vulkan-1.dll and shaderc_shared.dll / libshaderc_shared.dll load
 Backend* create_null_backend();    // fifo.cpp: methods are recorded, nothing is drawn
 
 // The FIFO thread's progress, for tests and diagnostics.

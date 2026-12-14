@@ -105,19 +105,21 @@ endif()
 target_link_options(gamesel PRIVATE ${GOWC_LINK_LOW} -static -Wl,--stack,8388608)
 set_target_properties(gamesel PROPERTIES EXCLUDE_FROM_ALL ON)
 
-# PC, DLSS / FSR (src/platform/rsx/upscale.h): the upscalers' DLLs beside the exes, loaded at run time
-# (without them the option is not offered): gowc_ngx.dll (tools/ngx_shim, our MSVC shim around NVIDIA's NGX
-# library; build: work/k5/build_ngx_shim.sh), nvngx_dlss.dll (NVIDIA DLSS SDK) and the AMD FidelityFX loader and
-# upscaler (FidelityFX SDK). Versions and licences: third_party/README.md.
-set(GOWC_UPSCALER_DLLS "")
+# PC, DLSS / FSR (src/platform/rsx/upscale.h) and optional Vulkan shader compiler (src/platform/rsx/vk_shaderc.h):
+# DLLs placed beside the exes and loaded at run time (without them those options are simply not offered):
+# gowc_ngx.dll (tools/ngx_shim, our MSVC shim around NVIDIA's NGX library; build: work/k5/build_ngx_shim.sh),
+# nvngx_dlss.dll (NVIDIA DLSS SDK), the AMD FidelityFX loader and upscaler (FidelityFX SDK), and
+# shaderc_shared.dll / libshaderc_shared.dll (for the optional Vulkan 1.3 renderer). Versions and licences: third_party/README.md.
+set(GOWC_RUNTIME_DLLS "")
 foreach(D tools/ngx_shim/bin/gowc_ngx.dll third_party/dlss/lib/nvngx_dlss.dll
-          third_party/fsr/bin/amd_fidelityfx_loader_dx12.dll third_party/fsr/bin/amd_fidelityfx_upscaler_dx12.dll)
+          third_party/fsr/bin/amd_fidelityfx_loader_dx12.dll third_party/fsr/bin/amd_fidelityfx_upscaler_dx12.dll
+          third_party/shaderc/bin/shaderc_shared.dll third_party/shaderc/bin/libshaderc_shared.dll)
   if(EXISTS ${CMAKE_SOURCE_DIR}/${D})
-    list(APPEND GOWC_UPSCALER_DLLS ${CMAKE_SOURCE_DIR}/${D})
+    list(APPEND GOWC_RUNTIME_DLLS ${CMAKE_SOURCE_DIR}/${D})
   endif()
 endforeach()
-if(GOWC_UPSCALER_DLLS)
+if(GOWC_RUNTIME_DLLS)
   foreach(T gow1 gow2 gamesel)
-    add_custom_command(TARGET ${T} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ${GOWC_UPSCALER_DLLS} $<TARGET_FILE_DIR:${T}> VERBATIM)
+    add_custom_command(TARGET ${T} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different ${GOWC_RUNTIME_DLLS} $<TARGET_FILE_DIR:${T}> VERBATIM)
   endforeach()
 endif()

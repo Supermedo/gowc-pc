@@ -26,6 +26,7 @@ enum Key {
     kUpscaler,        // 0 off, 1 NVIDIA DLSS, 2 AMD FSR
     kUpscaleMode,     // 0 native, 1 quality, 2 balanced, 3 performance, 4 ultra performance
     kSharpness,       // 0..10
+    kRenderer,        // 0 Direct3D 12, 1 Vulkan (applied at startup; settings.ini Renderer=D3D12|Vulkan)
     kKeyCount
 };
 

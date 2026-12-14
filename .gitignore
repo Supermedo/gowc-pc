@@ -7,6 +7,7 @@
 # SDK files you add yourself (see third_party/README.md)
 /third_party/dlss/
 /third_party/fsr/bin/
+/third_party/shaderc/
 /tools/ngx_shim/bin/
 /tools/ngx_shim/obj/
 
@@ -16,6 +17,7 @@ gowc.log
 settings.ini
 userdata/
 cache/
+vk_shader_cache/
 shot_*.bmp
 
 __pycache__/
