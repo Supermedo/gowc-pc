@@ -740,6 +740,7 @@ const char* const kPcRows[10] = {"WideScreen", "ProgressiveScan", "Deflicker", "
 // time it is drawn (whichever copy of the movie draws it); each other text a label needs is made once on first use
 // (flp_bind on its own record, kept in a lasting arena block, the movie's text put back) and each draw picks one
 // (pc_stick_label_drawn, from flash_text_update). The right stick's label also tells pc_camera the screen is up.
+void flp_bind_centre(FlpBind* b, FlpMovie* flp);   // (below)
 namespace {
 struct PcLabelAlt {
     const char* text = nullptr;
@@ -784,6 +785,8 @@ std::string text_letters(FlpMovie* flp, const u8* c, u32 len) {
     return out;
 }
 
+constexpr int kRenameControls = 100;   // the Options lists' "Controller Display" row: now the Controls page
+
 int label_kind(const std::string& t) {
     namespace pc = platform::pc_camera;
     if (t == "Roll/Evade|" || t == "Roll / Evade|") return pc::kLabelRightStick;
@@ -797,6 +800,7 @@ int label_kind(const std::string& t) {
     if (t == "Normal Attack|") return pc::kLabelSquare;
     if (t == "Action / Interact|") return pc::kLabelR1;
     if (t == "Use Magic|") return pc::kLabelL2;
+    if (t == "Controller Display|") return kRenameControls;
     return -1;
 }
 }  // namespace
@@ -823,8 +827,9 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
     }
     PcLabel& l = it->second;
     if (l.kind < 0) return;
+    const bool rename = l.kind == kRenameControls;
     if (l.kind == pc::kLabelRightStick) pc::note_controller_screen(1);
-    const char* want = pc::diagram_label(pc::Label(l.kind), false);
+    const char* want = rename ? "Controls" : pc::diagram_label(pc::Label(l.kind), false);
     u8* code = l.classic;
     u32 len = l.classic_len;
     if (want) {
@@ -842,7 +847,8 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
             // (the labels left of the controller end at their lines: a longer text keeps that end)
             const bool right = l.kind == pc::kLabelL1 || l.kind == pc::kLabelL2 || l.kind == pc::kLabelLeftStick ||
                                l.kind == pc::kLabelSelect;
-            if (right) flp_bind_right(b, flp);
+            if (rename) flp_bind_centre(b, flp);   // (a menu row: centred, not highlighted)
+            else if (right) flp_bind_right(b, flp);
             else flp_bind(b, flp);
             alt = &l.alt[l.n_alt++];
             alt->text = want;
@@ -853,13 +859,13 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
             // font's moved up; the bind's code has room)
             u8* c = alt->code;
             const u32 at = 1 + (c[0] & 8 ? 4 : 0);
-            if (!(c[0] & 4) && alt->len + 4 <= sizeof b->code) {
+            if (!rename && !(c[0] & 4) && alt->len + 4 <= sizeof b->code) {
                 std::memmove(c + at + 4, c + at, alt->len - at);
                 c[0] = u8(c[0] | 4);
                 c[at + 3] = 0xff;
                 alt->len += 4;
             }
-            if (c[0] & 4) c[at] = pc::kHighlight[2], c[at + 1] = pc::kHighlight[1], c[at + 2] = pc::kHighlight[0];
+            if (!rename && (c[0] & 4)) c[at] = pc::kHighlight[2], c[at + 1] = pc::kHighlight[1], c[at + 2] = pc::kHighlight[0];
         }
         if (alt) code = alt->code, len = alt->len;
     }
@@ -869,8 +875,8 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
 
 namespace {
 
-FlpBind g_shell_controls_bind = {0, 0, "Controls", nullptr, nullptr, {0, 0}, {0, 0}, {0, 0}, {}};
-FlpBind g_hud_controls_bind = {0, 0, "Controls", nullptr, nullptr, {0, 0}, {0, 0}, {0, 0}, {}};
+FlpBind g_shell_controls_bind = {0, 0, "PC Settings", nullptr, nullptr, {0, 0}, {0, 0}, {0, 0}, {}};
+FlpBind g_hud_controls_bind = {0, 0, "PC Settings", nullptr, nullptr, {0, 0}, {0, 0}, {0, 0}, {}};
 
 // flp_bind with the new text centred where the old one was (a row's text is centred on its clip)
 void flp_bind_centre(FlpBind* b, FlpMovie* flp) {

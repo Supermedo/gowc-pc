@@ -88,7 +88,7 @@ void frame_done() {
     // (test aid GOWC_PCMENU_AT=<frame>: the controls screen opens at that shown frame, for scripted shots)
     static const long open_at = [] { const char* e = std::getenv("GOWC_PCMENU_AT"); return e ? std::atol(e) : -1L; }();
     static long frames = 0;
-    if (open_at >= 0 && frames++ == open_at) pc_menu::open();
+    if (open_at >= 0 && frames++ == open_at) pc_menu::open(pc_menu::kSettings);
 }
 
 static_assert(kAtlasPage == ui::atlas::kPage && kAtlasPages == ui::atlas::kMaxPages);

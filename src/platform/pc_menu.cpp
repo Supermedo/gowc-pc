@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <vector>
 
 #include "platform/rsx/upscale.h"
 #include "platform/settings.h"
@@ -25,6 +26,8 @@ constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kFovRow
               kFirstAction = 6, kKeyRow = kFirstAction + bd::kActionCount,
               kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kRows = kCloseRow + 1;
 constexpr int kVisible = 11;   // list lines shown at once
+using Mode = pc_menu::Mode;
+constexpr Mode kModeSettings = pc_menu::kSettings, kModeBindings = pc_menu::kBindings;
 
 // (PC) the upscaler rows offer only what this PC can use; they apply at once (settings.ini Upscaler,
 // UpscaleMode, Sharpness)
@@ -46,8 +49,30 @@ void ups_step(int row, int dir) {
 st::Key cam_key(int row) { return row == kFovRow ? st::kCameraFov : st::kCameraDistance; }
 void cam_step(int row, int dir) { st::set(cam_key(row), st::get(cam_key(row)) + dir * 5); }   // (clamped to the range)
 
+// (PC feature) the two screens the list makes: PC Settings (F1 and the Options lists' "PC Settings" row: the upscaler and
+// the camera) and Bindings (the Controls page's Select, the launcher's CONTROLS: the icons, every PS3 input's keys and
+// controller input, the PC Settings key)
+std::vector<int> rows_of(int mode) {
+    std::vector<int> r;
+    if (mode == kModeSettings) {
+        for (int i = kUpsRow; i <= kDistRow; ++i) r.push_back(i);
+    } else {
+        r.push_back(kIconRow);
+        for (int i = kFirstAction; i <= kKeyRow; ++i) r.push_back(i);
+    }
+    r.push_back(kResetRow);
+    r.push_back(kCloseRow);
+    return r;
+}
+int index_of(const std::vector<int>& r, int row) {
+    for (int i = 0; i < int(r.size()); ++i)
+        if (r[i] == row) return i;
+    return 0;
+}
+
 struct State {
     bool open = false;
+    int mode = kModeSettings;
     int sel = kFirstAction, col = 0, top = 0;
     int capture = 0;          // 0 none, 1 a key for (sel, col), 2 a controller input for sel, 3 the controls key
     bool armed = false;       // capture: everything was let go since it started
@@ -123,8 +148,13 @@ struct Edges {
 } g_edges;
 
 void keep_visible() {
-    if (g.sel < g.top) g.top = g.sel;
-    if (g.sel >= g.top + kVisible) g.top = g.sel - kVisible + 1;
+    const int i = index_of(rows_of(g.mode), g.sel);
+    if (i < g.top) g.top = i;
+    if (i >= g.top + kVisible) g.top = i - kVisible + 1;
+}
+void move_sel(int dir) {
+    const std::vector<int> r = rows_of(g.mode);
+    g.sel = r[(index_of(r, g.sel) + dir + int(r.size())) % int(r.size())];
 }
 
 void close_menu() {
@@ -193,8 +223,8 @@ void run(const bd::RawPad* p, bool focused) {
         else close_menu();
         return;
     }
-    if (e.up) g.sel = (g.sel + kRows - 1) % kRows, g.reset_ask = false;
-    if (e.down) g.sel = (g.sel + 1) % kRows, g.reset_ask = false;
+    if (e.up) move_sel(-1), g.reset_ask = false;
+    if (e.down) move_sel(1), g.reset_ask = false;
     const bool action_row = g.sel >= kFirstAction && g.sel < kKeyRow;
     if (g.sel == kIconRow && (e.left || e.right)) {
         bd::set_icon_mode((bd::icon_mode() + (e.right ? 1 : 3)) % 4);
@@ -228,9 +258,12 @@ void run(const bd::RawPad* p, bool focused) {
             g.capture_frames = 0;
         } else if (g.sel == kResetRow) {
             if (g.reset_ask) {
-                bd::reset_defaults();
-                bd::set_icon_mode(0);
-                for (int r = kFovRow; r <= kDistRow; ++r) st::set(cam_key(r), 100);   // (PC feature)
+                if (g.mode == kModeBindings) {
+                    bd::reset_defaults();
+                    bd::set_icon_mode(0);
+                } else {
+                    for (int r = kFovRow; r <= kDistRow; ++r) st::set(cam_key(r), 100);   // (PC feature)
+                }
                 g.reset_ask = false;
             } else {
                 g.reset_ask = true;
@@ -245,10 +278,13 @@ void run(const bd::RawPad* p, bool focused) {
 
 }  // namespace
 
-void open() {
+void open(Mode mode) {
     std::lock_guard lk(g_lock);
     if (g.open) return;
     g.open = true;
+    g.mode = mode;
+    g.sel = mode == kModeBindings ? kFirstAction : kUpsRow;
+    g.top = 0;
     g.capture = 0;
     g.reset_ask = false;
     g_edges = Edges{};
@@ -274,7 +310,7 @@ bool poll(const bd::RawPad* pad, bool focused) {
         }
         if (!menu_edge) return false;
         lk.unlock();
-        open();
+        open(kModeSettings);
         return true;
     }
     run(pad, focused);
@@ -293,22 +329,29 @@ void draw(ui::Canvas& c) {
     const float cx = float(c.w) * 0.5f;
     // the game behind is darkened
     fill(c, 0, 0, float(c.w), float(c.h), Rgba{0, 0, 0, 0.55f});
-    const float x0 = cx - 470 * k, x1 = cx + 470 * k, y0 = 34 * k, y1 = 690 * k;
+    const std::vector<int> rows = rows_of(s.mode);
+    const bool binds = s.mode == kModeBindings;
+    // (the panel as tall as its rows: the bindings fill the screen, PC Settings' few rows a shorter one)
+    const int shown = std::min(int(rows.size()), kVisible);
+    const float x0 = cx - 470 * k, x1 = cx + 470 * k, y0 = 34 * k, y1 = binds ? 690 * k : (182 + shown * 41 + 70) * k;
     panel(c, x0, y0, x1, y1);
-    text(c, cx, 78 * k, "Controls", 34 * k, kTitle, 1);
+    text(c, cx, 78 * k, binds ? "Bindings" : "PC Settings", 34 * k, kTitle, 1);
     rule(c, x0 + 60 * k, x1 - 60 * k, 108 * k);
 
     const int set = bd::icon_set();
     const float row_h = 41 * k;
     const float list_y = 182 * k;
     const float c_name = x0 + 60 * k, c_k1 = cx + 40 * k, c_k2 = cx + 190 * k, c_pad = cx + 345 * k;
-    text(c, c_k1, 146 * k, "Key", 17 * k, kDim, 1);
-    text(c, c_k2, 146 * k, "Key 2", 17 * k, kDim, 1);
-    text(c, c_pad, 146 * k, "Controller", 17 * k, kDim, 1);
+    if (binds) {
+        text(c, c_k1, 146 * k, "Key", 17 * k, kDim, 1);
+        text(c, c_k2, 146 * k, "Key 2", 17 * k, kDim, 1);
+        text(c, c_pad, 146 * k, "Controller", 17 * k, kDim, 1);
+    }
 
     for (int line = 0; line < kVisible; ++line) {
-        const int row = s.top + line;
-        if (row >= kRows) break;
+        const int at = s.top + line;
+        if (at >= int(rows.size())) break;
+        const int row = rows[at];
         const float y = list_y + line * row_h;
         const bool selr = row == s.sel;
         if (selr) {
@@ -376,7 +419,7 @@ void draw(ui::Canvas& c) {
                 }
             }
         } else if (row == kKeyRow) {
-            text(c, c_name, y, "Open this screen", 22 * k, ts, 0);
+            text(c, c_name, y, "Open PC Settings", 22 * k, ts, 0);
             if (s.capture == 3) text(c, c_k2, y, "Press a key", 15 * k, kSelected, 1);
             else key_icon(c, c_k2, y, 32 * k, bd::key_name(bd::menu_key()));
         } else if (row == kResetRow) {
@@ -386,15 +429,15 @@ void draw(ui::Canvas& c) {
         }
     }
     // the scroll position
-    if (kRows > kVisible) {
+    if (int(rows.size()) > kVisible) {
         const float sx = x1 - 34 * k, sy0 = list_y - row_h * 0.5f, sy1 = list_y + (kVisible - 0.5f) * row_h;
         fill(c, sx - 1 * k, sy0, sx + 1 * k, sy1, Rgba{0.55f, 0.42f, 0.2f, 0.6f});
-        const float a = sy0 + (sy1 - sy0) * float(s.top) / kRows, b = sy0 + (sy1 - sy0) * float(s.top + kVisible) / kRows;
+        const float a = sy0 + (sy1 - sy0) * float(s.top) / float(rows.size()), b = sy0 + (sy1 - sy0) * float(s.top + kVisible) / float(rows.size());
         fill(c, sx - 3 * k, a, sx + 3 * k, b, Rgba{0.95f, 0.78f, 0.38f, 0.9f});
     }
-    rule(c, x0 + 60 * k, x1 - 60 * k, 640 * k);
+    rule(c, x0 + 60 * k, x1 - 60 * k, y1 - 50 * k);
     // the hints, with the icons of the set in use
-    const float hy = 664 * k, ih = 26 * k;
+    const float hy = y1 - 26 * k, ih = 26 * k;
     float x = x0 + 70 * k;
     auto hint = [&](uint8_t padin, const char* key, const char* what) {
         if (set == 2) {
@@ -408,7 +451,7 @@ void draw(ui::Canvas& c) {
         x += text(c, x, hy, what, 16 * k, kTitle, 0) + 28 * k;
     };
     hint(bd::kPadA, "Enter", s.capture ? "Waiting" : "Change");
-    hint(bd::kPadY, "Del", "Clear");
+    if (binds) hint(bd::kPadY, "Del", "Clear");   // (only a binding clears)
     hint(bd::kPadB, "Esc", s.capture ? "Cancel (Esc)" : "Back");
     text(c, x1 - 70 * k, hy, "Saved in settings.ini", 14 * k, kDim, 2);
 }

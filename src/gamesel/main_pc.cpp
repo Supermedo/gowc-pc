@@ -136,7 +136,7 @@ void update(Menu& m, const Input& in) {
         if (edge(in.right, m.dpad_right)) dir = 1;
         if (dir) m.index = (m.index + dir + 4) % 4;
         if (in.controls) {
-            gowc::platform::pc_menu::open();   // (PC feature) the CONTROLS screen; the pad reads idle while it is open
+            gowc::platform::pc_menu::open(gowc::platform::pc_menu::kBindings);   // (PC feature) the CONTROLS screen: the bindings; the pad reads idle while it is open
         } else if (in.copy) {
             m.change_copy = true;              // (PC feature) the game-copy dialogs (main loop)
         } else if (in.update) {

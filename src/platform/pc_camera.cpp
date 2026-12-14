@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "platform/pc_menu.h"
 #include "platform/settings.h"
 
 namespace gowc::platform::pc_camera {
@@ -379,6 +380,11 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
         if (e1 & kD1Right) set_preset((preset() + 1) % kPresets);
         if (e1 & kD1Left) set_preset((preset() + kPresets - 1) % kPresets);
         if (e2 & kD2Square) st::set(st::kPhotoMode, st::get(st::kPhotoMode) ? 0 : 1);
+        if (e1 & kD1Select) {   // the bindings (keys, controller inputs, icons) over the page
+            pc_menu::open(pc_menu::kBindings);
+            idle();
+            return;
+        }
         if (preset() == kCustom && (e2 & kD2Cross)) {
             g_ed_open = true, g_ed_capture = false, g_ed_row = 0;
             idle();
@@ -591,6 +597,10 @@ const char* diagram_label(Label which, bool compact) {
 
 void note_controller_screen(int game) {
     g_game = game;
+    // (just come to the page, the keyboard used last: its bindings at once, over the diagram)
+    const ULONGLONG now = GetTickCount64();
+    if (now - g_ctl_ms.load() > 500 && g_reads - g_play_read > 3 && bindings::last_device() == bindings::kDeviceKeyboard)
+        pc_menu::open(pc_menu::kBindings);
     if (g_reads - g_play_read <= 3) return;   // (in play: a tutorial showing the same label, not the screen)
     g_ctl_ms = GetTickCount64();
 }
@@ -716,12 +726,13 @@ void draw_ctl_row(ui::Canvas& c) {
     const int pre = preset();
     const bool photo = st::get(st::kPhotoMode) != 0;
     struct Item { int icons[2]; const char* label; const char* value; };
-    const Item items[3] = {
+    const Item items[4] = {
         {{bd::kLeft, bd::kRight}, "Controls:", kNames[pre]},
         {{bd::kSquare, -100}, "Photo mode:", photo ? "On" : "Off"},
+        {{bd::kSelect, -100}, "Bindings", ""},
         {{bd::kCross, -100}, "Edit", ""},
     };
-    const int n_items = pre == kCustom ? 3 : 2;
+    const int n_items = pre == kCustom ? 4 : 3;
     auto pass = [&](bool draw_it, float x) {
         for (int n = 0; n < n_items; ++n) {
             const Item& it = items[n];

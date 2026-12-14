@@ -73,10 +73,10 @@ bool pc_option_get(const char* name, u32* type, const void** val) {
 
 // the "PS2_" source's write of a PC variable: the setting taken (applied and saved)
 bool pc_option_set(const char* name, u32 type, const void* val) {
-    // PC feature: the Options lists' "Controls" row (GOW1 flash_movie.cpp, GOW2 flp_load2.cpp) sets
-    // PS2_PC_Controls: the PC controls screen opens over the menu (pc_menu keeps the game's pad idle while it is up)
+    // PC feature: the Options lists' "PC Settings" row (GOW1 flash_movie.cpp, GOW2 flp_load2.cpp) sets
+    // PS2_PC_Controls: the PC Settings screen opens over the menu (pc_menu keeps the game's pad idle while it is up)
     if (std::strcmp(name, "PC_Controls") == 0) {
-        platform::pc_menu::open();
+        platform::pc_menu::open(platform::pc_menu::kSettings);
         return true;
     }
     const int k = platform::settings::menu_var(name);

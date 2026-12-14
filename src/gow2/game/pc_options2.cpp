@@ -37,7 +37,8 @@ const char* pc_option_text2(s32 id, s32 idx) {
     case 4152: return "1440p";
     case 4153: return "4K";
     case 4160: return "Unlock FPS:";
-    case 49001: return "Controls";   // PC: the Controls row's label, not a game message (flp_load2.cpp)
+    case 49001: return "PC Settings";   // PC: the PC Settings row's label, not a game message (flp_load2.cpp)
+    case 4150: return "Controls";       // PC: "Controller Display", now the Controls page (presets, bindings)
     // the Controller Display's labels the controller presets change (platform/pc_camera.h); "Roll/Evade" (the right
     // stick) is asked for every frame the screen is up, which tells pc_camera so
     case 4203:
