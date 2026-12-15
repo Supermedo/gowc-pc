@@ -1848,15 +1848,23 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         case 6: topo = D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP; ttype = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE; break;
         default: topo = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST; ttype = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE; convert = true; break;   // fan, quads, quad strip, polygon
         }
-        // gather vertex indices (RSX index values, before the base index)
+        // gather vertex indices. The vertex fetch reads by the vertex number (SV_VertexID), and in D3D12 that leaves
+        // out the draw's StartVertexLocation and BaseVertexLocation: so every draw starts at vertex 0 with no base,
+        // and the base index is added to the indices here. Several DRAW_ARRAYS ranges are one vertex stream on the
+        // RSX (the particle builder cuts a triangle list into 256-vertex ranges, splitting triangles), so they are
+        // drawn as one index list of the vertex numbers (drawn one range at a time, each range read vertex 0 on:
+        // the first range's particles were added up to ~30 times, white diamonds in the ship's spray)
+        uint32_t base_idx = reg(M_VERTEX_BASE_INDEX);
         idx.clear();
-        bool use_index = indexed || !inline_indices.empty() || convert;
+        const bool arrays = !indexed && inline_indices.empty() && inline_words.empty();
+        const bool arrays_idx = arrays && (ranges.size() > 1 || ranges[0].first + base_idx != 0);
+        bool use_index = indexed || !inline_indices.empty() || convert || arrays_idx;
         bool restart_on = reg(M_RESTART_INDEX_ENABLE) & 1;
         uint32_t restart = reg(M_RESTART_INDEX);
         D3D12_GPU_VIRTUAL_ADDRESS idx_gpu = 0;   // set when the converted indices come from idx_cache
         uint32_t idx_count = 0;
         uint32_t vmin = ~0u, vmax = 0, vcount = 0;
-        if (indexed && !convert) {
+        if (indexed && !convert && base_idx == 0) {
             uint32_t dma = reg(M_INDEX_DMA);
             uint32_t ia = offset_to_ea(reg(M_INDEX_ADDRESS), dma & 0xf);
             uint32_t elem = ((dma >> 4) & 0xf) == 1 ? 2 : 4;
@@ -1894,8 +1902,10 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             uint32_t dma = reg(M_INDEX_DMA);
             gather_indices(offset_to_ea(reg(M_INDEX_ADDRESS), dma & 0xf), ((dma >> 4) & 0xf) == 1, restart_on, restart);
         } else if (!inline_indices.empty()) idx = inline_indices;
-        else if (convert) for (auto& r : ranges) for (uint32_t k = 0; k < r.count; k++) idx.push_back(r.first + k);
+        else if (convert || arrays_idx) for (auto& r : ranges) for (uint32_t k = 0; k < r.count; k++) idx.push_back(r.first + k);
         if (convert) idx = to_list(idx, prim);
+        if (use_index && base_idx) for (uint32_t& v : idx) if (v != 0xFFFFFFFFu) v += base_idx;
+        if (use_index) base_idx = 0;   // (in the indices now)
         if (use_index && !idx_gpu) {
             for (uint32_t v : idx) if (v != 0xFFFFFFFFu) { vmin = std::min(vmin, v); vmax = std::max(vmax, v); }
             if (vmin == ~0u) { if (drawlog_now()) gowc::log("[skip] %s\n", "idx2 all restart"); return; }
@@ -1906,7 +1916,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         phase_mark(2);
         // ---- vertex data (raw guest bytes)
         DrawCB cb{};
-        uint32_t base_off = reg(M_VERTEX_BASE_OFFSET), base_idx = reg(M_VERTEX_BASE_INDEX);
+        uint32_t base_off = reg(M_VERTEX_BASE_OFFSET);
         uint32_t freq_ops = reg(M_FREQUENCY_DIVIDER);
         // vertex data: inline arrays are converted into inline_vbytes; arrays in memory are copied straight from
         // guest memory into the upload heap when the draw is recorded (vcopies: one per attribute)
@@ -2266,17 +2276,17 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         if (use_index && idx_gpu) {
             D3D12_INDEX_BUFFER_VIEW ib{idx_gpu, UINT(idx_count * 4), DXGI_FORMAT_R32_UINT};
             cl->IASetIndexBuffer(&ib);
-            cl->DrawIndexedInstanced(idx_count, 1, 0, INT(base_idx), 0);
+            cl->DrawIndexedInstanced(idx_count, 1, 0, 0, 0);
         } else if (use_index) {
             Alloc ia = upload_alloc(idx.size() * 4, 16);
             memcpy(ia.cpu, idx.data(), idx.size() * 4);
             D3D12_INDEX_BUFFER_VIEW ib{ia.gpu, UINT(idx.size() * 4), DXGI_FORMAT_R32_UINT};
             cl->IASetIndexBuffer(&ib);
-            cl->DrawIndexedInstanced(UINT(idx.size()), 1, 0, INT(base_idx), 0);
+            cl->DrawIndexedInstanced(UINT(idx.size()), 1, 0, 0, 0);
         } else if (!inline_words.empty()) {
             cl->DrawInstanced(vcount, 1, 0, 0);
         } else {
-            for (auto& r : ranges) cl->DrawInstanced(r.count, 1, r.first + base_idx, 0);
+            cl->DrawInstanced(vcount, 1, 0, 0);   // one range from vertex 0, no base index (else drawn indexed)
         }
         for (uint32_t i = 0; i < nrt; i++) if (bound_color[i]) { bound_color[i]->last_write = draw_serial; bound_color[i]->last_fp = fph; }
         if (bound_depth) bound_depth->last_write = draw_serial;
@@ -2314,6 +2324,20 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
                         int64_t a = int64_t(int32_t(cb.attr[i][0])) + int64_t(v + base_idx) * cb.attr[i][1];
                         if (a < 0 || size_t(a + 2 * n) > vsize) break;
                         for (uint32_t c = 0; c < n && c < 4; c++) { float f = h2f(uint16_t(vba.cpu[size_t(a + 2 * c)] << 8 | vba.cpu[size_t(a + 2 * c + 1)])); lo[c] = std::min(lo[c], f); hi[c] = std::max(hi[c], f); }
+                    }
+                    gowc::log("[attrrange] %2d: %g..%g %g..%g %g..%g %g..%g\n", i, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], lo[3], hi[3]);
+                }
+                if ((cb.attr[i][2] & 0xf) == 2 && cb.attr[i][1] && i != 0) {   // floats (big-endian): each component's range over the draw's vertices
+                    const uint32_t n = (cb.attr[i][2] >> 4) & 0xf;
+                    float lo[4] = {1e30f, 1e30f, 1e30f, 1e30f}, hi[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+                    for (uint32_t v = vmin; v <= vmax; v++) {
+                        int64_t a = int64_t(int32_t(cb.attr[i][0])) + int64_t(v + base_idx) * cb.attr[i][1];
+                        if (a < 0 || size_t(a + 4 * n) > vsize) break;
+                        for (uint32_t c = 0; c < n && c < 4; c++) {
+                            const uint8_t* q = &vba.cpu[size_t(a + 4 * c)];
+                            const uint32_t u = uint32_t(q[0]) << 24 | uint32_t(q[1]) << 16 | uint32_t(q[2]) << 8 | q[3];
+                            float f; memcpy(&f, &u, 4); lo[c] = std::min(lo[c], f); hi[c] = std::max(hi[c], f);
+                        }
                     }
                     gowc::log("[attrrange] %2d: %g..%g %g..%g %g..%g %g..%g\n", i, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], lo[3], hi[3]);
                 }

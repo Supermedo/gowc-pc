@@ -2250,8 +2250,11 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         default: topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; convert = true; break;
         }
 
+        // several DRAW_ARRAYS ranges are one vertex stream on the RSX (the particle builder cuts a triangle list into
+        // 256-vertex ranges, splitting triangles): they are drawn as one index list of the vertex numbers
         idx.clear();
-        bool use_index = indexed || !inline_indices.empty() || convert;
+        const bool arrays_idx = !indexed && inline_indices.empty() && inline_words.empty() && ranges.size() > 1;
+        bool use_index = indexed || !inline_indices.empty() || convert || arrays_idx;
         bool restart_on = (reg(M_RESTART_INDEX_ENABLE) & 1) != 0;
         uint32_t restart = reg(M_RESTART_INDEX);
         bool idx_cached = false;
@@ -2289,7 +2292,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             uint32_t dma = reg(M_INDEX_DMA);
             gather_indices(offset_to_ea(reg(M_INDEX_ADDRESS), dma & 0xf), ((dma >> 4) & 0xf) == 1, restart_on, restart);
         } else if (!inline_indices.empty()) idx = inline_indices;
-        else if (convert) for (auto& r : ranges) for (uint32_t k = 0; k < r.count; k++) idx.push_back(r.first + k);
+        else if (convert || arrays_idx) for (auto& r : ranges) for (uint32_t k = 0; k < r.count; k++) idx.push_back(r.first + k);
         if (convert) idx = to_list(idx, prim);
         if (use_index && !idx_cached) {
             for (uint32_t val : idx) if (val != 0xFFFFFFFFu) { vmin = std::min(vmin, val); vmax = std::max(vmax, val); }

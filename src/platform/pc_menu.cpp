@@ -27,6 +27,7 @@ namespace bd = gowc::platform::bindings;
 namespace st = gowc::platform::settings;
 namespace ups = gowc::rsx::ups;
 using Clock = std::chrono::steady_clock;
+constexpr auto kGuardMax = std::chrono::seconds(1);   // (issue #80) the close guard's longest (poll)
 
 // the list: 0 the icon set, 1..3 the upscaler (PC: DLSS / FSR), 4..5 the camera (PC feature: pc_camera.h; the right
 // stick's layout and photo mode are on the games' own Controller Display screen), 6..15 the display and game
@@ -178,6 +179,7 @@ struct State {
     Clock::time_point capture_start;   // (when a binding capture began)
     int ask = -1;             // the row showing its "press again" question (Reset to defaults, an extra row's ask)
     int guard = 0;            // after closing: frames the game still sees an idle pad (until all is let go)
+    Clock::time_point guard_start;   // (issue #80) when the guard began: it ends after kGuardMax at the latest
     int win_idx = -1;         // (k20) the window size picked on the Window size row since the screen opened
 };
 std::mutex g_lock;
@@ -277,6 +279,7 @@ void close_menu() {
     g.capture = 0;
     g.ask = -1;
     g.guard = 1;
+    g.guard_start = Clock::now();
 }
 
 // a key bound by the capture: the generic Shift / Ctrl / Alt codes are left for their left / right ones
@@ -446,7 +449,10 @@ bool poll(const bd::RawPad* pad, bool focused) {
     std::unique_lock lk(g_lock);
     if (!g.open) {
         if (g.guard) {   // just closed: idle until everything is let go
-            if (any_key_down(focused) || any_pad_down(pad)) return true;
+            // (issue #80, as PR #83 by LuPauloz) at most kGuardMax: an input that never reads let go (a stick or
+            // trigger resting past 0.3, a key some device holds; input_bindings.cpp ignores keys never seen up)
+            // must not keep the game's input idle for good
+            if (Clock::now() - g.guard_start < kGuardMax && (any_key_down(focused) || any_pad_down(pad))) return true;
             g.guard = 0;
         }
         if (!menu_edge) return false;

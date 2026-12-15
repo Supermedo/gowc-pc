@@ -1780,24 +1780,31 @@ s32 dec_read_nop() { return -1; }
 // @gow1 003f4ea0 @gow2 0045f170
 s32 dec_tell_nop() { return -1; }
 
+// (issue #78) a mem-range slot's handle is its address as 32 bits, as on the PS3: the four decoder functions are
+// called through the file table with the file functions' arguments (s32* fd out, u32 fd). Storing the 64-bit
+// pointer into the caller's 4-byte fd (open_queued_file) wrote 4 bytes past it: the stack check on Linux stopped
+// the game at the first sound from memory (a blade swing). (g_9491e0 lies below 4 GiB, as fn_addr needs.)
+static u32* dec_slot(u32 h) { return reinterpret_cast<u32*>(static_cast<std::uintptr_t>(h)); }
+
 // @gow1 003f4d70 @gow2 0045f040  allocate a 0x10-byte mem-range slot from g_9491e0 (32 slots)
-s32 dec_open_mem(u32 base, u32** out) {
+s32 dec_open_mem(u32 base, s32* out) {
     for (s32 i = 0; i < 0x20; ++i) {
         u32* slot = reinterpret_cast<u32*>(g_9491e0 + i * 0x10);
         if (slot[0] == 0) {
-            *out = slot;
+            *out = s32(u32(reinterpret_cast<std::uintptr_t>(slot)));
             slot[0] = base;
             slot[1] = base;
             *reinterpret_cast<u64*>(slot + 2) = 0;
             return 0;
         }
     }
-    *out = nullptr;
+    *out = 0;
     return -2;
 }
 
 // @gow1 003f4df8 @gow2 0045f0c8  seek within a mem-range slot; returns offset from base, or -3
-s32 dec_seek_mem(u32* slot, s64 off, s32 whence) {
+s32 dec_seek_mem(u32 h, s64 off, s32 whence) {
+    u32* slot = dec_slot(h);
     const u32 base = slot[0];
     if (base == 0) return -3;
     const u64 size = *reinterpret_cast<u64*>(slot + 2);
@@ -1824,7 +1831,8 @@ s32 dec_seek_mem(u32* slot, s64 off, s32 whence) {
 }
 
 // @gow1 003f4ea8 @gow2 0045f178
-s32 dec_close_mem(u32* slot) {
+s32 dec_close_mem(u32 h) {
+    u32* slot = dec_slot(h);
     if (*slot == 0) return -5;
     *slot = 0;
     return 0;
@@ -1834,7 +1842,8 @@ s32 dec_close_mem(u32* slot) {
 s32 dec_ok() { return 0; }
 
 // @gow1 003f6c48 @gow2 00460f18  mem-decoder read: memcpy from [pos, base+size), advance pos; -4 if closed
-s32 dec_read_mem(u32* slot, void* dst, u32 nbytes, s32* got) {
+s32 dec_read_mem(u32 h, void* dst, u32 nbytes, s32* got) {
+    u32* slot = dec_slot(h);
     if (slot[0] == 0) return -4;
     const u32 pos = slot[1];
     const u64 end = u64(slot[0]) + *reinterpret_cast<u64*>(slot + 2);
@@ -2487,7 +2496,7 @@ s32 open_queued_file(Stream* s) {
         }
         qf->fd = fd_out;
         qf->_108 = 0;
-        u32* slot = reinterpret_cast<u32*>(static_cast<std::uintptr_t>(u32(fd_out)));
+        u32* slot = dec_slot(u32(fd_out));
         *reinterpret_cast<u64*>(slot + 2) = u64(u32(qf->_10c));
     }
 

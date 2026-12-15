@@ -192,10 +192,28 @@ float pad_value(const RawPad& p, uint8_t input) {
     }
 }
 
-bool key_down(uint16_t vk) { return vk && (GetAsyncKeyState(vk) & 0x8000) != 0; }
+// (issue #80) A key counts as down only once it has been read up: some PCs report keys down for good (a virtual
+// HID device or a driver; one report listed F1, F4, F12, PgDn, NumPad+, Scroll Lock and more, held in every
+// program). Such a key held PC Settings' close guard (all keys let go) for ever, so the game never saw input
+// again, and it opened PC Settings by itself (the F1 edge on the first focused read). A key already held when
+// the game starts counts after it is let go and pressed again.
+namespace {
+std::atomic<bool> g_seen_up[256];
+bool async_down(uint16_t vk) {
+    const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+    if (vk >= 256) return down;
+    if (!down) {
+        g_seen_up[vk].store(true, std::memory_order_relaxed);
+        return false;
+    }
+    return g_seen_up[vk].load(std::memory_order_relaxed);
+}
+}  // namespace
+
+bool key_down(uint16_t vk) { return vk && async_down(vk); }
 bool key_down(uint16_t vk, bool focused) {
     if (!vk) return false;
-    if (focused && (GetAsyncKeyState(vk) & 0x8000) != 0) return true;
+    if (focused && async_down(vk)) return true;
     return gowc::harness::injected_key_down(vk);
 }
 
