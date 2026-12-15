@@ -2213,6 +2213,8 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             uint32_t b = M_TEXTURE + 0x20 * i, f = reg(b + 4);
             if (!(reg(b + 0xC) >> 31)) continue;
             fkey.tex_dim[i] = uint8_t(((f >> 2) & 1) ? 4 : ((f >> 4) & 0xf));
+            const uint32_t filt = reg(b + 0x14);   // (issue #75) the convolution filter: fp.cpp tex
+            if (((filt >> 16) & 0xff) == 7 || ((filt >> 24) & 0xf) == 4) fkey.conv_mask = uint16_t(fkey.conv_mask | 1u << i);
         }
         fkey.ctrl = reg(M_SHADER_CONTROL) & 0xff4e;
         uint32_t fp_size = 0;

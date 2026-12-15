@@ -36,14 +36,18 @@ constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kFovRow
               kDispRow = 6, kWinRow = 7, kResRow = 8, kVsyncRow = 9, kFpsRow = 10, kMaxFpsRow = 11, kAaRow = 12,
               kTexRow = 13, kVibRow = 14, kAudioRow = 15,
               kFirstAction = 16, kKeyRow = kFirstAction + bd::kActionCount,
-              kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kExtraRow = kCloseRow + 1, kRows = kExtraRow + 1;
+              kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kExtraRow = kCloseRow + 1, kExtraMax = 4,
+              kRows = kExtraRow + kExtraMax;
 constexpr int kVisible = 11;   // list lines shown at once
 using Mode = pc_menu::Mode;
 constexpr Mode kModeSettings = pc_menu::kSettings, kModeBindings = pc_menu::kBindings;
 
 // (PC) the upscaler rows offer only what this PC can use; they apply at once (settings.ini Upscaler,
 // UpscaleMode, Sharpness)
-ExtraRow g_extra;   // (PC feature) the launcher's own row (pc_menu.h set_extra_row); none in the games
+// (PC feature) the program's own rows (pc_menu.h add_extra_row): row kExtraRow + i is g_extra[i]
+ExtraRow g_extra[kExtraMax];
+int g_extra_count = 0;
+bool extra_row(int row) { return row >= kExtraRow && row < kExtraRow + g_extra_count; }
 
 int ups_shown() { const int u = st::get(st::kUpscaler); return ups::available(u) ? u : 0; }
 void ups_step(int row, int dir) {
@@ -146,13 +150,17 @@ std::vector<int> rows_of(int mode) {
         for (int i : {kDispRow, kWinRow, kResRow, kUpsRow, kUpsModeRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
                       kMaxFpsRow, kFovRow, kDistRow, kVibRow, kAudioRow})
             r.push_back(i);
-        if (g_extra.press) r.push_back(kExtraRow);
+        for (int i = 0; i < g_extra_count; ++i)
+            if (!g_extra[i].last) r.push_back(kExtraRow + i);
     } else {
         r.push_back(kIconRow);
         for (int i = kFirstAction; i <= kKeyRow; ++i) r.push_back(i);
     }
     r.push_back(kResetRow);
     r.push_back(kCloseRow);
+    if (mode == kModeSettings)
+        for (int i = 0; i < g_extra_count; ++i)
+            if (g_extra[i].last) r.push_back(kExtraRow + i);
     return r;
 }
 int index_of(const std::vector<int>& r, int row) {
@@ -168,7 +176,7 @@ struct State {
     int capture = 0;          // 0 none, 1 a key for (sel, col), 2 a controller input for sel, 3 the controls key
     bool armed = false;       // capture: everything was let go since it started
     Clock::time_point capture_start;   // (when a binding capture began)
-    bool reset_ask = false;
+    int ask = -1;             // the row showing its "press again" question (Reset to defaults, an extra row's ask)
     int guard = 0;            // after closing: frames the game still sees an idle pad (until all is let go)
     int win_idx = -1;         // (k20) the window size picked on the Window size row since the screen opened
 };
@@ -189,6 +197,12 @@ bool any_pad_down(const bd::RawPad* p) {
     return false;
 }
 
+// (PC feature) the controller's way to PC Settings and its Exit rows, beside the menu key (F1): Select + Start held
+// together (Back + Start, View + Menu, Share/Create + Options). Fixed, not a binding, so no binding can take it away
+bool pad_combo(const bd::RawPad* p) {
+    return p && bd::pad_value(*p, bd::kPadView) > 0.5f && bd::pad_value(*p, bd::kPadMenu) > 0.5f;
+}
+
 struct Nav { bool up, down, left, right, ok, back, clear, menu; };
 
 Nav read_nav(const bd::RawPad* p, bool focused) {
@@ -201,7 +215,7 @@ Nav read_nav(const bd::RawPad* p, bool focused) {
     n.ok = k(VK_RETURN) || k(VK_SPACE);
     n.back = k(VK_ESCAPE);
     n.clear = k(VK_DELETE);
-    n.menu = k(bd::menu_key());
+    n.menu = k(bd::menu_key()) || pad_combo(p);
     if (p) {
         n.up |= bd::pad_value(*p, bd::kPadUp) > 0.5f || bd::pad_value(*p, bd::kPadLsUp) > 0.6f;
         n.down |= bd::pad_value(*p, bd::kPadDown) > 0.5f || bd::pad_value(*p, bd::kPadLsDown) > 0.6f;
@@ -261,7 +275,7 @@ void move_sel(int dir) {
 void close_menu() {
     g.open = false;
     g.capture = 0;
-    g.reset_ask = false;
+    g.ask = -1;
     g.guard = 1;
 }
 
@@ -319,12 +333,12 @@ void run(const bd::RawPad* p, bool focused) {
     }
     const Nav e = g_edges.step(raw);
     if (e.back || e.menu) {
-        if (g.reset_ask) g.reset_ask = false;
+        if (g.ask >= 0) g.ask = -1;
         else close_menu();
         return;
     }
-    if (e.up) move_sel(-1), g.reset_ask = false;
-    if (e.down) move_sel(1), g.reset_ask = false;
+    if (e.up) move_sel(-1), g.ask = -1;
+    if (e.down) move_sel(1), g.ask = -1;
     const bool action_row = g.sel >= kFirstAction && g.sel < kKeyRow;
     if (g.sel == kIconRow && (e.left || e.right)) {
         bd::set_icon_mode((bd::icon_mode() + (e.right ? 1 : 3)) % 4);
@@ -361,7 +375,7 @@ void run(const bd::RawPad* p, bool focused) {
             g.armed = false;
             g.capture_start = Clock::now();
         } else if (g.sel == kResetRow) {
-            if (g.reset_ask) {
+            if (g.ask == kResetRow) {
                 if (g.mode == kModeBindings) {
                     bd::reset_defaults();
                     bd::set_icon_mode(0);
@@ -377,15 +391,21 @@ void run(const bd::RawPad* p, bool focused) {
                                             uint32_t(st::default_value(st::kWindowHeight)));
                     g.win_idx = -1;
                 }
-                g.reset_ask = false;
+                g.ask = -1;
             } else {
-                g.reset_ask = true;
+                g.ask = kResetRow;
             }
         } else if (g.sel == kCloseRow) {
             close_menu();
             return;
-        } else if (g.sel == kExtraRow) {
-            g_extra.press();
+        } else if (extra_row(g.sel)) {
+            const ExtraRow& x = g_extra[g.sel - kExtraRow];
+            if (x.ask && g.ask != g.sel) {
+                g.ask = g.sel;
+            } else {
+                g.ask = -1;
+                if (x.press) x.press();
+            }
         }
     }
     keep_visible();
@@ -393,9 +413,9 @@ void run(const bd::RawPad* p, bool focused) {
 
 }  // namespace
 
-void set_extra_row(const ExtraRow& row) {
+void add_extra_row(const ExtraRow& row) {
     std::lock_guard lk(g_lock);
-    g_extra = row;
+    if (g_extra_count < kExtraMax) g_extra[g_extra_count++] = row;
 }
 
 void open(Mode mode) {
@@ -407,7 +427,7 @@ void open(Mode mode) {
     g.top = 0;
     g.win_idx = -1;
     g.capture = 0;
-    g.reset_ask = false;
+    g.ask = -1;
     g_edges = Edges{};
     g_edges.was.ok = g_edges.was.back = g_edges.was.menu = true;   // the press that opened it is not a menu press
     keep_visible();
@@ -420,7 +440,7 @@ bool is_open() {
 
 bool poll(const bd::RawPad* pad, bool focused) {
     static bool menu_was = false;
-    const bool menu_now = bd::key_down(bd::menu_key(), focused);
+    const bool menu_now = bd::key_down(bd::menu_key(), focused) || pad_combo(pad);
     const bool menu_edge = menu_now && !menu_was;
     menu_was = menu_now;
     std::unique_lock lk(g_lock);
@@ -584,11 +604,19 @@ void draw(ui::Canvas& c) {
             text(c, c_name, y, "Open PC Settings", 22 * k, ts, 0);
             if (s.capture == 3) text(c, c_k2, y, "Press a key", 15 * k, kSelected, 1);
             else key_icon(c, c_k2, y, 32 * k, bd::key_name(bd::menu_key()));
-        } else if (row == kExtraRow) {   // (PC feature) the launcher's own row
-            text(c, c_name, y, g_extra.name, 22 * k, ts, 0);
-            text(c, x1 - 50 * k, y, g_extra.value(), 17 * k, selr ? kSelected : kGold, 2);   // (its notes run long)
+            // (the controller's fixed Select + Start, pad_combo)
+            const float pih = 28 * k;
+            pad_icon(c, c_pad - 26 * k, y, pih, bd::kPadView);
+            text(c, c_pad, y, "+", 18 * k, kDim, 1);
+            pad_icon(c, c_pad + 26 * k, y, pih, bd::kPadMenu);
+        } else if (extra_row(row)) {   // (PC feature) the program's own rows
+            const ExtraRow& x = g_extra[row - kExtraRow];
+            const bool asking = x.ask && s.ask == row;
+            text(c, c_name, y, asking ? x.ask : x.name, 22 * k, ts, 0);
+            const char* v = asking ? x.ask_note : x.value ? x.value() : nullptr;
+            if (v) text(c, x1 - 50 * k, y, v, 17 * k, selr ? kSelected : kGold, 2);   // (its notes run long)
         } else if (row == kResetRow) {
-            text(c, c_name, y, s.reset_ask ? "Reset to defaults? Press again" : "Reset to defaults", 22 * k, ts, 0);
+            text(c, c_name, y, s.ask == kResetRow ? "Reset to defaults? Press again" : "Reset to defaults", 22 * k, ts, 0);
         } else {
             text(c, c_name, y, "Close", 22 * k, ts, 0);
         }

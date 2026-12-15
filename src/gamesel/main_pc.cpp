@@ -491,7 +491,7 @@ int main(int, char**) {
 
     // (PC feature) Add to Steam, a row of the PC Settings screen (gamesel/steam_shortcut.h); no Steam here: no row
     if (gowc::gamesel::steam::init([](const char* p, std::vector<uint8_t>& out) { return read_file(p, out); }))
-        gowc::platform::pc_menu::set_extra_row({"Add to Steam", gowc::gamesel::steam::value, gowc::gamesel::steam::press});
+        gowc::platform::pc_menu::add_extra_row({"Add to Steam", gowc::gamesel::steam::value, gowc::gamesel::steam::press});
 
     cellPadInit(4);
     Display disp;

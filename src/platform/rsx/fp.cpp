@@ -106,6 +106,14 @@ struct Gen {
         std::string c = src(in, 0, off);
         std::string T = "tex" + std::to_string(t), S = "smp" + std::to_string(t), ts = "tex_scale[" + std::to_string(t) + "]";
         std::string coord = dim == 1 ? "(c_.x * " + ts + ".x)" : dim == 2 ? "(c_.xy * " + ts + ".xy)" : dim == 3 ? "(c_.xyz * " + ts + ".xyz)" : "c_.xyz";
+        // (PC, issue #75) a texture with the RSX convolution filter (min CONVOLUTION_MIN / mag CONVOLUTION_MAG: the
+        // quincunx AA resolve, sampling the 2x-wide multisampled scene twice, QUINCUNX and QUINCUNX_ALT) is read at
+        // the pixel's own place. The games give the ALT lookup coordinates one 720p row up, for the hardware's
+        // kernel to gather around the pixel; read as a plain texture that was a second copy of the picture a row
+        // higher, half strength: Kratos and every edge "ghosted" (more the lower the resolution). The port's
+        // multisampled scene keeps both samples of a pixel side by side on the same row, so the pixel's own place
+        // is the right resolve (the two samples averaged).
+        if (dim == 2 && ((key.conv_mask >> t) & 1)) coord = "(i.pos.xy / surf.xy * " + ts + ".xy)";
         std::string pre = "float4 c_ = " + c + ";";
         if (op == F_TXP || op == F_TXPBEM) pre += dim == 4 ? "" : " c_.xyz /= c_.w;";
         std::string fetch;
