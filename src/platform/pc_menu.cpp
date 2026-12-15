@@ -170,6 +170,7 @@ struct State {
     Clock::time_point capture_start;   // (when a binding capture began)
     bool reset_ask = false;
     int guard = 0;            // after closing: frames the game still sees an idle pad (until all is let go)
+    Clock::time_point guard_since{};  // (fix: the guard times out - a key that always reports down must not idle the pad forever)
     int win_idx = -1;         // (k20) the window size picked on the Window size row since the screen opened
 };
 std::mutex g_lock;
@@ -263,6 +264,7 @@ void close_menu() {
     g.capture = 0;
     g.reset_ask = false;
     g.guard = 1;
+    g.guard_since = Clock::now();
 }
 
 // a key bound by the capture: the generic Shift / Ctrl / Alt codes are left for their left / right ones
@@ -425,9 +427,11 @@ bool poll(const bd::RawPad* pad, bool focused) {
     menu_was = menu_now;
     std::unique_lock lk(g_lock);
     if (!g.open) {
-        if (g.guard) {   // just closed: idle until everything is let go
-            if (any_key_down(focused) || any_pad_down(pad)) return true;
-            g.guard = 0;
+        if (g.guard) {   // just closed: idle until everything is let go (at most 1 s: a key that always
+                         // reports down - stuck async state, a virtual device - must not wedge this forever)
+            if (Clock::now() - g.guard_since > std::chrono::seconds(1)) g.guard = 0;
+            else if (any_key_down(focused) || any_pad_down(pad)) return true;
+            else g.guard = 0;
         }
         if (!menu_edge) return false;
         lk.unlock();
