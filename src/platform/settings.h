@@ -38,6 +38,9 @@ enum Key {
     kCustomButtons,   // the Custom preset's buttons: 3 bits an action (pc_camera.h kRemap order), the button it is on
     kCustomFlags,     // the Custom preset's extras: bits 0-1 the right stick (0 roll, 1 camera, 2 Southpaw), 2 Rage on R3,
                       // 3 Circle goes back, 4 Start pauses, 7 set up (copied from the preset it was entered from)
+    // (PC feature) how hard the motors run while Vibration is on (sdk/pad.cpp cellPadSetActDirect): 0 Light, 1 Original
+    // (the games' own levels), 2 Strong, 3 Max (default). In the file by name: VibrationStrength=Light|Original|Strong|Max
+    kVibrationStrength,
     kKeyCount
 };
 

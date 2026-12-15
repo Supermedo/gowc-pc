@@ -23,6 +23,7 @@
 // find the player's game copy like this launcher: platform/game_copy.h), then the launcher exits.
 // (PC feature) Square changes the game copy: the copy dialogs, then the launcher starts again with the new one.
 // (PC feature) Select installs a newer release when there is one (gamesel/updater.h).
+// (PC feature) PC Settings has one more row here, Add to Steam (gamesel/steam_shortcut.h).
 #include <windows.h>
 #include <mmsystem.h>
 
@@ -34,6 +35,7 @@
 #include <vector>
 
 #include "gamesel/settings_item.h"
+#include "gamesel/steam_shortcut.h"
 #include "gamesel/updater.h"
 #include "gowc/arena.h"
 #include "platform/game_copy.h"
@@ -486,6 +488,10 @@ int main(int, char**) {
         items_pc[i] = items[i];
         erase_hint(items_pc[i]);
     }
+
+    // (PC feature) Add to Steam, a row of the PC Settings screen (gamesel/steam_shortcut.h); no Steam here: no row
+    if (gowc::gamesel::steam::init([](const char* p, std::vector<uint8_t>& out) { return read_file(p, out); }))
+        gowc::platform::pc_menu::set_extra_row({"Add to Steam", gowc::gamesel::steam::value, gowc::gamesel::steam::press});
 
     cellPadInit(4);
     Display disp;

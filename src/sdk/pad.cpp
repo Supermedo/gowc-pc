@@ -503,6 +503,21 @@ s32 cellPadGetData(u32 port, CellPadData* data) {
     return 0;
 }
 
+// (PC feature) the motors at the Vibration strength setting. Both games' hits are one large-motor pulse of 200 for
+// 0.1-0.2 s and the small motor stays off (measured, GOWC_RUMBLELOG): strong on a DualShock 3, faint on XInput pads and
+// the DualSense. Light 0.6x; Original as the game asks; Strong 1.5x (a hit at full) with the right motor at half the
+// left's; Max 2x with the right motor at the left's level. The small motor's on / off stays full, except Light.
+static void vibration_levels(u8 game_large, bool game_small, u8& large, u8& small) {
+    namespace st = gowc::platform::settings;
+    static constexpr struct { u16 large, right; } kLevels[4] = {{154, 0}, {256, 0}, {384, 128}, {512, 256}};   // /256
+    const int s = st::get(st::kVibrationStrength);
+    const auto& l = kLevels[s < 0 ? 0 : s > 3 ? 3 : s];
+    const u32 big = u32(game_large) * l.large / 256, right = u32(game_large) * l.right / 256;
+    large = u8(big > 255 ? 255 : big);
+    small = u8(right > 255 ? 255 : right);
+    if (game_small) small = l.large < 256 ? u8(255 * l.large / 256) : 255;
+}
+
 // @sdk cellPadSetActDirect
 // The motors go to the first XInput pad and the PlayStation controller (ps_pad.h): the small motor (on / off) to the
 // right motor, the large one to the left. (issue #25) Sent when they change (the games ask every frame).
@@ -511,10 +526,8 @@ s32 cellPadSetActDirect(u32 port, CellPadActParam* param) {
     if (!param || port >= g_max_connect) return s32(CELL_PAD_ERROR_INVALID_PARAMETER);
     if (port == 0) {
         u8 large = 0, small = 0;
-        if (gowc::platform::settings::get(gowc::platform::settings::kVibration)) {   // PC setting (Options > Vibration)
-            large = u8(param->motor[1]);
-            small = param->motor[0] ? 0xff : 0;
-        }
+        if (gowc::platform::settings::get(gowc::platform::settings::kVibration))   // PC setting (Options > Vibration)
+            vibration_levels(u8(param->motor[1]), param->motor[0] != 0, large, small);
         static u32 last = ~0u;
         static ULONGLONG last_t = 0;
         const u32 now = u32(large) << 8 | small;
@@ -523,7 +536,7 @@ s32 cellPadSetActDirect(u32 port, CellPadActParam* param) {
         if (now != last || t - last_t > 1000) {
             XINPUT_VIBRATION v{};
             v.wLeftMotorSpeed = WORD(large * 257);
-            v.wRightMotorSpeed = small ? 0xffff : 0;
+            v.wRightMotorSpeed = WORD(small * 257);
             XInputSetState(0, &v);
             platform::ps_pad::rumble(large, small);
             platform::sdl_pad::rumble(large, small);

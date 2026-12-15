@@ -27,4 +27,14 @@ bool is_open();
 // (the overlay, RSX thread) draw the screen when open
 void draw(ui::Canvas& c);
 
+// (PC feature) a row only the launcher adds to PC Settings (gamesel: Add to Steam), above Reset to defaults: its name,
+// the text after it (read on the overlay's thread every frame: a string that stays) and what Enter does (the pad's
+// thread). Set before the screen is first opened.
+struct ExtraRow {
+    const char* name = nullptr;
+    const char* (*value)() = nullptr;
+    void (*press)() = nullptr;
+};
+void set_extra_row(const ExtraRow& row);
+
 }  // namespace gowc::platform::pc_menu

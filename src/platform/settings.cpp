@@ -47,16 +47,19 @@ constexpr Def kDefs[kKeyCount] = {
     {"ControlPreset", 0, 0, 4},
     {"CustomButtons", 0x1ac688, 0, 0x1fffff},   // (each action on its own button: 0 1 2 3 4 5 6)
     {"CustomFlags", 0, 0, 0xff},
+    {"VibrationStrength", 3, 0, 3},   // (PC feature) Max: the games' hits are short pulses, only felt on today's pads at Max
 };
 
 // values written by name
 const char* const kUpscalerNames[] = {"Off", "DLSS", "FSR"};
 const char* const kUpscaleModeNames[] = {"Native", "Quality", "Balanced", "Performance", "UltraPerformance"};
 const char* const kControlPresetNames[] = {"Classic", "ClassicPlus", "Modern", "Southpaw", "Custom"};
+const char* const kVibrationStrengthNames[] = {"Light", "Original", "Strong", "Max"};
 int value_count(Key k, const char* const** names) {
     if (k == kUpscaler) { *names = kUpscalerNames; return 3; }
     if (k == kUpscaleMode) { *names = kUpscaleModeNames; return 5; }
     if (k == kControlPreset) { *names = kControlPresetNames; return 5; }
+    if (k == kVibrationStrength) { *names = kVibrationStrengthNames; return 4; }
     return 0;
 }
 // a value as written: a name (any case; DLAA / NativeAA also stand for Native) or a number

@@ -9,6 +9,7 @@ static inline short GetAsyncKeyState(int) { return 0; }
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -25,6 +26,7 @@ namespace {
 namespace bd = gowc::platform::bindings;
 namespace st = gowc::platform::settings;
 namespace ups = gowc::rsx::ups;
+using Clock = std::chrono::steady_clock;
 
 // the list: 0 the icon set, 1..3 the upscaler (PC: DLSS / FSR), 4..5 the camera (PC feature: pc_camera.h; the right
 // stick's layout and photo mode are on the games' own Controller Display screen), 6..15 the display and game
@@ -34,13 +36,15 @@ constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kFovRow
               kDispRow = 6, kWinRow = 7, kResRow = 8, kVsyncRow = 9, kFpsRow = 10, kMaxFpsRow = 11, kAaRow = 12,
               kTexRow = 13, kVibRow = 14, kAudioRow = 15,
               kFirstAction = 16, kKeyRow = kFirstAction + bd::kActionCount,
-              kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kRows = kCloseRow + 1;
+              kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kExtraRow = kCloseRow + 1, kRows = kExtraRow + 1;
 constexpr int kVisible = 11;   // list lines shown at once
 using Mode = pc_menu::Mode;
 constexpr Mode kModeSettings = pc_menu::kSettings, kModeBindings = pc_menu::kBindings;
 
 // (PC) the upscaler rows offer only what this PC can use; they apply at once (settings.ini Upscaler,
 // UpscaleMode, Sharpness)
+ExtraRow g_extra;   // (PC feature) the launcher's own row (pc_menu.h set_extra_row); none in the games
+
 int ups_shown() { const int u = st::get(st::kUpscaler); return ups::available(u) ? u : 0; }
 void ups_step(int row, int dir) {
     if (row == kUpsRow) {
@@ -121,7 +125,12 @@ void game_step(int row, int dir, int& win_idx) {
     case kMaxFpsRow: st::set(st::kMaxFps, kMaxFpsSteps[(max_fps_index() + dir + kMaxFpsCount) % kMaxFpsCount]); break;
     case kAaRow: toggle(st::kAntiAliasing); break;
     case kTexRow: st::set(st::kTextureFilter, (st::get(st::kTextureFilter) + dir + 3) % 3); break;
-    case kVibRow: toggle(st::kVibration); break;
+    case kVibRow: {   // (PC feature) one row: Off, then the strengths (Vibration on)
+        const int cur = st::get(st::kVibration) ? 1 + st::get(st::kVibrationStrength) : 0, next = (cur + dir + 5) % 5;
+        st::set(st::kVibration, next ? 1 : 0);
+        if (next) st::set(st::kVibrationStrength, next - 1);
+        break;
+    }
     case kAudioRow: toggle(st::kBackgroundAudio); break;
     default: break;
     }
@@ -137,6 +146,7 @@ std::vector<int> rows_of(int mode) {
         for (int i : {kDispRow, kWinRow, kResRow, kUpsRow, kUpsModeRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
                       kMaxFpsRow, kFovRow, kDistRow, kVibRow, kAudioRow})
             r.push_back(i);
+        if (g_extra.press) r.push_back(kExtraRow);
     } else {
         r.push_back(kIconRow);
         for (int i = kFirstAction; i <= kKeyRow; ++i) r.push_back(i);
@@ -157,7 +167,7 @@ struct State {
     int sel = kFirstAction, col = 0, top = 0;
     int capture = 0;          // 0 none, 1 a key for (sel, col), 2 a controller input for sel, 3 the controls key
     bool armed = false;       // capture: everything was let go since it started
-    int capture_frames = 0;
+    Clock::time_point capture_start;   // (when a binding capture began)
     bool reset_ask = false;
     int guard = 0;            // after closing: frames the game still sees an idle pad (until all is let go)
     int win_idx = -1;         // (k20) the window size picked on the Window size row since the screen opened
@@ -204,20 +214,29 @@ Nav read_nav(const bd::RawPad* p, bool focused) {
     return n;
 }
 
-// edges, with repeat for up / down / left / right while held
+// edges, with repeat for up / down / left / right while held. (issue #72) The repeat goes by real time, not by reads:
+// the menu is read once a frame, so counted reads repeated 3x faster at 180 FPS than at 60 (and fast even there)
+constexpr auto kRepeatDelay = std::chrono::milliseconds(400);   // held this long before the first repeat
+constexpr auto kRepeatEvery = std::chrono::milliseconds(125);   // then a step this often
 struct Edges {
     Nav was{};
-    int held[4] = {};
+    bool held[4] = {};
+    Clock::time_point next[4];
     Nav step(const Nav& n) {
         Nav e{};
+        const Clock::time_point t = Clock::now();
         const bool now[4] = {n.up, n.down, n.left, n.right};
         bool* out[4] = {&e.up, &e.down, &e.left, &e.right};
         for (int i = 0; i < 4; ++i) {
-            if (now[i]) {
-                ++held[i];
-                *out[i] = held[i] == 1 || (held[i] > 18 && held[i] % 5 == 0);
-            } else {
-                held[i] = 0;
+            if (!now[i]) {
+                held[i] = false;
+            } else if (!held[i]) {   // the press: one step at once
+                held[i] = true;
+                *out[i] = true;
+                next[i] = t + kRepeatDelay;
+            } else if (t >= next[i]) {
+                *out[i] = true;
+                next[i] = t + kRepeatEvery;
             }
         }
         e.ok = n.ok && !was.ok;
@@ -258,7 +277,6 @@ int captured_key(bool focused) {
 void run(const bd::RawPad* p, bool focused) {
     const Nav raw = read_nav(p, focused);
     if (g.capture) {
-        ++g.capture_frames;
         const bool anything = any_key_down(focused) || any_pad_down(p);
         if (!g.armed) {
             if (!anything) g.armed = true;
@@ -295,7 +313,7 @@ void run(const bd::RawPad* p, bool focused) {
                     break;
                 }
         }
-        if (g.capture_frames > 60 * 8) g.capture = 0;   // nothing pressed for 8 s: given up
+        if (Clock::now() - g.capture_start > std::chrono::seconds(8)) g.capture = 0;   // nothing pressed for 8 s: given up
         g_edges.was = raw;                              // the press that bound is not also a menu press
         return;
     }
@@ -337,11 +355,11 @@ void run(const bd::RawPad* p, bool focused) {
         } else if (action_row) {
             g.capture = g.col < 2 ? 1 : 2;
             g.armed = false;
-            g.capture_frames = 0;
+            g.capture_start = Clock::now();
         } else if (g.sel == kKeyRow) {
             g.capture = 3;
             g.armed = false;
-            g.capture_frames = 0;
+            g.capture_start = Clock::now();
         } else if (g.sel == kResetRow) {
             if (g.reset_ask) {
                 if (g.mode == kModeBindings) {
@@ -352,7 +370,7 @@ void run(const bd::RawPad* p, bool focused) {
                     // (k20) every other row of the screen too, the window size and fullscreen last
                     for (st::Key key : {st::kUpscaler, st::kUpscaleMode, st::kSharpness, st::kRenderHeight,
                                         st::kRenderScale, st::kVSync, st::kUnlockedFps, st::kMaxFps,
-                                        st::kAntiAliasing, st::kTextureFilter, st::kVibration, st::kBackgroundAudio,
+                                        st::kAntiAliasing, st::kTextureFilter, st::kVibration, st::kVibrationStrength, st::kBackgroundAudio,
                                         st::kFullscreen})
                         st::set(key, st::default_value(key));
                     window::set_window_size(uint32_t(st::default_value(st::kWindowWidth)),
@@ -366,12 +384,19 @@ void run(const bd::RawPad* p, bool focused) {
         } else if (g.sel == kCloseRow) {
             close_menu();
             return;
+        } else if (g.sel == kExtraRow) {
+            g_extra.press();
         }
     }
     keep_visible();
 }
 
 }  // namespace
+
+void set_extra_row(const ExtraRow& row) {
+    std::lock_guard lk(g_lock);
+    g_extra = row;
+}
 
 void open(Mode mode) {
     std::lock_guard lk(g_lock);
@@ -507,7 +532,11 @@ void draw(ui::Canvas& c) {
             }
             case kAaRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kAntiAliasing) ? "FXAA" : "Game's own"); break;
             case kTexRow: std::snprintf(v, sizeof v, "<  %s  >", kTex[std::clamp(st::get(st::kTextureFilter), 0, 2)]); break;
-            case kVibRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kVibration) ? "On" : "Off"); break;
+            case kVibRow: {
+                static const char* const kVib[4] = {"Light", "Original", "Strong", "Max"};
+                std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kVibration) ? kVib[std::clamp(st::get(st::kVibrationStrength), 0, 3)] : "Off");
+                break;
+            }
             default: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kBackgroundAudio) ? "On" : "Muted"); break;
             }
             text(c, c_k2 + 60 * k, y, v, 22 * k, dim ? kDim : selr ? kSelected : kGold, 1);
@@ -555,6 +584,9 @@ void draw(ui::Canvas& c) {
             text(c, c_name, y, "Open PC Settings", 22 * k, ts, 0);
             if (s.capture == 3) text(c, c_k2, y, "Press a key", 15 * k, kSelected, 1);
             else key_icon(c, c_k2, y, 32 * k, bd::key_name(bd::menu_key()));
+        } else if (row == kExtraRow) {   // (PC feature) the launcher's own row
+            text(c, c_name, y, g_extra.name, 22 * k, ts, 0);
+            text(c, x1 - 50 * k, y, g_extra.value(), 17 * k, selr ? kSelected : kGold, 2);   // (its notes run long)
         } else if (row == kResetRow) {
             text(c, c_name, y, s.reset_ask ? "Reset to defaults? Press again" : "Reset to defaults", 22 * k, ts, 0);
         } else {
