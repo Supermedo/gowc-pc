@@ -82,7 +82,7 @@ void bmi_free(void* p);                           // 0x8d724
 void* bmi_alloc();                                // 0x8d754
 void bmi_destruct(Bmi* b);                        // 0x8d7c4 / 0x8ddc0
 void bmi_delete(Bmi* b);                          // 0x8dd00
-u32 bmi_hurt(f32 amount, Bmi* b);                 // 0x8db28 (vtable slot 8)
+u32 bmi_hurt(Bmi* b, f32 amount);                 // 0x8db28 (vtable slot 8; PC: the object first, as every slot-8 caller passes it)
 void bmi_construct(Bmi* b, engine::Obj* owner, vfs::TemplateInstance* t, u8* brain);   // 0x8e224 / 0x8e648
 void bmi_pieces_update(Bmi* b);                   // 0x8df4c
 void bmi_think(Bmi* b);                           // 0x8eee0

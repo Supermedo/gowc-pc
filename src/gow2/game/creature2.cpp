@@ -28,7 +28,15 @@
 #include "gow1/engine/frame_registry.h"
 #include "gow1/engine/c13_part.h"
 #include "gow1/render/view.h"
+#ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long, unsigned long, void**, unsigned long*);   // (b186 test aid)
+#else
+#include <execinfo.h>
+static inline unsigned short RtlCaptureStackBackTrace(unsigned long, unsigned long max_n, void** bt, unsigned long*) {
+    int n = ::backtrace(bt, int(max_n));
+    return n > 0 ? static_cast<unsigned short>(n) : 0;
+}
+#endif
 namespace gowc::rope {
 struct SkinnedRope;
 void rope_anchor_remove(SkinnedRope* r, s32 n);   // 0x1312dc (gow2/game/rope2.cpp)
@@ -300,6 +308,9 @@ const VFn k_creature_vt2[] = {
 static_assert(sizeof k_actor_vt2 == 38 * sizeof(VFn) && sizeof k_phys_actor_vt2 == sizeof k_actor_vt2 &&
               sizeof k_creature_vt2 == sizeof k_actor_vt2);
 }  // namespace
+
+// PC harness (no PS3 counterpart): identifies Creature objects in the actor handle table (g_00577518)
+bool is_creature_vt2(u32 vt) { return vt == addr_of(k_creature_vt2); }
 
 // @gow2 00061ffc  the actor's state words: vectors +0xe0 / +0xf0 zero, scales 1, -1 markers
 void actor_fields_clear2(u8* a) {

@@ -13,6 +13,22 @@
 #include "gow1/mem/heap.h"
 #include "gow2/game/c4_handle2.h"
 #include "gow2/game/level_system2.h"
+#include "gow2/harness/harness_gow2.h"
+#include "platform/harness/harness.h"
+
+namespace gowc::harness {
+// PC harness (no PS3 counterpart): runtime variable form of GOWC_MOVIE_SKIP
+Var g_var_movie_skip("movie_skip", "GOWC_MOVIE_SKIP", "allow skipping any movie");
+}  // namespace gowc::harness
+
+namespace {
+const bool g_var_movie_skip_env = [] {
+    // PC harness (no PS3 counterpart): match old GOWC_MOVIE_SKIP predicate (first char == '1').
+    if (const char* s = std::getenv("GOWC_MOVIE_SKIP"); s && *s)
+        gowc::harness::g_var_movie_skip.set(s[0] == '1' ? 1 : 0);
+    return true;
+}();
+}  // namespace
 
 extern "C" {
 // GOW2 globals (not named yet)
@@ -191,10 +207,9 @@ void script_requests_run2() {
             if (u8(media::movie_reading()) != 0) g_005751ac = u32(g_005751ac) + 1;
         } else if (stage == 2) {
             if (v[0x2c] != 0) {   // waiting
-                // (PC test option GOWC_MOVIE_SKIP=1: every movie may be skipped, as if seen before; off by default)
-                static const bool test_skip = std::getenv("GOWC_MOVIE_SKIP") && std::getenv("GOWC_MOVIE_SKIP")[0] == '1';
+                // (PC test option GOWC_MOVIE_SKIP=1 / harness var movie_skip: every movie may be skipped, as if seen before; off by default)
                 const bool skippable = u32(g_005752c4) != 0 || u32(g_0057678c) != 0 || script_movie_seen2(name, 1) != 0 ||
-                                       test_skip;
+                                       bool(gowc::harness::g_var_movie_skip);
                 media::movie_set_skippable(skippable ? 1 : 0);
                 media::movie_play(0);
                 if (u32 player = g_00577968; player != 0) {

@@ -3103,7 +3103,7 @@ s32 start_stream_voices(Stream* s) {
             voice._50 = nullptr;
             voice.tone = nullptr;
             voice.flags = 1;
-            voice.base_pitch = pitch_scale;
+            voice.base_pitch() = pitch_scale;
             voice.priority = 0x7f;
             voice.state = kVoiceStream;
             voice.vol_group = h->vol_group;

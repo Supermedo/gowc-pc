@@ -44,7 +44,15 @@ extern gowc::be<gowc::s32> g_00577de8;   // the game flow's state (GOW1 0x53b080
 extern gowc::be<gowc::u32> g_007eec74[];   // the instances' child-list slots by class
 }
 
+#ifdef _WIN32
 extern "C" __declspec(dllimport) unsigned short __stdcall RtlCaptureStackBackTrace(unsigned long, unsigned long, void**, unsigned long*);
+#else
+#include <execinfo.h>
+static inline unsigned short RtlCaptureStackBackTrace(unsigned long, unsigned long max_n, void** bt, unsigned long*) {
+    int n = ::backtrace(bt, int(max_n));
+    return n > 0 ? static_cast<unsigned short>(n) : 0;
+}
+#endif
 
 namespace gowc::engine {
 void anim_player_seek_clip2(u8* player, u32 idx, f32 t);     // 0x20f140 (anim_clip_evals2.cpp)

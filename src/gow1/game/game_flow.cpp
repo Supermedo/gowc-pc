@@ -11,6 +11,7 @@
 #include "gow1/vfs/tweak_template.h"
 #include "gow1/game/game_object.h"
 #include "gow1/game/player.h"
+#include "platform/pc_camera.h"
 #include "gow1/platform/media.h"
 #include "gow1/sound/sound_init.h"
 #include "gow1/engine/c13_part.h"
@@ -27,6 +28,7 @@
 #include "gow1/mem/heap.h"
 #include "sdk/libc.h"
 #include "gow1/platform/trophy.h"
+#include "gow1/harness/harness_gow1.h"
 
 extern "C" {
 extern gowc::be<gowc::f32> g_00505718;                    // the death fade's length
@@ -80,6 +82,7 @@ void game_flow_new_game_frame(); // state 4 (0xa51b0)
 void game_flow_level_in_frame(); // state 9 (0xa577c)
 void game_flow_level_wait_frame();   // state 10 (0xa4f64)
 void game_flow_playing();        // state 11 (0xa3954)
+void pc_photo_camera_frame();    // PC feature: hero_camera.cpp
 void game_flow_death_frame();    // state 14 (0xa5478)
 void game_flow_saved_game_frame();   // state 8 (0xa50d0)
 }
@@ -342,6 +345,9 @@ void game_flow_shell_frame() {
 // @gow1 000a5318 @gow1 000a5474  the game flow to its start (state 1): the front end's interface, back to the shell, the start
 // level "Athn01A", the flow's words cleared, the pages and prompts reset, the music faded out
 void game_flow_start() {
+    // PC harness (no PS3 counterpart): drop any pending level_load or warp/glide when returning to the shell.
+    harness::gow1_level_load_clear();
+    harness::gow1_clear_pending_motion();
     game_set_interface(1);
     level_back_to_shell();
     std::memcpy(g_00505720, "Athn01A", 8);
@@ -631,6 +637,8 @@ static u32 game_flow_new_game_wait() {
 // control lock on; with `menu` the front end's interface, else the "none" interface (1) and the game's
 // pause flag 0x6d09f4 cleared
 void game_flow_level_start(s32 arg, u32 menu) {
+    // PC harness (no PS3 counterpart): drop any queued hero_warp / hero_glide when a level entry begins.
+    harness::gow1_clear_pending_motion();
     controls_lock_set(1, 0);
     if (menu != 0) {
         game_set_interface(1);
@@ -681,8 +689,13 @@ void game_flow_level_in_frame() {
             // atret01c by its WarpFrmRet06C entry point) is entered as the slot swap 0x290fc does it: the
             // hero put at the level's entry point (kind 2; GOWC_START_FROM=<level> picks the one whose "from"
             // parameter names it; also used when the level has a start point) with that point's camera volume (its parameter at +0xb0).
-            if (std::getenv("GOWC_START_LEVEL") && (std::getenv("GOWC_START_FROM") || !start_point_find(lv))) {
-                const char* from = std::getenv("GOWC_START_FROM");
+            // PC harness (no PS3 counterpart): apply the same entry-point / missing-start-point guard for level_load;
+            // an explicit level_load `from` takes precedence over GOWC_START_FROM.
+            const bool custom_start = std::getenv("GOWC_START_LEVEL") != nullptr || harness::gow1_level_load_active();
+            const char* custom_from = harness::gow1_level_load_from();
+            if (!custom_from) custom_from = std::getenv("GOWC_START_FROM");
+            if (custom_start && (custom_from || !start_point_find(lv))) {
+                const char* from = custom_from;
                 LevelScriptObj* entry = nullptr;
                 ListHead& list = g_script_entity_lists.list_539518;
                 for (ListHead* n = list.next.get(); n != &list && !entry; n = n->next.get()) {
@@ -704,17 +717,21 @@ void game_flow_level_in_frame() {
                     ScriptEntity* pe = script_entity_of(g_script_entity_lists.player.get());
                     pe->flags = u32(pe->flags) & ~u32(kEntityFrozen);
                     player_place_at(entry, ptr<const char>(u32(reinterpret_cast<ScriptParam*>(entry + 1)[1].value)));
+                    harness::gow1_level_load_clear();
                     word(0x90) = 0;
                     return;
                 }
             }
-            if (std::getenv("GOWC_START_LEVEL") && !start_point_find(lv)) {
+            if (custom_start && !start_point_find(lv)) {
                 lv = nullptr;
                 std::fprintf(stderr, "start: no start point in %s, %s\n", g_00505720,
                              start_point_find(nullptr) ? "taking the first loaded one" : "none loaded");
             }
             if (lv || start_point_find(nullptr)) player_to_start(lv);
         }
+        // PC harness (no PS3 counterpart): clear unconditionally before word(0x90) = 0 so a load-game
+        // path (word(0xc4) != 0) cannot leak the level_load flag into a later normal level entry.
+        harness::gow1_level_load_clear();
         word(0x90) = 0;
         return;
     }
@@ -833,8 +850,9 @@ extern "C" unsigned char g_00505040[];   // the level name the game waits for (l
 namespace gowc::game {
 namespace { const char* g_00505040_name() { return reinterpret_cast<const char*>(g_00505040); } }
 void game_flow_frame() {
-    {   // port debug aid: GOWC_FLOWLOG=n prints the flow state, its waits and the level slots every n-th frame
-        static const u32 every = [] { const char* e = std::getenv("GOWC_FLOWLOG"); return e ? u32(std::atoi(e)) : 0u; }();
+    {   // port debug aid: GOWC_FLOWLOG=n / harness var "flow_log" prints the flow state every n-th frame
+        const int flow_ev = harness::g_var_flow_log.get();
+        const u32 every = flow_ev > 0 ? u32(flow_ev) : 0u;
         static u32 n = 0;
         if (every && (n++ % every) == 0) {
             const LevelSystem& l = g_level_system;
@@ -857,6 +875,9 @@ void game_flow_frame() {
         if (disc_removed_frame() != 0) return;
     }
     const u32 state = u32(flow_state());
+    // PC feature: in play or a menu over it (pause 12, the menus over the game 13): the controller presets' Start / Select
+    // swap applies there (platform/pc_camera.h)
+    platform::pc_camera::note_flow(state >= 11 && state <= 13);
     if (state > 18) return;
     if (void (*f)() = kStateFrame[state]) f();
 }
@@ -942,6 +963,9 @@ void checkpoint_restart();   // game_start.cpp (0xb6aec)
 // @gow1 000a52a8  continue from the checkpoint: the pages, prompts and in-game prompts reset, the music
 // stopped, the flow's +0xc4 cleared, the checkpoint queued, the level start with the front end's interface
 void game_flow_continue() {
+    // PC harness (no PS3 counterpart): drop any pending level_load or warp/glide when continuing from a checkpoint.
+    harness::gow1_level_load_clear();
+    harness::gow1_clear_pending_motion();
     page_stack_reset();
     prompts_reset();
     game_prompt_drop(g_game_statics.game.get(), 0);
@@ -1118,6 +1142,14 @@ u32 game_prompt_take_request() {
 // (flow +0x70) and the system taking the pads. Otherwise a queued prompt request is taken, else the newest
 // queued prompt shown.
 void game_flow_playing() {
+    // PC feature (no PS3 counterpart): photo mode (platform/pc_camera.h) holds the world as the pause menu does,
+    // without the menu, and flies the camera
+    if (platform::pc_camera::photo_active()) {
+        game_set_pause(1);
+        pc_photo_camera_frame();
+        return;
+    }
+    platform::pc_camera::note_play_frame();
     game_set_pause(0);
     if (u32(render::g_video._4c) == 0) render::g_video._4c = 1;
     player_stats_timers_tick(u32(s64(f32(g_0052b750) * 1000.0f)));

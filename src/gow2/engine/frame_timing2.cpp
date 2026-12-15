@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #include "gow1/core/ps2clock.h"
+#include "platform/harness/harness.h"
 #include "platform/settings.h"
 
 extern "C" {
@@ -46,6 +47,7 @@ u32 clock_ticks2() {
 }  // namespace
 
 void pc_frame_step(f32 step);   // src/engine/engine/pc_options.cpp (PC: the Flash movies' clock when unlocked)
+f32 pc_even_frames(f32 frames, f32 percent, f32 least);   // pc_options.cpp (PC: the step kept with the clock)
 
 // @gow2 002b6c44  GOW1 frame_timing_update 0x1c23d0
 void frame_timing_update2() {
@@ -59,11 +61,18 @@ void frame_timing_update2() {
     const u32 flags = fr.flags;
     const s32 rate = 60 / s32(fr.divisor);
     f32 frames = f32(rate);
-    // (PC test aid GOWC_FIXED_STEP=1: every frame takes the nominal step, as a PS3 frame that is on time, so a pad
-    // script replays the same way; the frame's wall-clock length is otherwise what stretches the step. Off by default)
-    static const bool fixed = std::getenv("GOWC_FIXED_STEP") && std::getenv("GOWC_FIXED_STEP")[0] == '1';
+    // (PC test aid GOWC_FIXED_STEP=1 / PC harness "fixed_step": every frame takes the nominal step, as a PS3 frame
+    // that is on time, so a pad script or stepped run replays the same way; the frame's wall-clock length is
+    // otherwise what stretches the step. Off by default)
+    const bool fixed = gowc::harness::fixed_step();
     if ((flags & 1) == 0 || (flags & 2) != 0 || fixed) {
         fr.flags = flags & ~2u;
+        // (PC harness: a fixed step at a lower shown frame rate ("fps_limit") steps the frames each shown frame
+        // stands for, as the adaptive step below does for a steadily late frame, so the game keeps its speed)
+        if (fixed && (flags & 1) != 0 && (flags & 2) == 0) {
+            const f32 f = f32(gowc::harness::fixed_step_frames());
+            if (!(f < frames)) frames = f;
+        }
     } else {
         // the frame's length against a 60 Hz frame (96.1 units per percent), clamped to 1..4
         const f32 percent = f32(u32(tm.delta)) / 96.1f;
@@ -71,6 +80,7 @@ void frame_timing_update2() {
         if (percent > 100.0f) f = percent < 400.0f ? percent / 100.0f : 4.0f;
         else f = 100.0f / 100.0f;
         if (!(f < frames)) frames = f;
+        frames = pc_even_frames(frames, percent, f32(rate));   // PC (issue #26): pc_options.cpp
     }
     // PC: with an unlocked frame rate every frame steps by its real length (1/600 .. 4/60 s), so the game keeps its
     // speed above 60 FPS (GOW1 frame_timing_update)

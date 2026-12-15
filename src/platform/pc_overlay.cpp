@@ -10,8 +10,10 @@
 #include <mutex>
 
 #include "platform/input_bindings.h"
+#include "platform/pc_camera.h"
 #include "platform/pc_menu.h"
 #include "platform/pc_ui.h"
+#include "platform/settings.h"
 
 namespace gowc::platform::overlay {
 namespace {
@@ -50,11 +52,61 @@ void take_shown() {
     std::memcpy(g_draw, g_shown, sizeof(Icon) * size_t(g_nshown));
 }
 
+
+// (issue #59) the frame rate counter (settings ShowFPS, F3): the flips of the last half second, as segment digits
+// (solid quads: nothing to bake, nothing drawn on the CPU) on a dark box at the picture's top left. Called once a
+// flip (icon_quads), so it counts the frames shown.
+int fps_quads(int h, Quad* out, int max) {
+    using clock = std::chrono::steady_clock;
+    static clock::time_point t0 = clock::now();
+    static int frames = 0, shown = 0;
+    ++frames;
+    const double ms = std::chrono::duration<double, std::milli>(clock::now() - t0).count();
+    if (ms >= 500.0) {
+        shown = int(std::lround(frames * 1000.0 / ms));
+        frames = 0;
+        t0 = clock::now();
+    }
+    if (!settings::get(settings::kShowFps) || max <= 0) return 0;
+    char digits[8];
+    const int nd = std::snprintf(digits, sizeof digits, "%d", std::clamp(shown, 0, 9999));
+    // a digit dh high, dh / 2 wide, segments dh / 8 thick; a gap of dh / 4
+    const float dh = std::max(12.0f, std::round(float(h) * 0.028f)), dw = std::round(dh * 0.5f), t = std::max(2.0f, std::round(dh / 8.0f));
+    const float gap = std::round(dh * 0.25f), pad = std::round(dh * 0.35f);
+    const float x0 = std::round(dh * 0.5f), y0 = std::round(dh * 0.5f);
+    int n = 0;
+    auto box = [&](float ax, float ay, float bx, float by, float r, float g, float b, float a) {
+        if (n >= max) return;
+        Quad& q = out[n++];
+        q = Quad{};
+        q.x0 = ax, q.y0 = ay, q.x1 = bx, q.y1 = by;
+        q.r = r, q.g = g, q.b = b, q.a = a;
+        q.solid = true;
+    };
+    box(x0 - pad, y0 - pad, x0 + nd * dw + (nd - 1) * gap + pad, y0 + dh + pad, 0.0f, 0.0f, 0.0f, 0.6f);
+    // segments a b c d e f g as bits 0..6
+    static const unsigned char kSeg[10] = {0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f};
+    for (int k = 0; k < nd; ++k) {
+        const unsigned m = kSeg[digits[k] - '0'];
+        const float x = x0 + k * (dw + gap), y = y0, mid = y + std::round((dh - t) * 0.5f);
+        const float r = 1.0f, g = 0.92f, b = 0.55f, a = 1.0f;
+        if (m & 0x01) box(x, y, x + dw, y + t, r, g, b, a);                        // a
+        if (m & 0x02) box(x + dw - t, y, x + dw, mid + t, r, g, b, a);             // b
+        if (m & 0x04) box(x + dw - t, mid, x + dw, y + dh, r, g, b, a);            // c
+        if (m & 0x08) box(x, y + dh - t, x + dw, y + dh, r, g, b, a);              // d
+        if (m & 0x10) box(x, mid, x + t, y + dh, r, g, b, a);                      // e
+        if (m & 0x20) box(x, y, x + t, mid + t, r, g, b, a);                       // f
+        if (m & 0x40) box(x, mid, x + dw, mid + t, r, g, b, a);                    // g
+    }
+    return n;
+}
 }  // namespace
 
 void add_icon(int action, float x0, float y0, float x1, float y1, float alpha, bool solid, float r, float g, float b) {
     if (alpha <= 0.004f || x1 <= x0 || y1 <= y0) return;
     if (x1 < 0 || y1 < 0 || x0 > 1 || y0 > 1) return;
+    // PC feature: a controller preset makes Circle the menus' Back (platform/pc_camera.h): the Back hints show it
+    if (action == bindings::kTriangle && pc_camera::back_is_circle()) action = bindings::kCircle;
     std::lock_guard lk(g_lock);
     if (g_nbuilding >= kMax) return;
     Icon& i = g_building[g_nbuilding++];
@@ -127,7 +179,7 @@ void frame_done() {
     // (test aid GOWC_PCMENU_AT=<frame>: the controls screen opens at that shown frame, for scripted shots)
     static const long open_at = [] { const char* e = std::getenv("GOWC_PCMENU_AT"); return e ? std::atol(e) : -1L; }();
     static long frames = 0;
-    if (open_at >= 0 && frames++ == open_at) pc_menu::open();
+    if (open_at >= 0 && frames++ == open_at) pc_menu::open(pc_menu::kSettings);
 }
 
 static_assert(kAtlasPage == ui::atlas::kPage && kAtlasPages == ui::atlas::kMaxPages);
@@ -137,7 +189,8 @@ int icon_quads(int w, int h, Quad* out, int max) {
     take_shown();
     g_stat_icons = g_ndraw;
     g_stat_maxpx = 0;
-    if (pc_menu::is_open() || g_icons_cpu) return 0;   // (the controls screen covers the game and its icons)
+    if (pc_camera::hud_hidden()) return 0;             // (photo mode: no HUD, no prompts, no frame counter)
+    if (pc_menu::is_open() || g_icons_cpu) return fps_quads(h, out, max);   // (the controls screen covers the game and its icons)
     const int set = bindings::icon_set();
     int n = 0;
     for (int k = 0; k < g_ndraw; ++k) {
@@ -213,6 +266,7 @@ int icon_quads(int w, int h, Quad* out, int max) {
             q.y0 = by0;
             q.x1 = bx1;
             q.y1 = by1;
+            q.r = q.g = q.b = 0.0f;
             q.a = i.alpha;
             q.solid = true;
         }
@@ -240,18 +294,41 @@ int icon_quads(int w, int h, Quad* out, int max) {
         q.page = s.page;
         q.solid = false;
     }
-    return n;
+    return n + fps_quads(h, out + n, max - n);
 }
 
-bool compose(uint32_t* px, int w, int h, int stride) {
+static void draw_all(ui::Canvas& c, bool menu, bool texts, bool photo);
+
+int compose(uint32_t* px, int w, int h, int stride, bool redraw) {
     const bool menu = pc_menu::is_open();
+    const bool photo = !menu && pc_camera::overlay_wanted();   // (PC feature: photo mode's help)
     bool texts = false;
     for (int k = 0; k < g_ndraw && !texts; ++k) texts = g_draw[k].action == -100 || g_icons_cpu;
-    if (!texts && !menu) return false;
+    if (pc_camera::hud_hidden()) texts = false;   // (PC feature: photo mode hides the prompts)
+    static uint64_t last_sig = 0;
+    static bool have_last = false;
+    if (!texts && !menu && !photo) {
+        have_last = false;
+        return 0;
+    }
+    // (issue #28) a first pass draws nothing and only sums up what would be drawn: the same as the last frame's
+    // picture, it is not drawn (nor uploaded) again
+    uint64_t sig = 0x6a09e667f3bcc908ull ^ (uint64_t(uint32_t(w)) << 32 | uint32_t(h));
+    ui::Canvas probe{nullptr, w, h, stride, &sig};
+    draw_all(probe, menu, texts, photo);
+    if (have_last && !redraw && sig == last_sig) return 2;
     ui::Canvas c{px, w, h, stride};
+    draw_all(c, menu, texts, photo);
+    last_sig = sig;
+    have_last = true;
+    return 1;
+}
+
+static void draw_all(ui::Canvas& c, bool menu, bool texts, bool photo) {
+    const int w = c.w, h = c.h;
     ui::clear(c);
     const int set = bindings::icon_set();
-    if (!menu)
+    if (!menu && texts)
         for (int k = 0; k < g_ndraw; ++k) {
             const Icon& i = g_draw[k];
             if (i.action == -100) {
@@ -327,7 +404,7 @@ bool compose(uint32_t* px, int w, int h, int stride) {
             ui::action_icon(c, cx, cy, ih, i.action, set, i.alpha, compact, i.tint);
         }
     if (menu) pc_menu::draw(c);
-    return true;
+    if (photo) pc_camera::draw(c);
 }
 
 // (test aid) GOWC_FRAMETIME=<file>: one line per shown frame, "<frame> <ms since the last> <overlay ms>

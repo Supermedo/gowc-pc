@@ -1,0 +1,52 @@
+{
+  // Attach to a running GOW1 instance and inspect player-state memory via COFF symbol resolution.
+  // g_0053aaa4 is GOW1's player state struct; +0x5c is a big-endian float field, +0x7d is u8.
+  "name": "memory peek gow1 symbol",
+  "description": "Attach to gow1, peek g_0053aaa4 by COFF symbol name, and verify mem_read.",
+  "game": "gow1",
+  "defaults": {
+    "timeout_ms": 15000
+  },
+  "steps": [
+    {
+      "cmd": "info",
+      "expect": {
+        "game": "gow1",
+        "exe": { "contains": "gow1" }
+      }
+    },
+    {
+      "peek": {
+        "addr": "g_0053aaa4+0x5c",
+        "type": "f32",
+        "count": 1,
+        "endian": "big"
+      },
+      "expect": {
+        "values": { "len": 1 }
+      },
+      "save": { "player_f32": "values[0]" }
+    },
+    {
+      "peek": {
+        "addr": "g_0053aaa4+0x7d",
+        "type": "u8",
+        "count": 1
+      },
+      "expect": {
+        "values": { "len": 1 },
+        "values[0]": { ">=": 0, "<=": 255 }
+      }
+    },
+    {
+      "mem": {
+        "addr": "g_0053aaa4",
+        "len": 16
+      },
+      "expect": {
+        "hex": { "len": 32, "matches": "^[0-9a-fA-F]{32}$" }
+      },
+      "save": { "player_header_hex": "hex" }
+    }
+  ]
+}

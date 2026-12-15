@@ -2,6 +2,7 @@
 // Each object is a vtable pointer. Slot 0 (0x1d7f1c) builds a payload; slot 1 (0x1d7230) allocates one.
 // boot/data_static_init.cpp stores them (c30_factory.h) into g_006d16c8 +0x3c..+0x70.
 // Eleven factories share the 0xa4-byte object (swap the header twice, swap +0x84..+0xe0, construct).
+#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <cstdlib>
@@ -138,7 +139,7 @@ void trail_def_build(u8* o, const u8* src, s32 n) {
         const be<f32>* a = curve->segments.get()[seg].m;
         f32 v[4];
         for (int c = 0; c < 4; ++c)
-            v[c] = std::fmaf(t, f32(a[8 + c]), std::fmaf(t3, f32(a[c]), t2 * f32(a[4 + c]))) + f32(a[12 + c]);
+            v[c] = std::fma(t, f32(a[8 + c]), std::fma(t3, f32(a[c]), t2 * f32(a[4 + c]))) + f32(a[12 + c]);
         const f32 inv = 1.0f / v[3];
         auto* out = reinterpret_cast<be<f32>*>(static_cast<u8*>(pts) + u32(i) * 16);
         out[3] = (v[3] * inv) * 16.0f;

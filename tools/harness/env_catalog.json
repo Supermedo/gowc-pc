@@ -1,0 +1,3400 @@
+[
+  {
+    "name": "GOWC_ACTLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "substring of instance definition name",
+    "description": "Logs to stderr ([act]) each time an instance whose definition name contains the given substring is activated, along with its address, state word, and a 12-frame native stack backtrace.",
+    "where": [
+      "src/gow2/engine/instance_level2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_DEACTLOG",
+      "GOWC_PLACELOG"
+    ]
+  },
+  {
+    "name": "GOWC_ARROWLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "1 (or non-zero) | drop",
+    "description": "Logs to stderr ([arrow]) each level's odbArrow pool reservation and every arrow record allocation/free with live and free counts. Setting a value starting with 'd' (e.g. drop) also forces arrow pool allocations to return null.",
+    "where": [
+      "src/gow2/game/level_system.cpp",
+      "src/gow2/game/pools_b173.cpp"
+    ],
+    "read": "once",
+    "related": [],
+    "notes": "Value 'drop' (any string starting with 'd') exercises the empty-pool path in arrow_emitter_fire2. Cached once in pools_b173.cpp and wad_dyna_prefill; level_wad_prefill re-reads live."
+  },
+  {
+    "name": "GOWC_AUDIOLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "audio",
+    "value": "any (presence switches it on)",
+    "description": "Logs to gowc.log ([audio]) roughly once per second (every 188 blocks) with running port count, channel count, mixed/raw peak, clipping, stale block count, and limiter activity.",
+    "where": [
+      "src/sdk/audio.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_WAVDUMP",
+      "GOWC_MUTE",
+      "GOWC_AUDIO_DENORMALS"
+    ]
+  },
+  {
+    "name": "GOWC_AUDIO_DENORMALS",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "audio",
+    "value": "1",
+    "description": "Leaves x86 SSE FTZ/DAZ denormal flushing disabled on the SCREAM synth mixing thread (by default the port flushes denormals to zero like the PS3 SPU to avoid slow reverb/filter tails).",
+    "where": [
+      "src/gow1/scream/next_synth.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_AUDIOLOG",
+      "GOWC_TICKLOG"
+    ],
+    "notes": "Compiled into gow2 as well via src/gow2/shared_files.txt."
+  },
+  {
+    "name": "GOWC_AUTOQTE",
+    "games": [
+      "gow1"
+    ],
+    "category": "cheat",
+    "value": "any (presence switches it on)",
+    "description": "Automatically feeds winning inputs for GOW1 QTEs: RepeatPress mashes every 10 frames, TimedPress answers 6 frames after the prompt (including stick sequences), and stick shake-out (such as Medusa's stone) gets full shake every frame.",
+    "where": [
+      "src/gow1/harness/harness_gow1.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_GOD",
+      "GOWC_HITLOG"
+    ],
+    "notes": "Initializes the GOW1 harness runtime variable 'auto_qte' (toggleable live via var_set; consumed by timed_press.cpp and player_frame.cpp). Also a run-time variable: `var_set auto_qte` changes it while the game runs (gow1); the environment variable only gives its first value. As a variable, an empty value or 0 means off (it used to switch on by being present).",
+    "var": "auto_qte",
+    "var_games": [
+      "gow1"
+    ]
+  },
+  {
+    "name": "GOWC_BPLOG",
+    "games": [
+      "gow1"
+    ],
+    "category": "memory",
+    "value": "any (presence switches it on)",
+    "description": "Records the 8-frame native call stack, size, and frame number of every live allocation in the BP mspace heap so bp_watch_dump (triggered via GOWC_WARP 'bpdump') prints per-block allocation stacks to stderr.",
+    "where": [
+      "src/gow1/mem/heap_watch.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HEAPWATCH",
+      "GOWC_WARP"
+    ]
+  },
+  {
+    "name": "GOWC_BTNLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs PC button-prompt icon replacement diagnostics ([btn] and [k3] lines) to stderr when HUD button prompts are detected, replaced, or unrecognized.",
+    "where": [
+      "src/engine/engine/pc_button_icons.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_PROMPT_TEST",
+      "GOWC_ICON_MODE",
+      "GOWC_ICONS_CPU"
+    ]
+  },
+  {
+    "name": "GOWC_CALLLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([call]) each queued script event call (event id, three arguments, target instance, and reached flow triggers) whenever the call's event or arguments change.",
+    "where": [
+      "src/gow2/game/script_frame2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FIRELOG",
+      "GOWC_TRIGLOG",
+      "GOWC_MSGLOG"
+    ]
+  },
+  {
+    "name": "GOWC_CAMLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (gow1) | N frames (gow2)",
+    "description": "In GOW1, prints to stderr every 60 frames the hero camera state, active/last volumes, parameters, and Ares rail camera inputs (s81cam / s81ares). In GOW2, prints to stdout ([cam]) every N frames the follow camera position, forward vector, FOV, focus, definition, flags, blends, and fade values.",
+    "where": [
+      "src/gow1/game/camera_b.cpp",
+      "src/gow1/game/hero_camera.cpp",
+      "src/gow2/game/follow_cam2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_EYELOG",
+      "GOWC_CAMVOLLOG",
+      "GOWC_RAILLOG"
+    ],
+    "notes": "Marked TEMP in source (s81 in GOW1, b130 in GOW2). src/gow1/game/camera_b.cpp is also in src/gow2/shared_files.txt. In GOW2 a positive integer N is required (atoi == 0 disables it)."
+  },
+  {
+    "name": "GOWC_CAMVOLLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([camvol]) the camera volumes overlapping the hero's position (group, material id, definition name, and weight) whenever the set of volumes changes.",
+    "where": [
+      "src/gow2/game/follow_cam2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_EYELOG",
+      "GOWC_CAMLOG",
+      "GOWC_RAILLOG"
+    ]
+  },
+  {
+    "name": "GOWC_CAPTURE",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "capture",
+    "value": "frame:first:last[:step]",
+    "description": "Saves BMP screenshots of the bound render targets after every step-th draw from draw index first through last on the specified shown frame (frame 0 uses the GOWC_DRAWLOG frame).",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_CAPTURE_CLEAR",
+      "GOWC_DRAWLOG",
+      "GOWC_DRAWLOG_FILE",
+      "GOWC_SHOT"
+    ],
+    "notes": "Can also be armed dynamically via GOWC_DRAWLOG_FILE with 'k first last step'."
+  },
+  {
+    "name": "GOWC_CAPTURE_CLEAR",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "capture",
+    "value": "frame:draw",
+    "description": "Clears all currently bound color render targets to zero immediately before the specified draw index on the given shown frame, isolating what subsequent draws contribute.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_CAPTURE",
+      "GOWC_DRAWLOG"
+    ]
+  },
+  {
+    "name": "GOWC_CD_HOLD",
+    "games": [
+      "gow1"
+    ],
+    "category": "cheat",
+    "value": "any (presence switches it on)",
+    "description": "Freezes all four script countdown timers in GOW1 so timed sequences and HUD countdowns do not tick down.",
+    "where": [
+      "src/gow1/harness/harness_gow1.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_LVLLOG",
+      "GOWC_GOD"
+    ],
+    "notes": "Initializes the GOW1 harness runtime variable 'countdown_hold' (toggleable live via var_set; consumed by script_frame.cpp). Also a run-time variable: `var_set countdown_hold` changes it while the game runs (gow1); the environment variable only gives its first value. As a variable, an empty value or 0 means off (it used to switch on by being present).",
+    "var": "countdown_hold",
+    "var_games": [
+      "gow1"
+    ]
+  },
+  {
+    "name": "GOWC_CHOICELOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "hex move hash(es), any separator",
+    "description": "Logs to stderr ([choice], [shake], [hevent]) follow-up move evaluation whenever the current move or any candidate follow-up matches a listed 8-digit hex move hash, plus every move event on the hero's hit-volume set.",
+    "where": [
+      "src/gow2/game/hit_volume2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_MOVELOG",
+      "GOWC_MEVLOG",
+      "GOWC_MOVEEND",
+      "GOWC_MOVENAMES"
+    ],
+    "notes": "The hash list is cached once in choice_watch2; the presence check for hero events is re-read live."
+  },
+  {
+    "name": "GOWC_CLINGLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([cling]) the hero's two ledge-grab raycast segments, hit flags, hit points, and surface normal Y values during wall/ledge cling tests.",
+    "where": [
+      "src/gow2/game/creature_walltest2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_WALLLOG",
+      "GOWC_GRABLOG"
+    ]
+  },
+  {
+    "name": "GOWC_CPLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "1",
+    "description": "Logs to stderr (cplog:) the byte size of each checkpoint saved and each checkpoint read step.",
+    "where": [
+      "src/gow2/game/save_stream2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_CP_DUMP",
+      "GOWC_CP_LOAD",
+      "GOWC_NO_CHECKPOINT"
+    ]
+  },
+  {
+    "name": "GOWC_CP_DUMP",
+    "games": [
+      "gow2"
+    ],
+    "category": "files",
+    "value": "path to a directory",
+    "description": "Writes each checkpoint's 40 KB (0xa000-byte) save buffer to <dir>/cp_<zone>_<id>_<k>.bin on every checkpoint save and prints the written path to stderr (cpdump:).",
+    "where": [
+      "src/gow2/game/save_stream2.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_CP_LOAD",
+      "GOWC_CPLOG",
+      "GOWC_NO_CHECKPOINT"
+    ]
+  },
+  {
+    "name": "GOWC_CP_LOAD",
+    "games": [
+      "gow2"
+    ],
+    "category": "files",
+    "value": "path to a checkpoint .bin file",
+    "description": "Replaces the save buffer on the first checkpoint load (step 0) with the raw binary contents of the given file (up to 0xa000 bytes) and logs the byte count to stderr (cpload:).",
+    "where": [
+      "src/gow2/game/save_stream2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_CP_DUMP",
+      "GOWC_CPLOG"
+    ],
+    "notes": "Applied only once per process run, on the first step-0 checkpoint_load2 call."
+  },
+  {
+    "name": "GOWC_CRATEGOD",
+    "games": [
+      "gow1"
+    ],
+    "category": "cheat",
+    "value": "any (presence switches it on)",
+    "description": "Makes pushable objects whose definition name contains 'pushpull' ignore damage by dropping their hit (0x3fc/0x40f), health-gone (0x3f1), and used-up (0x40c) messages.",
+    "where": [
+      "src/gow1/engine/system_class.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_MSGLOG",
+      "GOWC_GOD"
+    ]
+  },
+  {
+    "name": "GOWC_CRLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([clr]) the first 40 clear-radius calls and first 40 actor push adjustments (radius, flags, distances, and resulting push coordinates).",
+    "where": [
+      "src/gow2/game/clear_radius2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_WALLLOG",
+      "GOWC_NEARLOG"
+    ]
+  },
+  {
+    "name": "GOWC_CRWATCH",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "hex instance address | definition name substring",
+    "description": "Logs to stderr (crwatch) every 60 updates the world position, node position, motion state, flags, and health of creatures matching the given hex instance address or definition name substring.",
+    "where": [
+      "src/gow2/game/creature_update2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NANWATCH",
+      "GOWC_NEARLOG",
+      "GOWC_FOELOG"
+    ]
+  },
+  {
+    "name": "GOWC_D3DDEBUG",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "render",
+    "value": "any (presence switches it on)",
+    "description": "Enables the Direct3D 12 debug validation layer (ID3D12Debug::EnableDebugLayer) before creating the D3D12 device.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_DRED"
+    ]
+  },
+  {
+    "name": "GOWC_DEACTLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "empty (all) | substring of definition name (with backtrace)",
+    "description": "Logs to stderr ([deact]) every deactivated instance with its address, definition name, and state word; when set to a non-empty substring, also prints a 12-frame native stack backtrace for matching instances.",
+    "where": [
+      "src/gow2/engine/instance_level2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_ACTLOG",
+      "GOWC_PLACELOG"
+    ]
+  },
+  {
+    "name": "GOWC_DEADLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([gone] and [dead]) when dead Enemy1/AI creatures are removed via message 0x405 and when dead-creature visual effects start and finish.",
+    "where": [
+      "src/gow2/game/enemy1_2.cpp",
+      "src/gow2/game/passive2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_ENDLOG",
+      "GOWC_PEGDIE",
+      "GOWC_FOELOG"
+    ]
+  },
+  {
+    "name": "GOWC_DISC",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "files",
+    "value": "path to PS3 disc folder or decrypted .iso",
+    "description": "Overrides the PS3 God of War Collection game copy location (folder containing PS3_GAME or decrypted .iso), taking precedence over gowc.ini and auto-detection.",
+    "where": [
+      "src/platform/game_copy.cpp"
+    ],
+    "read": "once",
+    "related": [],
+    "notes": "Read via GetEnvironmentVariableW at startup; also written with SetEnvironmentVariableW when the user changes copies in the launcher."
+  },
+  {
+    "name": "GOWC_DRAWLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "frame | auto[:draws[:after]]",
+    "description": "Logs detailed per-draw state (textures, fragment/vertex constants, depth/stencil/blend state, skipped draws) to gowc.log and takes a screenshot on the chosen shown frame. 'auto' picks the frame after the first frame past 'after' (default 1000) with at least 'draws' draws (default 300).",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_DRAWLOG_FILE",
+      "GOWC_CAPTURE",
+      "GOWC_VCDELTA",
+      "GOWC_TEXDUMP",
+      "GOWC_SHOT"
+    ]
+  },
+  {
+    "name": "GOWC_DRAWLOG_FILE",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "capture",
+    "value": "path to a command file",
+    "description": "Polls the given file every 30 flips; when its contents change to a positive integer 'k' (optionally 'k first last step'), schedules a draw log and screenshot k flips later (and arms render-target draw capture for draws first..last by step).",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_DRAWLOG",
+      "GOWC_CAPTURE",
+      "GOWC_SHOT_FILE"
+    ],
+    "notes": "The file path is cached once at first use, while the file's contents are polled live every 30 flips. Output goes to gowc.log and BMP files."
+  },
+  {
+    "name": "GOWC_DRED",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "render",
+    "value": "any (presence switches it on)",
+    "description": "Enables Direct3D 12 DRED auto-breadcrumbs before device creation (page-fault reporting is always enabled) to diagnose GPU device-removed crashes in gowc.log.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_D3DDEBUG"
+    ]
+  },
+  {
+    "name": "GOWC_DUMPFRAME",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "logging",
+    "value": "frame number (unsigned integer)",
+    "description": "Logs every RSX FIFO method (get address, method id, argument) to gowc.log ([fifo]) during the specified shown frame and the following frame.",
+    "where": [
+      "src/platform/rsx/fifo.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_SEMLOG",
+      "GOWC_DRAWLOG"
+    ]
+  },
+  {
+    "name": "GOWC_EN1LOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr (en1 at) every ~120 frames the definition name, world position, HP, motion states, move code, and tie handle of every Enemy1 creature ticking in its wait state.",
+    "where": [
+      "src/gow2/game/enemy1_2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FOELOG",
+      "GOWC_FOEHIT",
+      "GOWC_DEADLOG"
+    ]
+  },
+  {
+    "name": "GOWC_ENDLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([end]) each script instance that ends (definition name, instance/entity addresses, entity id, flags) and every script listener object that receives its end message.",
+    "where": [
+      "src/gow2/game/script_spawn2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_DEADLOG",
+      "GOWC_SPAWNLOG",
+      "GOWC_FIRELOG"
+    ]
+  },
+  {
+    "name": "GOWC_ENEMY_IDLE",
+    "games": [
+      "gow2"
+    ],
+    "category": "cheat",
+    "value": "any (presence switches it on)",
+    "description": "Skips enemy_ai_think_body2 so all Enemy1 enemies stand idle where they were placed.",
+    "where": [
+      "src/gow2/game/enemy1_2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FOE_HP",
+      "GOWC_GOD",
+      "GOWC_EN1LOG"
+    ],
+    "var": "enemy_idle",
+    "var_games": [
+      "gow2"
+    ],
+    "notes": "Also a run-time variable: `var_set enemy_idle` changes it while the game runs (gow2); the environment variable only gives its first value. As a variable, an empty value or 0 means off (it used to switch on by being present)."
+  },
+  {
+    "name": "GOWC_EVLOG",
+    "games": [
+      "gow1"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs GOW1 script lifecycle and event traffic to stderr: level enters (c4enter), SCR_Entities enter/run (screnter/scrrun), trigger fires and why blocked (firelog/s69why), script event calls (evlog), script animation clips (animclip), and script messages (s71msg).",
+    "where": [
+      "src/gow1/engine/level_sets.cpp",
+      "src/gow1/game/script_frame.cpp",
+      "src/gow1/game/script_handlers.cpp",
+      "src/gow1/game/script_level.cpp",
+      "src/gow1/game/script_triggers.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_LVLLOG",
+      "GOWC_MSGLOG",
+      "GOWC_VARLOG",
+      "GOWC_VARGET"
+    ],
+    "notes": "Includes TEMP s69 blocked-trigger details and TEMP s71 script message logging."
+  },
+  {
+    "name": "GOWC_EYEDUMP",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "When paired with GOWC_EYELOG, re-runs each changed camera-eye zone query with verbose point-query debugging enabled (g_ptdbg2 = 1) so candidate shapes and hulls are printed to stderr.",
+    "where": [
+      "src/gow2/engine/render_server.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_EYELOG",
+      "GOWC_CAMVOLLOG"
+    ]
+  },
+  {
+    "name": "GOWC_EYELOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr camera-eye level-zone changes ([eye]), camera resets from saved records ([camreset]), active camera definition switches ([camdef]), and cut-camera endings and subsequent blend frames ([cutlook]).",
+    "where": [
+      "src/gow2/engine/render_server.cpp",
+      "src/gow2/game/camera_object2.cpp",
+      "src/gow2/game/follow_cam2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_EYEDUMP",
+      "GOWC_CAMVOLLOG",
+      "GOWC_CAMLOG",
+      "GOWC_RAILLOG"
+    ],
+    "notes": "Cached in static at three call sites (render_server, camdef, cutlook frames) and re-read live at four other sites."
+  },
+  {
+    "name": "GOWC_FADELOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stdout ([fade]) every 600th frame every mesh drawn with alpha < 1.0, including its object, part/group/level/entry indices, alpha, depth, near/far distances, and bounding sphere.",
+    "where": [
+      "src/gow2/engine/model_draw2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NOVIEWCULL"
+    ]
+  },
+  {
+    "name": "GOWC_FIREBT",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "substring of trigger object name",
+    "description": "Logs to stderr ([firebt]) a 16-frame native stack backtrace whenever a script trigger whose name contains the given substring is fired.",
+    "where": [
+      "src/gow2/game/script_handlers2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FIRELOG",
+      "GOWC_FORCE_TRIGGER",
+      "GOWC_TRIGLOG"
+    ]
+  },
+  {
+    "name": "GOWC_FIRELOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "substring of script object name (or any for QTE logs)",
+    "description": "Logs to stderr trigger fires ([fire]), timer runs ([timer]), parts-act switches ([parts]), and animation-clip acts ([clip]) whose script object name contains the given substring, plus all GOW2 RepeatPress ([rpt]) and TimedPress ([tnf]) QTE events whenever set.",
+    "where": [
+      "src/gow2/game/repeat_press2.cpp",
+      "src/gow2/game/script_frame2.cpp",
+      "src/gow2/game/script_handlers2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FIREBT",
+      "GOWC_FORCE_TRIGGER",
+      "GOWC_TRIGLOG",
+      "GOWC_CALLLOG"
+    ],
+    "notes": "Substring matching is cached once at script_handlers2/script_frame2 sites; repeat_press2 re-reads presence live and logs regardless of the substring value."
+  },
+  {
+    "name": "GOWC_FIXED_STEP",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "timing",
+    "value": "1 (or non-zero integer; 0 off)",
+    "description": "Forces every game frame to advance by the nominal 1/60 s step regardless of real wall-clock elapsed time, so scripted, stepped, or recorded runs replay deterministically and smoothly at any host speed.",
+    "where": [
+      "src/platform/harness/harness.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FPS_FILE",
+      "GOWC_RECORD",
+      "GOWC_PADSCRIPT",
+      "GOWC_HARNESS"
+    ],
+    "notes": "Initializes the harness runtime variable 'fixed_step', which can also be toggled live via the harness var_set command. Read by src/gow1/engine/subsystems.cpp and src/gow2/engine/frame_timing2.cpp through harness::fixed_step(). Also a run-time variable: `var_set fixed_step` changes it while the game runs (gow1 and gow2); the environment variable only gives its first value.",
+    "var": "fixed_step",
+    "var_games": [
+      "gow1",
+      "gow2"
+    ]
+  },
+  {
+    "name": "GOWC_FLOWLOG",
+    "games": [
+      "gow1"
+    ],
+    "category": "logging",
+    "value": "N frames (positive integer)",
+    "description": "Logs to stderr every N frames the GOW1 game-flow state, wait level, level queue, slot names/flags, and script restart state (flowlog / flowlog-script), plus checkpoint/save load steps (loadlog).",
+    "where": [
+      "src/gow1/game/game_start.cpp",
+      "src/gow1/harness/harness_gow1.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_LVLLOG",
+      "GOWC_EVLOG"
+    ],
+    "notes": "Initializes the GOW1 harness runtime variable 'flow_log' (changeable live via var_set; consumed by game_flow.cpp). game_start.cpp re-reads presence live. Also a run-time variable: `var_set flow_log` changes it while the game runs (gow1); the environment variable only gives its first value.",
+    "var": "flow_log",
+    "var_games": [
+      "gow1"
+    ]
+  },
+  {
+    "name": "GOWC_FOEHIT",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([foehit]) the hero's hits on enemies (damage, base damage, HP, no-hit-move blocks) and how non-hero creatures process incoming hits.",
+    "where": [
+      "src/gow2/game/combat_contact2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HITLOG",
+      "GOWC_PLAYER_DMG",
+      "GOWC_FOELOG"
+    ]
+  },
+  {
+    "name": "GOWC_FOELOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr (en1 at) every ~120 frames the name, world position, HP, states, move code, and tie handle of every non-hero creature with a brain (including bosses that do not tick Enemy1's wait state).",
+    "where": [
+      "src/gow2/game/creature_update2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_EN1LOG",
+      "GOWC_NEARLOG",
+      "GOWC_CRWATCH",
+      "GOWC_DEADLOG"
+    ]
+  },
+  {
+    "name": "GOWC_FOE_HP",
+    "games": [
+      "gow2"
+    ],
+    "category": "cheat",
+    "value": "float (HP cap > 0)",
+    "description": "Caps every Enemy1 creature's health at the specified value each tick (direct write unless GOWC_FOE_HP_HURT is also set).",
+    "where": [
+      "src/gow2/game/enemy1_2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FOE_HP_HURT",
+      "GOWC_PLAYER_DMG",
+      "GOWC_ENEMY_IDLE"
+    ],
+    "var": "foe_hp",
+    "var_games": [
+      "gow2"
+    ],
+    "notes": "Also a run-time variable: `var_set foe_hp` changes it while the game runs (gow2); the environment variable only gives its first value."
+  },
+  {
+    "name": "GOWC_FOE_HP_HURT",
+    "games": [
+      "gow2"
+    ],
+    "category": "cheat",
+    "value": "any (presence switches it on)",
+    "description": "Modifies GOWC_FOE_HP so the health reduction is applied through the creature's damage virtual call (slot 10) rather than a direct write, causing crossed health marks and grab prompts to trigger normally.",
+    "where": [
+      "src/gow2/game/enemy1_2.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_FOE_HP",
+      "GOWC_MARKLOG"
+    ],
+    "var": "foe_hp_hurt",
+    "var_games": [
+      "gow2"
+    ],
+    "notes": "Also a run-time variable: `var_set foe_hp_hurt` changes it while the game runs (gow2); the environment variable only gives its first value. As a variable, an empty value or 0 means off (it used to switch on by being present)."
+  },
+  {
+    "name": "GOWC_FORCE_TRIGGER",
+    "games": [
+      "gow2"
+    ],
+    "category": "cheat",
+    "value": "exact trigger object name",
+    "description": "Forces the named GOW2 script trigger to be treated as enabled in trigger_blocked2 even when its enabled condition evaluates to false.",
+    "where": [
+      "src/gow2/game/script_handlers2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FIRELOG",
+      "GOWC_FIREBT",
+      "GOWC_WARP"
+    ]
+  },
+  {
+    "name": "GOWC_FPLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Dumps each newly translated RSX vertex and fragment program's raw microcode and generated HLSL to fpdump/vp_<hash>.txt and fpdump/fp_<hash>.txt, and logs fragment program summaries ([fp]) to gowc.log.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_FP_DEBUG",
+      "GOWC_FP_DEBUG_ONLY",
+      "GOWC_SKIP_FP",
+      "GOWC_FXCLOG"
+    ],
+    "notes": "The fpdump/ directory must exist in the working directory for files to be created. Already-cached programs are not re-dumped."
+  },
+  {
+    "name": "GOWC_FPS_CAP",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "timing",
+    "value": "0 | 1",
+    "description": "Overrides the default 60 FPS cap on HSYNC flips (0 disables the cap, 1 forces it on). By default the cap is on unless GOWC_PADSCRIPT, GOWC_PADFILE, or GOWC_HEADLESS is set.",
+    "where": [
+      "src/platform/rsx/fifo.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NO_VSYNC",
+      "GOWC_VSYNC_INTERVAL",
+      "GOWC_FPS_FILE",
+      "GOWC_HEADLESS"
+    ]
+  },
+  {
+    "name": "GOWC_FPS_FILE",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "timing",
+    "value": "path to a file containing '0' or '1'",
+    "description": "Polls the given file every 5 game frames and sets the UnlockedFps setting to 0 or 1 from its first character, logging changes (fpsfile: unlocked <0|1>) to gowc.log in GOW1 or stderr in GOW2.",
+    "where": [
+      "src/gow1/engine/subsystems.cpp",
+      "src/gow2/engine/frame_timing2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FIXED_STEP",
+      "GOWC_FPS_CAP",
+      "GOWC_STEP_JITTER"
+    ],
+    "notes": "The path is cached once; the file itself is re-read every 5 frames so a scripted run can switch between 60 FPS and unlocked mid-run."
+  },
+  {
+    "name": "GOWC_FPS_LIMIT",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "timing",
+    "value": "frames a second (0 off)",
+    "description": "Shows at most this many frames a second, on top of the port's own pacing; lifted while the game is loading (boot, level loads, area streaming, checkpoint reads). With GOWC_FIXED_STEP each frame then steps 60 / limit sixtieths of a second so the game keeps its speed.",
+    "where": [
+      "src/platform/rsx/fifo.cpp",
+      "src/platform/harness/harness.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_FIXED_STEP",
+      "GOWC_FPS_CAP",
+      "GOWC_HARNESS"
+    ],
+    "notes": "Initializes the harness runtime variable 'fps_limit' (var_set changes it live). The harness runner sets 30 for rendered runs (launch --fps N; 0 = the port's own 60 FPS) and leaves headless runs unlimited.",
+    "var": "fps_limit",
+    "var_games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ]
+  },
+  {
+    "name": "GOWC_FP_DEBUG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "1..9",
+    "description": "Replaces translated RSX fragment shader color output with a diagnostic view: 1 solid magenta, 2 frac(tc0.xy), 3 abs(tc1.xyz), 4 abs(tc5.xyz), 5 in_col0.xyz, 6 RGB only, 7 alpha as greyscale, 8 raw tex0 at tc0, 9 tex0 LOD/8 + frac(tc0).",
+    "where": [
+      "src/platform/rsx/fp.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_FP_DEBUG_ONLY",
+      "GOWC_FPLOG",
+      "GOWC_SKIP_FP"
+    ],
+    "notes": "Only affects shaders translated while set (not already-cached shaders). Modes 8 and 9 require shaders that bind tex0."
+  },
+  {
+    "name": "GOWC_FP_DEBUG_ONLY",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "16-char hex FP hash(es), any separator",
+    "description": "Restricts GOWC_FP_DEBUG shader output overrides to fragment programs whose 64-bit hash appears in this string.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FP_DEBUG",
+      "GOWC_FPLOG",
+      "GOWC_SKIP_FP"
+    ]
+  },
+  {
+    "name": "GOWC_FRAMETIME",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "timing",
+    "value": "path to output text file",
+    "description": "Writes one line per shown frame to the given file: '<frame> <dt_ms> <overlay_ms> <icon_count> <max_icon_px>', flushed every 30 frames.",
+    "where": [
+      "src/platform/pc_overlay.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_ICONS_CPU",
+      "GOWC_TICKLOG"
+    ]
+  },
+  {
+    "name": "GOWC_FXCLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs every FXC shader compilation ([fxc] name, HLSL length, ms) and every D3D12 PSO creation taking over 5 ms ([pso]) to gowc.log.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FXC_OPT",
+      "GOWC_SYNC_SHADERS",
+      "GOWC_FPLOG"
+    ]
+  },
+  {
+    "name": "GOWC_FXC_OPT",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "skip | 0 | 1 | 2 | 3",
+    "description": "Selects the D3DCompile (FXC) shader optimization flag: 'skip' for D3DCOMPILE_SKIP_OPTIMIZATION, or 0..3 for OPTIMIZATION_LEVEL0..3 (default 2).",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FXCLOG",
+      "GOWC_SYNC_SHADERS"
+    ]
+  },
+  {
+    "name": "GOWC_GOD",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "cheat",
+    "value": "any (presence switches it on)",
+    "description": "Keeps the hero's health topped up while alive: refills to max below 30 HP in GOW1, and refills to 100 HP below 50 HP in GOW2 (still allows instant-death falls/kill volumes once HP hits 0).",
+    "where": [
+      "src/gow1/harness/harness_gow1.cpp",
+      "src/gow2/game/player2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_MAGIC",
+      "GOWC_KILLHERO",
+      "GOWC_WARP",
+      "GOWC_PLAYER_DMG"
+    ],
+    "notes": "Initializes the harness runtime variable 'god' in both games (toggleable live via var_set). In GOW2, can also be toggled at runtime via GOWC_WARP commands 'god 1' / 'god 0'. Also a run-time variable: `var_set god` changes it while the game runs (gow1 and gow2); the environment variable only gives its first value. As a variable, an empty value or 0 means off (it used to switch on by being present).",
+    "var": "god",
+    "var_games": [
+      "gow1",
+      "gow2"
+    ]
+  },
+  {
+    "name": "GOWC_GRABLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "1 (or any) | 2 (adds grabfit side tests)",
+    "description": "Logs to stderr GOW2 object/box grabbing and carrying diagnostics: trygrab searches, segment blocks, hold state every 20th frame, tie-1 shoves, untie reasons, carried-box wall stops, HFSM/system21/player frame traces for 400 frames after a grab, and with '=2' every grabfit side test.",
+    "where": [
+      "src/gow2/engine/hfsm_level2.cpp",
+      "src/gow2/engine/post_office.cpp",
+      "src/gow2/game/creature_grab2.cpp",
+      "src/gow2/game/io_misc2.cpp",
+      "src/gow2/game/player2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_WALLLOG",
+      "GOWC_CLINGLOG",
+      "GOWC_IOLOG"
+    ],
+    "notes": "Most sites cache once in static; four sites in creature_grab2.cpp re-read live."
+  },
+  {
+    "name": "GOWC_GRAPLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([grap]) whenever the hero's targeted grapple-point marker switches to a different grapple point.",
+    "where": [
+      "src/gow2/game/player_steps2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_WARP",
+      "GOWC_ROPELOG"
+    ]
+  },
+  {
+    "name": "GOWC_GRPLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([grp]) script-group claim/reclaim, saved-entity respawn, and global script-group save/load counts and entities.",
+    "where": [
+      "src/gow2/game/records_save2.cpp",
+      "src/gow2/game/scr_entities2.cpp",
+      "src/gow2/game/script_spawn2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_LVLLOG",
+      "GOWC_KEEPLOG",
+      "GOWC_SPAWNLOG"
+    ],
+    "notes": "group_log2 caches once; the remaining 6 call sites re-read live."
+  },
+  {
+    "name": "GOWC_HARNESS",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "harness",
+    "value": "port number (1..65535; 1 = default 28771) | 0 (off)",
+    "description": "Starts the agent-harness TCP JSON-line control server on 127.0.0.1:<port> and writes gowc_harness.json beside the executable (removed on clean exit).",
+    "where": [
+      "src/platform/harness/harness.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HARNESS_PAUSED",
+      "GOWC_FIXED_STEP",
+      "GOWC_SCRIPT_ONLY"
+    ]
+  },
+  {
+    "name": "GOWC_HARNESS_PAUSED",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "harness",
+    "value": "1 (or non-zero; 0 off)",
+    "description": "When GOWC_HARNESS is enabled, parks the game thread at its very first pad tick so a tool or agent can attach and inspect or configure the game before anything runs.",
+    "where": [
+      "src/platform/harness/harness.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HARNESS",
+      "GOWC_FIXED_STEP"
+    ]
+  },
+  {
+    "name": "GOWC_CRASHDUMP",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "harness",
+    "value": "1 (non-zero; 0 off) | full (minidump with all memory)",
+    "description": "On a crash, writes gowc_crash.json (exception, faulting module+offset, access violation target, registers, thread, stack as module+offset, recent log lines and harness commands) and the minidump gowc_crash.dmp beside the executable, and logs '[crash] report written to ...'. Always on while the harness runs (GOWC_HARNESS); read it with `gowc-harness crash`.",
+    "where": [
+      "src/platform/crash_report.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HARNESS"
+    ],
+    "notes": "With the harness on, the process then ends itself with the exception code (no system crash dialog or debugger left hanging); with GOWC_CRASHDUMP alone the system's usual unhandled-exception handling follows."
+  },
+  {
+    "name": "GOWC_HEADLESS",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "render",
+    "value": "1 (or non-zero; 0 off)",
+    "description": "Runs without creating a window, selects the null RSX backend (no GPU/screenshots), opens no audio device (keeping audio timing via waveOut null pace), auto-accepts msgdialog prompts, and suppresses fatal-error MessageBox dialogs.",
+    "where": [
+      "src/platform/arena.cpp",
+      "src/platform/rsx/fifo.cpp",
+      "src/platform/window.cpp",
+      "src/sdk/audio.cpp",
+      "src/sdk/msgdialog.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NULL_GPU",
+      "GOWC_MUTE",
+      "GOWC_FPS_CAP",
+      "GOWC_NOACTIVATE"
+    ],
+    "notes": "Also disables the default 60 FPS HSYNC flip cap unless GOWC_FPS_CAP=1 is set. Note arena.cpp and audio.cpp test presence (!= nullptr), whereas window.cpp, fifo.cpp, and msgdialog.cpp also reject '0'."
+  },
+  {
+    "name": "GOWC_HEAPWATCH",
+    "games": [
+      "gow1"
+    ],
+    "category": "memory",
+    "value": "N frames (positive integer; <=0 or non-numeric defaults to 1)",
+    "description": "Walks every boundary-tag heap every N game frames checking block headers/footers, records allocation call stacks, tags texture data blocks, and installs a vectored exception handler for null calls; prints corruption/fault diagnostics to stderr (heapwatch:).",
+    "where": [
+      "src/gow1/mem/heap_watch.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_TEXDR",
+      "GOWC_BPLOG"
+    ]
+  },
+  {
+    "name": "GOWC_HEROLOG",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "logging",
+    "value": "N frames (gow1 defaults to 30 if non-numeric; gow2 requires N >= 1)",
+    "description": "Logs the hero's state, position, velocity, facing, health, and move every N frames to stderr (herolog, plus GOW1 herolog-pad every 30 frames), and logs the pad-script read clock (padlog read) every 1000 pad reads in all exes.",
+    "where": [
+      "src/gow1/harness/harness_gow1.cpp",
+      "src/gow2/game/player2.cpp",
+      "src/sdk/pad.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_PADSCRIPT",
+      "GOWC_WARP",
+      "GOWC_HITLOG"
+    ],
+    "notes": "Initializes the harness runtime variable 'hero_log' in GOW1 and 'herolog' in GOW2 (changeable live via var_set). In GOW2, GOWC_HEROLOG=0 disables the player lines while still enabling padlog in sdk/pad.cpp (which checks presence). Also a run-time variable: `var_set hero_log` changes it while the game runs (gow1 and gow2); the environment variable only gives its first value.",
+    "var": "hero_log",
+    "var_games": [
+      "gow1",
+      "gow2"
+    ]
+  },
+  {
+    "name": "GOWC_HFSMLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr every HFSM definition constructed (hfsmdef: name, id, behaviour type, flags, initial data words) and every IO_Misc behaviour start (io_misc: instance, hash, arg, template kind, goIO pointer).",
+    "where": [
+      "src/gow2/game/hfsm_types2.cpp",
+      "src/gow2/game/io_misc2.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_IOLOG",
+      "GOWC_SPAWNLOG"
+    ]
+  },
+  {
+    "name": "GOWC_HITLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "1 (or any) | 2 (gow1: log moves for every creature)",
+    "description": "Logs combat and damage events to stderr. In GOW1: contacts (hitlog), Kratos/Hydra (or with '=2', all) moves (s42move), combat file dumps (s70lnk), move events/scripts (s68evt/s70scr), AI init (s71ai), link/grab/Hydra/press diagnostics, and QTE prompts/results. In GOW2: hero damage taken and lethal backtraces ([hit]), hero HP drops ([hp]), lethal move-events, and kill-surface triggers.",
+    "where": [
+      "src/gow1/foe/combat_choose.cpp",
+      "src/gow1/foe/combat_events.cpp",
+      "src/gow1/foe/combat_hit.cpp",
+      "src/gow1/foe/combat_moves.cpp",
+      "src/gow1/foe/combat_spawn.cpp",
+      "src/gow1/foe/enemy_ai.cpp",
+      "src/gow1/foe/timed_press.cpp",
+      "src/gow1/game/combat_ctl.cpp",
+      "src/gow2/game/combat_contact2.cpp",
+      "src/gow2/game/creature2.cpp",
+      "src/gow2/game/creature_step2.cpp",
+      "src/gow2/game/creature_update2.cpp",
+      "src/gow2/game/move_events2.cpp",
+      "src/gow2/game/player2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FOEHIT",
+      "GOWC_PLAYER_DMG",
+      "GOWC_S71_KEY",
+      "GOWC_S77_TGT",
+      "GOWC_S79_HEADKEY"
+    ],
+    "notes": "Several GOW1 sites (s67/s68/s69/s70/s71/s77/s78/s79/s80) are marked TEMP in source. src/gow1/foe/combat_moves.cpp is also in src/gow2/shared_files.txt."
+  },
+  {
+    "name": "GOWC_ICONS_CPU",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "render",
+    "value": "1 (or non-zero; 0 off)",
+    "description": "Forces PC button-prompt icons to be rendered on the CPU overlay canvas instead of GPU atlas quads, for visual and frame-time comparisons.",
+    "where": [
+      "src/platform/pc_overlay.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FRAMETIME",
+      "GOWC_BTNLOG",
+      "GOWC_ICON_MODE"
+    ]
+  },
+  {
+    "name": "GOWC_ICON_MODE",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "input",
+    "value": "auto | xbox | keyboard | ps",
+    "description": "Overrides the saved button-icon display mode (auto, xbox, keyboard, or ps, case-insensitive) without modifying settings.ini.",
+    "where": [
+      "src/platform/input_bindings.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_BTNLOG",
+      "GOWC_PROMPT_TEST",
+      "GOWC_ICONS_CPU"
+    ]
+  },
+  {
+    "name": "GOWC_IODOT",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([iodot]) the crank/winding dot product, joint row, tied actor's planar velocity, and animation time for interactive objects (goIO).",
+    "where": [
+      "src/gow2/game/io_misc2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_IOLOG",
+      "GOWC_HFSMLOG"
+    ]
+  },
+  {
+    "name": "GOWC_IOLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([io]) interactive-object (goIO) progress percentage changes and winding-goal template stops whenever tied state or kept stop changes.",
+    "where": [
+      "src/gow2/game/io_misc2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_IODOT",
+      "GOWC_HFSMLOG",
+      "GOWC_GRABLOG"
+    ]
+  },
+  {
+    "name": "GOWC_KEEPLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "substring of script handler/trigger name",
+    "description": "Logs to stderr ([keep]) trigger enable/rearm checks, handler saves, and saved-delay messages (7/8) for script objects whose name contains the given substring.",
+    "where": [
+      "src/gow2/game/records_save2.cpp",
+      "src/gow2/game/script_handlers2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FIRELOG",
+      "GOWC_GRPLOG"
+    ]
+  },
+  {
+    "name": "GOWC_KILLHERO",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "cheat",
+    "value": "frame number (integer >= 0)",
+    "description": "Sets the hero's health to 0 once on the N-th brain frame (GOW1) or N-th in-play player frame (GOW2) and prints a killhero line to stderr, for testing death and checkpoint reload flows.",
+    "where": [
+      "src/gow1/game/player.cpp",
+      "src/gow2/game/player2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_GOD",
+      "GOWC_FLOWLOG",
+      "GOWC_CPLOG"
+    ]
+  },
+  {
+    "name": "GOWC_LIFTLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "N frames (positive integer)",
+    "description": "Logs to stderr (liftlog) every N-th TandF (door/lift) update with its holder, state, speed, base height, world coordinates, lift flag, and node address.",
+    "where": [
+      "src/gow2/game/io_tandf2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_IOLOG"
+    ]
+  },
+  {
+    "name": "GOWC_LISTENLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr (listeners level) whenever a level's active listener count changes during level_listeners_call.",
+    "where": [
+      "src/engine/engine/listeners.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_EVLOG",
+      "GOWC_MSGLOG"
+    ]
+  },
+  {
+    "name": "GOWC_LVLLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs level loading, queueing, and switching activity to stderr. In GOW1: queued level commands with Levels heap free bytes (lvlq), script level/countdown calls (lvlfn), and countdown status every 300 calls (s77cd). In GOW2: posted/executed level commands ([lvlq]), script level/zone/control-lock calls (lvlfn), level swaps, movie memory evictions ([movie]), and script-group level transitions with backtraces ([group]).",
+    "where": [
+      "src/gow1/game/level_queue.cpp",
+      "src/gow1/game/script_frame.cpp",
+      "src/gow1/game/script_internal3.cpp",
+      "src/gow2/game/level_queue2.cpp",
+      "src/gow2/game/level_warp2.cpp",
+      "src/gow2/game/script_entity_call2.cpp",
+      "src/gow2/game/script_internal3_2.cpp",
+      "src/gow2/game/script_spawn2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_LVLQBT",
+      "GOWC_FLOWLOG",
+      "GOWC_GRPLOG",
+      "GOWC_START_LEVEL"
+    ],
+    "notes": "GOW1 countdown logging (s77cd) is marked TEMP. Several sites cache once in static while others re-read live."
+  },
+  {
+    "name": "GOWC_LVLQBT",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "When paired with GOWC_LVLLOG, appends a 10-frame native stack backtrace ([lvlq] bt) to stderr for every level command posted in level_post2.",
+    "where": [
+      "src/gow2/game/level_queue2.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_LVLLOG"
+    ]
+  },
+  {
+    "name": "GOWC_MAGIC",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "cheat",
+    "value": "any (presence switches it on)",
+    "description": "Automatically refills Kratos's magic bar back to its current level cap whenever it drops below 50%.",
+    "where": [
+      "src/gow1/harness/harness_gow1.cpp",
+      "src/gow2/game/player2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_GOD",
+      "GOWC_WARP"
+    ],
+    "notes": "Initializes the harness runtime variable 'magic' in both games (toggleable live via var_set). Also a run-time variable: `var_set magic` changes it while the game runs (gow1 and gow2); the environment variable only gives its first value. As a variable, an empty value or 0 means off (it used to switch on by being present).",
+    "var": "magic",
+    "var_games": [
+      "gow1",
+      "gow2"
+    ]
+  },
+  {
+    "name": "GOWC_MAGICLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([magic]) every new button press seen by player_magic_select2 along with the current magic selection, owned bitmask, magic meter, hero flags, camera lock, and state.",
+    "where": [
+      "src/gow2/game/player2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HEROLOG",
+      "GOWC_PADMAP"
+    ]
+  },
+  {
+    "name": "GOWC_MARKLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([mark]) whenever an actor's overhead circle/minigame marker is turned on or turned off (with marker index, HP, shown flag, and caller return address).",
+    "where": [
+      "src/gow2/game/creature2.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_FOE_HP_HURT",
+      "GOWC_FOEHIT"
+    ]
+  },
+  {
+    "name": "GOWC_MEVLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "hex move hash",
+    "description": "Logs to stderr every frame of the specified move hash: tie handle/object/flags/clip length ([mevtie]), animation evaluator clock/rates ([mevclk]), and every fired move event ([mev]).",
+    "where": [
+      "src/gow2/game/move_events2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_MOVELOG",
+      "GOWC_MOVEEND",
+      "GOWC_CHOICELOG",
+      "GOWC_SCRLOG"
+    ]
+  },
+  {
+    "name": "GOWC_MOVEEND",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "hex move hash",
+    "description": "Logs to stderr ([moveend]) when a move with the specified 32-bit hex hash ends, showing its instance address and normalized animation clip progress (time / length).",
+    "where": [
+      "src/gow2/game/hit_volume2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_MOVEEND_BT",
+      "GOWC_MOVELOG",
+      "GOWC_MEVLOG",
+      "GOWC_CHOICELOG"
+    ]
+  },
+  {
+    "name": "GOWC_MOVEEND_BT",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "When paired with GOWC_MOVEEND, prints a 10-frame native stack backtrace ([moveend] bt) to stderr showing what ended the watched move.",
+    "where": [
+      "src/gow2/game/hit_volume2.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_MOVEEND"
+    ]
+  },
+  {
+    "name": "GOWC_MOVELOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "comma-separated move names (or any string)",
+    "description": "Logs to stderr ([move]) every move start (event 0x40b) and end (event 0x417) with its 32-bit hash, instance address, and matching name from the comma-separated list (or '?' if unlisted).",
+    "where": [
+      "src/gow2/game/script_frame2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_MOVENAMES",
+      "GOWC_MOVEEND",
+      "GOWC_MEVLOG",
+      "GOWC_CHOICELOG"
+    ]
+  },
+  {
+    "name": "GOWC_MOVENAMES",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([movedata]) on every move start the move's hash, address, first 32 header bytes, and any 'MOV_' strings found within +-0x400 bytes of its data block.",
+    "where": [
+      "src/gow2/game/hit_volume2.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_MOVELOG",
+      "GOWC_MEVLOG",
+      "GOWC_CHOICELOG"
+    ]
+  },
+  {
+    "name": "GOWC_MOVIETIME",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([movietime]) every 60 decoded movie pictures with movie FPS, real/clock/sound times, loop count, and average ms per picture broken down across 8 pipeline stages.",
+    "where": [
+      "src/gow2/platform/movie2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_VDECTIME",
+      "GOWC_MOVIE_SKIP"
+    ]
+  },
+  {
+    "name": "GOWC_MOVIE_SKIP",
+    "games": [
+      "gow2"
+    ],
+    "category": "start",
+    "value": "1",
+    "description": "Marks every GOW2 cutscene movie as skippable even on a first viewing, allowing scripts or users to skip movies immediately.",
+    "where": [
+      "src/gow2/game/script_entities2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_START_LEVEL",
+      "GOWC_NO_LOAD",
+      "GOWC_MOVIETIME"
+    ],
+    "var": "movie_skip",
+    "var_games": [
+      "gow2"
+    ],
+    "notes": "Also a run-time variable: `var_set movie_skip` changes it while the game runs (gow2); the environment variable only gives its first value."
+  },
+  {
+    "name": "GOWC_MSGLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs instance messages to stderr: in GOW1 (msglog), queued hit (0x3fc/0x40f/0x3f1), used-up (0x40c), and make-again (0x7c) messages with target definition names; in GOW2 ([msg]), every message posted by a script message object.",
+    "where": [
+      "src/gow1/engine/system_class.cpp",
+      "src/gow2/game/script_handlers2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_CRATEGOD",
+      "GOWC_EVLOG",
+      "GOWC_FIRELOG"
+    ],
+    "notes": "Cached once in GOW1; re-read live in GOW2."
+  },
+  {
+    "name": "GOWC_MUTE",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "audio",
+    "value": "1 (or non-zero; 0 off)",
+    "description": "Runs the audio mixer thread without opening a Windows audio output device (as in headless mode), keeping the game's audio clock running silently.",
+    "where": [
+      "src/sdk/audio.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HEADLESS",
+      "GOWC_AUDIOLOG",
+      "GOWC_WAVDUMP"
+    ]
+  },
+  {
+    "name": "GOWC_NANWATCH",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "1 (player only) | all (every creature)",
+    "description": "Watches creature update and move-step checkpoints for the first non-finite (NaN/Inf) position, velocity, or node coordinate, printing the offending checkpoint and values before/after to stderr (nanwatch:).",
+    "where": [
+      "src/gow2/game/creature_move2.cpp",
+      "src/gow2/game/creature_update2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_CRWATCH",
+      "GOWC_HEROLOG"
+    ]
+  },
+  {
+    "name": "GOWC_NEARLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "radius (float > 0)",
+    "description": "Logs to stderr ([near]) every 60 frames every creature within the given world-unit radius of the hero, showing its definition name, position, states, HP, active move, and body dimensions.",
+    "where": [
+      "src/gow2/game/creature_update2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_CRWATCH",
+      "GOWC_FOELOG",
+      "GOWC_WALLLOG"
+    ]
+  },
+  {
+    "name": "GOWC_NOACTIVATE",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "render",
+    "value": "1 (or non-zero; 0 off)",
+    "description": "Creates the game window with WS_EX_NOACTIVATE so scripted or automated runs do not steal keyboard focus from the user's active desktop window.",
+    "where": [
+      "src/platform/window.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_OTHER_MONITOR",
+      "GOWC_HEADLESS",
+      "GOWC_SCRIPT_ONLY"
+    ]
+  },
+  {
+    "name": "GOWC_NOVIEWCULL",
+    "games": [
+      "gow2"
+    ],
+    "category": "render",
+    "value": "any (presence switches it on)",
+    "description": "Disables view frustum culling tests in GOW2's model server and model part/tree drawing so every active model in the scene is submitted regardless of bounding-sphere visibility.",
+    "where": [
+      "src/gow2/engine/model_draw2.cpp",
+      "src/gow2/engine/model_server2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NO_CULL",
+      "GOWC_FADELOG"
+    ]
+  },
+  {
+    "name": "GOWC_NO_CHECKPOINT",
+    "games": [
+      "gow2"
+    ],
+    "category": "start",
+    "value": "1",
+    "description": "Skips the automatic checkpoint save when starting a new game or level in GOW2.",
+    "where": [
+      "src/gow2/game/game_flow2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_CPLOG",
+      "GOWC_CP_DUMP",
+      "GOWC_START_LEVEL"
+    ],
+    "var": "no_checkpoint",
+    "var_games": [
+      "gow2"
+    ],
+    "notes": "Also a run-time variable: `var_set no_checkpoint` changes it while the game runs (gow2); the environment variable only gives its first value."
+  },
+  {
+    "name": "GOWC_NO_CULL",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "any (presence switches it on)",
+    "description": "Forces D3D12_CULL_MODE_NONE on all RSX draws, disabling front/back face culling for geometry/winding diagnostics.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NO_DEPTH",
+      "GOWC_NOVIEWCULL"
+    ]
+  },
+  {
+    "name": "GOWC_NO_DEPTH",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "any (presence switches it on)",
+    "description": "Forces depth testing off (DepthEnable = FALSE) on all RSX draws in the D3D12 backend.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NO_CULL",
+      "GOWC_FP_DEBUG"
+    ]
+  },
+  {
+    "name": "GOWC_NO_IDXCACHE",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "any (presence switches it on)",
+    "description": "Disables the D3D12 backend's hashed index-buffer cache, forcing index data to be re-gathered and uploaded on every indexed draw.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_TEX_HASH"
+    ]
+  },
+  {
+    "name": "GOWC_NO_LOAD",
+    "games": [
+      "gow2"
+    ],
+    "category": "start",
+    "value": "any (presence switches it on)",
+    "description": "Converts a Load Game selection (choice 2) on GOW2's main menu into New Game (choice 1), keeping scripted boot sequences from accidentally entering the load flow when saves exist.",
+    "where": [
+      "src/gow2/game/game_flow2.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_START_LEVEL",
+      "GOWC_MOVIE_SKIP"
+    ],
+    "var": "no_load",
+    "var_games": [
+      "gow2"
+    ],
+    "notes": "Also a run-time variable: `var_set no_load` changes it while the game runs (gow2); the environment variable only gives its first value. As a variable, an empty value or 0 means off (it used to switch on by being present)."
+  },
+  {
+    "name": "GOWC_NO_UPDATE",
+    "games": [
+      "gamesel"
+    ],
+    "category": "other",
+    "value": "any non-empty string",
+    "description": "Disables the launcher's startup GitHub release update check, logging '[update] the update check is off' to gowc.log.",
+    "where": [
+      "src/gamesel/updater.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPDATE_URL"
+    ]
+  },
+  {
+    "name": "GOWC_NO_VSYNC",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "timing",
+    "value": "any (presence switches it on)",
+    "description": "Prevents RSX VSYNC flips in fifo.cpp from waiting for the next vertical blank.",
+    "where": [
+      "src/platform/rsx/fifo.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_VSYNC_INTERVAL",
+      "GOWC_FPS_CAP"
+    ]
+  },
+  {
+    "name": "GOWC_NULL_GPU",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "render",
+    "value": "any (presence switches it on)",
+    "description": "Uses the null RSX rendering backend instead of D3D12 (still allowing a window or audio unless GOWC_HEADLESS is also set).",
+    "where": [
+      "src/platform/rsx/fifo.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HEADLESS"
+    ]
+  },
+  {
+    "name": "GOWC_NULL_TEX",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "comma-separated 8-digit hex RSX addresses",
+    "description": "Binds a null (zero) texture SRV for any RSX texture whose 32-bit hex address appears in this string.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NULL_TEXFMT",
+      "GOWC_TEXDUMP",
+      "GOWC_DRAWLOG"
+    ]
+  },
+  {
+    "name": "GOWC_NULL_TEXFMT",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "hex RSX texture format byte",
+    "description": "Binds a null (zero) texture SRV for every RSX texture matching the given hex format code.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NULL_TEX",
+      "GOWC_TEXDUMP"
+    ]
+  },
+  {
+    "name": "GOWC_OLD_HVBLEND",
+    "games": [
+      "gow2"
+    ],
+    "category": "timing",
+    "value": "any (presence switches it on)",
+    "description": "Uses the original PS3 unscaled 0.1 per-frame hit-volume blend factor instead of frame-rate-scaled pc_ease2(0.1) in GOW2.",
+    "where": [
+      "src/gow2/game/hit_volume2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FPS_FILE",
+      "GOWC_FIXED_STEP"
+    ]
+  },
+  {
+    "name": "GOWC_OFFSCREEN",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "harness",
+    "value": "1 (or non-zero; 0 off)",
+    "description": "Only with GOWC_HARNESS: shows the game window right of every monitor, without a taskbar button or Alt+Tab entry (WS_EX_TOOLWINDOW) and never active (WS_EX_NOACTIVATE), so a test run on a Windows desktop is never seen, never takes the focus and gets no keyboard input, while Direct3D 12 still presents and screenshots work. Moves (fullscreen, window sizes) stay off-screen and any size up to 16384 is allowed; message boxes are skipped as with GOWC_HEADLESS. gowc-harness launch sets it on Windows hosts unless --visible or --headless. Without GOWC_HARNESS it does nothing.",
+    "where": [
+      "src/platform/window.cpp",
+      "src/platform/arena.cpp",
+      "src/sdk/msgdialog.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HARNESS",
+      "GOWC_NOACTIVATE",
+      "GOWC_HEADLESS",
+      "GOWC_SCRIPT_ONLY"
+    ]
+  },
+  {
+    "name": "GOWC_OTHER_MONITOR",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "render",
+    "value": "1 (or non-zero; 0 off)",
+    "description": "Opens the game window near the top-left corner of the first non-primary monitor's work area (falls back to default placement on single-monitor setups).",
+    "where": [
+      "src/platform/window.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NOACTIVATE",
+      "GOWC_HEADLESS"
+    ]
+  },
+  {
+    "name": "GOWC_PADFILE",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "input",
+    "value": "path to a pad-script file",
+    "description": "Polls the given file every 50 ms for live pad-script commands (same syntax as GOWC_PADSCRIPT, with step timings counted in shown frames from when the file changed) and echoes each reload to stderr (padfile at flip).",
+    "where": [
+      "src/platform/rsx/fifo.cpp",
+      "src/sdk/pad.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_PADSCRIPT",
+      "GOWC_RAWPADSCRIPT",
+      "GOWC_SCRIPT_ONLY",
+      "GOWC_FPS_CAP"
+    ],
+    "notes": "The path is cached once, while the file contents are re-read live. Also disables the default 60 FPS HSYNC flip cap unless GOWC_FPS_CAP=1. An empty file only clears steps if seen empty on two consecutive checks."
+  },
+  {
+    "name": "GOWC_PADMAP",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr (padmap desc) once per input-channel descriptor the raw-button-to-channel bit mapping table.",
+    "where": [
+      "src/gow2/engine/channel_set2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_MAGICLOG",
+      "GOWC_PADSCRIPT"
+    ]
+  },
+  {
+    "name": "GOWC_PADSCRIPT",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "input",
+    "value": "semicolon/newline-separated [f|t]N[+M]:input[,input...]",
+    "description": "Drives PS3 pad port 0 using fixed PS3 button names (bypassing player remappings), holding each step's buttons/sticks for M ticks (default 1) starting at read N, shown frame fN, or millisecond tN.",
+    "where": [
+      "src/platform/rsx/fifo.cpp",
+      "src/sdk/pad.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_PADFILE",
+      "GOWC_RAWPADSCRIPT",
+      "GOWC_SCRIPT_ONLY",
+      "GOWC_FPS_CAP",
+      "GOWC_HEROLOG"
+    ],
+    "notes": "Also disables the default 60 FPS HSYNC flip cap unless GOWC_FPS_CAP=1. Supports '# comment' tails on steps."
+  },
+  {
+    "name": "GOWC_PAIRLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr paired/grapple animation synchronization data: root-motion poses for synch joints 76 and 121 (rootlog) and paired-creature alignment matrices, joint timings, and blend factors (pairlog).",
+    "where": [
+      "src/gow2/game/creature2.cpp",
+      "src/gow2/game/hit_volume2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_GRABLOG",
+      "GOWC_MEVLOG"
+    ]
+  },
+  {
+    "name": "GOWC_PCMENU_AT",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "render",
+    "value": "shown frame number (integer >= 0)",
+    "description": "Automatically opens the PC controls/options overlay menu (normally F1) at the specified shown frame, for scripted menu testing and screenshots.",
+    "where": [
+      "src/platform/pc_overlay.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_RAWPADSCRIPT",
+      "GOWC_SHOT"
+    ]
+  },
+  {
+    "name": "GOWC_PEGDIE",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([pegdie]) Pegasus/Enemy1 death and cleanup progression: leaf state on 0x412, actor end sequence and template dump, falling-state effect clock, used-state ticks, and hfsm_used_up2 disposition.",
+    "where": [
+      "src/gow2/game/enemy1_2.cpp",
+      "src/gow2/game/pegasus_hfsm_c13.cpp",
+      "src/gow2/game/script_spawn2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_PEGLOG",
+      "GOWC_DEADLOG",
+      "GOWC_ENDLOG"
+    ]
+  },
+  {
+    "name": "GOWC_PEGLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr Pegasus flight path changes (peg: path set) and spline waypoint lookups (peg: next path).",
+    "where": [
+      "src/gow2/game/pegasus_hfsm_c13.cpp",
+      "src/gow2/game/pegasus_spline_c11.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_PEGDIE",
+      "GOWC_SPAWNLOG"
+    ]
+  },
+  {
+    "name": "GOWC_PLACELOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([place]) every parent-joint attachment performed while placing a level's instance hierarchy.",
+    "where": [
+      "src/gow2/engine/instance_level2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_ACTLOG",
+      "GOWC_DEACTLOG"
+    ]
+  },
+  {
+    "name": "GOWC_PLAYER_DMG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "cheat",
+    "value": "float multiplier (default 1.0)",
+    "description": "Multiplies the damage dealt by all of the player's combat hits by the given factor (useful for fast boss testing from warp starts without weapon upgrades).",
+    "where": [
+      "src/gow1/harness/harness_gow1.cpp",
+      "src/gow2/game/combat_contact2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_GOD",
+      "GOWC_FOE_HP",
+      "GOWC_HITLOG",
+      "GOWC_FOEHIT"
+    ],
+    "notes": "In GOW1, initializes the harness runtime variable 'player_dmg' in percent (e.g. GOWC_PLAYER_DMG=2.5 -> 250; changeable live via var_set; consumed by combat_hit.cpp). Also a run-time variable: `var_set player_dmg` changes it while the game runs (gow1 and gow2); the environment variable only gives its first value. The variable is in percent (100 = normal); the environment value stays a multiplier (2.5 -> 250).",
+    "var": "player_dmg",
+    "var_games": [
+      "gow1",
+      "gow2"
+    ]
+  },
+  {
+    "name": "GOWC_PROMPT_TEST",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "a[-b] integer id(s) (gow1) | comma-separated prompt names without 'PB_' (gow2)",
+    "description": "Forces HUD button prompts to display when the game is showing none, cycling to the next id/name every 120 calls to test PC button-icon rendering.",
+    "where": [
+      "src/gow1/game/game_flow.cpp",
+      "src/gow2/game/game_flow2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_BTNLOG",
+      "GOWC_ICON_MODE",
+      "GOWC_ICONS_CPU"
+    ]
+  },
+  {
+    "name": "GOWC_RAILLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([rail]) every 20th yaw-mode-3 rail camera evaluation with curve parameter t, step, target/player/camera coordinates, and yaw/pitch angles.",
+    "where": [
+      "src/gow2/game/follow_cam2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_CAMLOG",
+      "GOWC_EYELOG",
+      "GOWC_CAMVOLLOG"
+    ]
+  },
+  {
+    "name": "GOWC_RAWPADSCRIPT",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "input",
+    "value": "semicolon/newline-separated [f]N[+M]:input[,input...]",
+    "description": "Injects scripted inputs as a raw XInput controller before PC key/button remappings and the F1 controls menu (even when GOWC_SCRIPT_ONLY is set), allowing tests of custom bindings and the controls screen.",
+    "where": [
+      "src/sdk/pad.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_PADSCRIPT",
+      "GOWC_PADFILE",
+      "GOWC_SCRIPT_ONLY",
+      "GOWC_PCMENU_AT"
+    ],
+    "notes": "Accepts XInput names (a, b, x, y, lb, rb, menu, view) as well as PS3 names. Unlike GOWC_PADSCRIPT, 't' millisecond steps are not evaluated for GOWC_RAWPADSCRIPT (only reads and 'f' flips)."
+  },
+  {
+    "name": "GOWC_RECORD",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "output path base (produces <base>_<seg>.mkv)",
+    "description": "Pipes every shown BGRA back-buffer frame (including the PC overlay) into ffmpeg (hevc_nvenc, 60 fps, yuv420p) to write <base>_<seg>.mkv (splitting to _<seg>_<part>.mkv if resolution changes) and logs [rec] status to gowc.log.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_RECORD_AT",
+      "GOWC_RECORD_N",
+      "GOWC_RECORD_FILE",
+      "GOWC_RECORD_EXIT",
+      "GOWC_RECORD_FFMPEG",
+      "GOWC_RECORD_QP",
+      "GOWC_FIXED_STEP"
+    ],
+    "notes": "Requires an ffmpeg binary with hevc_nvenc support. Pair with GOWC_FIXED_STEP=1 for smooth 60 fps output regardless of encoding speed."
+  },
+  {
+    "name": "GOWC_RECORD_AT",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "frame number (unsigned integer, default 1)",
+    "description": "Sets the first shown frame number at which GOWC_RECORD begins recording.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_RECORD",
+      "GOWC_RECORD_N",
+      "GOWC_RECORD_FILE",
+      "GOWC_RECORD_EXIT"
+    ]
+  },
+  {
+    "name": "GOWC_RECORD_EXIT",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "1",
+    "description": "Cleanly flushes and closes the ffmpeg encoder and terminates the process with exit code 0 once GOWC_RECORD_N frames have been recorded.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_RECORD",
+      "GOWC_RECORD_N",
+      "GOWC_RECORD_AT",
+      "GOWC_RECORD_FILE"
+    ]
+  },
+  {
+    "name": "GOWC_RECORD_FFMPEG",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "path or command name for ffmpeg (default 'ffmpeg')",
+    "description": "Overrides the ffmpeg executable path invoked by GOWC_RECORD.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_RECORD",
+      "GOWC_RECORD_QP"
+    ]
+  },
+  {
+    "name": "GOWC_RECORD_FILE",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "path to a gate file",
+    "description": "Gates GOWC_RECORD so frames are recorded only while the specified file exists (polled every 10 frames while active); each continuous stretch creates a new <base>_<seg>.mkv segment and GOWC_RECORD_N counts total recorded frames.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_RECORD",
+      "GOWC_RECORD_AT",
+      "GOWC_RECORD_N",
+      "GOWC_RECORD_EXIT"
+    ],
+    "notes": "The file path is cached once; file existence is polled live."
+  },
+  {
+    "name": "GOWC_RECORD_N",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "frame count (unsigned integer, default unlimited)",
+    "description": "Sets the maximum number of frames GOWC_RECORD captures (from GOWC_RECORD_AT, or total recorded frames when GOWC_RECORD_FILE is used).",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_RECORD",
+      "GOWC_RECORD_AT",
+      "GOWC_RECORD_FILE",
+      "GOWC_RECORD_EXIT"
+    ]
+  },
+  {
+    "name": "GOWC_RECORD_QP",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "integer QP value (default 16)",
+    "description": "Sets the NVENC constant quantizer (-qp) passed to ffmpeg by GOWC_RECORD.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_RECORD",
+      "GOWC_RECORD_FFMPEG"
+    ]
+  },
+  {
+    "name": "GOWC_ROPELOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "N frames (positive integer for periodic rope positions; any presence for drops)",
+    "description": "Logs rope-drop callers and creature states to stdout ([ropedrop]) whenever a creature leaves a rope, and every N frames logs each skinned rope's endpoints, midpoint, flags, and world length to stderr ([rope]).",
+    "where": [
+      "src/gow2/game/creature2.cpp",
+      "src/gow2/game/rope2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_GRAPLOG"
+    ],
+    "notes": "rope2.cpp caches N once; creature2.cpp re-reads presence live."
+  },
+  {
+    "name": "GOWC_S47",
+    "games": [
+      "gow1"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs GOW1 collision/visibility sheet diagnostics to stderr: sheet visibility updates (s47_sheet_log) and each sheet's zone boxes and record lists once per sheet (s47box).",
+    "where": [
+      "src/gow1/engine/coll_record.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_WARP"
+    ]
+  },
+  {
+    "name": "GOWC_S71_KEY",
+    "games": [
+      "gow1"
+    ],
+    "category": "cheat",
+    "value": "integer move key",
+    "description": "Pressing R3 forces Kratos to immediately play the specified move key from his combat file via combat_ctl_set_move.",
+    "where": [
+      "src/gow1/foe/combat_choose.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_S79_HEADKEY",
+      "GOWC_HITLOG"
+    ],
+    "notes": "Marked TEMP s71 debug aid in source."
+  },
+  {
+    "name": "GOWC_S77_TGT",
+    "games": [
+      "gow1"
+    ],
+    "category": "cheat",
+    "value": "any (presence switches it on)",
+    "description": "Forces Kratos's move 800 to automatically lock onto the touched creature as its combat target when its target handle is 0.",
+    "where": [
+      "src/gow1/foe/combat_hit.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HITLOG",
+      "GOWC_S78_TGT"
+    ],
+    "notes": "Marked TEMP s77 debug aid in source."
+  },
+  {
+    "name": "GOWC_S78_TGT",
+    "games": [
+      "gow1"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr every 10th frame Kratos's auto-aim targeting rejections (s78rej), candidate list and stick vector (s78pick), and final target pick (s78tgt).",
+    "where": [
+      "src/gow1/game/player_targets.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_S77_TGT",
+      "GOWC_HITLOG"
+    ],
+    "notes": "Marked TEMP s78 in source."
+  },
+  {
+    "name": "GOWC_S79_HEADKEY",
+    "games": [
+      "gow1"
+    ],
+    "category": "cheat",
+    "value": "integer move key",
+    "description": "Pressing R3 arms the main Hydra head (listener id 250) to play the specified move key from its combat file via combat_ctl_set_move.",
+    "where": [
+      "src/gow1/foe/combat_choose.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_S71_KEY",
+      "GOWC_HITLOG"
+    ],
+    "notes": "Marked TEMP s79 debug aid in source."
+  },
+  {
+    "name": "GOWC_SCALELOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr (scalelog / scalelog fix) whenever a model part's world joint scale exceeds 1e4 (or is non-finite on a billboard), printing the object, joint chain, and translation.",
+    "where": [
+      "src/engine/engine/model_matrix.cpp",
+      "src/gow1/engine/model_draw.cpp"
+    ],
+    "read": "once",
+    "related": []
+  },
+  {
+    "name": "GOWC_SCRIPTCODE",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Extends the GOWC_WARP 'scripts <pattern>' dump in GOW2 to append the full hex bytecode block of each matched script object to stderr.",
+    "where": [
+      "src/gow2/game/script_handlers2.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_WARP",
+      "GOWC_FIRELOG"
+    ]
+  },
+  {
+    "name": "GOWC_SCRIPT_ONLY",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "input",
+    "value": "1 (or non-zero; 0 off)",
+    "description": "Prevents real keyboard and XInput controller input from being read on port 0 so only pad scripts (GOWC_PADSCRIPT, GOWC_PADFILE, harness pad) and GOWC_RAWPADSCRIPT drive the game.",
+    "where": [
+      "src/platform/harness/harness.cpp",
+      "src/sdk/pad.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_PADSCRIPT",
+      "GOWC_PADFILE",
+      "GOWC_RAWPADSCRIPT",
+      "GOWC_NOACTIVATE",
+      "GOWC_HARNESS"
+    ],
+    "notes": "Can also be toggled at runtime via the harness input_mode command. At run time the `input_mode` command switches it on and off."
+  },
+  {
+    "name": "GOWC_SCRLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([scr]) every combat move script requested by move_script2, showing the script type hash, argument, move hash, and whether the script type exists.",
+    "where": [
+      "src/gow2/game/move_events2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_MEVLOG",
+      "GOWC_MOVELOG"
+    ]
+  },
+  {
+    "name": "GOWC_SEMLOG",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs every RSX semaphore write ([sem] get address, kind, target address, value) to gowc.log.",
+    "where": [
+      "src/platform/rsx/fifo.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_DUMPFRAME"
+    ]
+  },
+  {
+    "name": "GOWC_SHOT",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "frame[:count]",
+    "description": "Saves 32-bit BMP screenshots (shot_<flip>.bmp) of the back buffer (PC overlay included) starting at the given shown frame for count consecutive frames (default 1), logging each saved path to gowc.log.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_SHOT_EVERY",
+      "GOWC_SHOT_MS",
+      "GOWC_SHOT_FILE",
+      "GOWC_SHOT_SURF",
+      "GOWC_DRAWLOG"
+    ]
+  },
+  {
+    "name": "GOWC_SHOT_EVERY",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "N frames (unsigned integer)",
+    "description": "Saves a 32-bit BMP screenshot (shot_<flip>.bmp) every N shown frames, logging each saved path to gowc.log.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_SHOT",
+      "GOWC_SHOT_MS",
+      "GOWC_SHOT_FILE",
+      "GOWC_SHOT_SURF"
+    ]
+  },
+  {
+    "name": "GOWC_SHOT_FILE",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "path to a gate file",
+    "description": "While the given file exists (checked every 10 flips), saves a 32-bit BMP screenshot every 100 ms of wall time named shot_f<frame>_<flip>.bmp and logs each path to gowc.log.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_SHOT",
+      "GOWC_SHOT_EVERY",
+      "GOWC_SHOT_MS",
+      "GOWC_SHOT_SURF"
+    ],
+    "notes": "The file path is cached once; file existence is polled live."
+  },
+  {
+    "name": "GOWC_SHOT_MS",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "capture",
+    "value": "N milliseconds (unsigned integer)",
+    "description": "Saves a 32-bit BMP screenshot every N ms of wall-clock time named shot_t<ms>_<flip>.bmp (useful for comparing runs at different frame rates) and logs each path to gowc.log.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_SHOT",
+      "GOWC_SHOT_EVERY",
+      "GOWC_SHOT_FILE",
+      "GOWC_SHOT_SURF"
+    ]
+  },
+  {
+    "name": "GOWC_SHOT_SURF",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "capture",
+    "value": "any (presence switches it on)",
+    "description": "Whenever a screenshot is taken (via GOWC_SHOT*, GOWC_DRAWLOG, or GOWC_UPS_CUTTEST), also saves BMPs of every 32-bit color render target (surf_<addr>_c_<flip>.bmp) and D24S8 depth/stencil target (_z_ and _s_), logging [surf] metadata to gowc.log.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_SHOT",
+      "GOWC_SHOT_EVERY",
+      "GOWC_SHOT_MS",
+      "GOWC_SHOT_FILE",
+      "GOWC_CAPTURE"
+    ]
+  },
+  {
+    "name": "GOWC_SKIP_FP",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "16-char hex FP hash(es), any separator",
+    "description": "Drops all RSX draws whose 64-bit fragment program hash appears in this string.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FPLOG",
+      "GOWC_FP_DEBUG",
+      "GOWC_FP_DEBUG_ONLY"
+    ]
+  },
+  {
+    "name": "GOWC_SPAWNLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr GOW2 enemy/object spawning (spawn: template/model/kind/position, spawn2: behaviour attach) and Pegasus creation/entry (pegasus: create / enter).",
+    "where": [
+      "src/gow2/game/act_level_obj2.cpp",
+      "src/gow2/game/behaviour_creators_b179.cpp",
+      "src/gow2/game/behaviour_enters_b178.cpp",
+      "src/gow2/game/script_spawn2.cpp"
+    ],
+    "read": "live",
+    "related": [
+      "GOWC_ENDLOG",
+      "GOWC_PEGLOG",
+      "GOWC_HFSMLOG",
+      "GOWC_GRPLOG"
+    ]
+  },
+  {
+    "name": "GOWC_START_FROM",
+    "games": [
+      "gow1"
+    ],
+    "category": "start",
+    "value": "source level name (e.g. atret01c)",
+    "description": "When paired with GOWC_START_LEVEL in GOW1, places Kratos at the target level's kind-2 entry point whose 'from' parameter matches this level name (and selects that entry point's camera volume), logging the chosen entry point to stderr.",
+    "where": [
+      "src/gow1/game/game_flow.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_START_LEVEL",
+      "GOWC_LVLLOG"
+    ]
+  },
+  {
+    "name": "GOWC_START_LEVEL",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "start",
+    "value": "level WAD name, up to 7 chars (gow1) or 15 chars (gow2)",
+    "description": "Overrides the starting level of a New Game (normally Athn01A in GOW1 and rhod10/GBL_Global start in GOW2), leaves controls unlocked in GOW1, logs the chosen start/entry point to stderr, and in GOW2 rearms GOWC_WARP and allows start-point trigger zones to run on reload.",
+    "where": [
+      "src/gow1/game/game_flow.cpp",
+      "src/gow2/game/game_flow2.cpp",
+      "src/gow2/game/script_frame2.cpp",
+      "src/gow2/game/script_spawn2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_START_FROM",
+      "GOWC_WARP",
+      "GOWC_NO_LOAD",
+      "GOWC_MOVIE_SKIP",
+      "GOWC_LVLLOG"
+    ],
+    "notes": "In GOW1, names must be shorter than 8 characters (strlen < 8); if the level has no start point, falls back to its kind-2 entry point (or GOWC_START_FROM). In GOW2, names must be shorter than 16 characters."
+  },
+  {
+    "name": "GOWC_STEP_JITTER",
+    "games": [
+      "gow1"
+    ],
+    "category": "timing",
+    "value": "percent (float, e.g. 25)",
+    "description": "Multiplies each unlocked-FPS game step in GOW1 by a deterministic pseudo-random factor in [1 - percent/100, 1 + percent/100] to simulate uneven PC frame pacing during scripted tests.",
+    "where": [
+      "src/gow1/engine/subsystems.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FPS_FILE",
+      "GOWC_FIXED_STEP",
+      "GOWC_TICKLOG"
+    ],
+    "notes": "Only takes effect when UnlockedFps is enabled and GOWC_FIXED_STEP is off."
+  },
+  {
+    "name": "GOWC_SYNC_SHADERS",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "any (presence switches it on)",
+    "description": "Disables background shader-compile and PSO-creation worker threads, compiling every shader and pipeline state synchronously on the RSX thread so no draws are skipped while waiting for shaders.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FXCLOG",
+      "GOWC_FXC_OPT",
+      "GOWC_SHOT",
+      "GOWC_RECORD"
+    ]
+  },
+  {
+    "name": "GOWC_TEXDR",
+    "games": [
+      "gow1"
+    ],
+    "category": "memory",
+    "value": "N (positive integer, 1-based texture index)",
+    "description": "When paired with GOWC_HEAPWATCH, prints each id 0x4000000c texture's address and data pointer to stderr and sets a hardware write watchpoint on the N-th one's data pointer.",
+    "where": [
+      "src/gow1/render/gs_texture.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HEAPWATCH"
+    ]
+  },
+  {
+    "name": "GOWC_TEXDUMP",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "capture",
+    "value": "any (presence switches it on)",
+    "description": "During a GOWC_DRAWLOG frame, saves the raw top mip level of non-surface 2D DXT/A8R8G8B8 textures to texdump/<addr>_<fmt>_<w>x<h>.bin.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_DRAWLOG",
+      "GOWC_DRAWLOG_FILE",
+      "GOWC_NULL_TEX",
+      "GOWC_NULL_TEXFMT"
+    ],
+    "notes": "The texdump/ directory must exist in the working directory."
+  },
+  {
+    "name": "GOWC_TEX_HASH",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "0 (off; default 1/on)",
+    "description": "When set to 0, disables hashing guest texture memory for content changes and trusts previously uploaded GPU textures indefinitely (for measuring texture-hashing overhead).",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NO_IDXCACHE"
+    ]
+  },
+  {
+    "name": "GOWC_TICKLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "In GOW1, logs to gowc.log ([tick]) every 300 game frames the real wall time, accumulated game/scaled time, step size, and divisor. In both GOW1 and GOW2, logs to stderr ([ticklog]) SCREAM audio synth tick timing every 120 ticks and immediately on late/slow ticks.",
+    "where": [
+      "src/gow1/engine/subsystems.cpp",
+      "src/gow1/scream/next_synth.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FRAMETIME",
+      "GOWC_AUDIO_DENORMALS",
+      "GOWC_AUDIOLOG"
+    ],
+    "notes": "src/gow1/scream/next_synth.cpp is compiled into gow2 via src/gow2/shared_files.txt."
+  },
+  {
+    "name": "GOWC_TRIGLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "substring of trigger listener name",
+    "description": "Logs to stderr (triglog) every trigger point query or sweep reaching a listener whose name contains the given substring, with the entity address, id, whether it matches, and script time.",
+    "where": [
+      "src/gow2/game/script_frame2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_TRIGNEAR",
+      "GOWC_FIRELOG",
+      "GOWC_FORCE_TRIGGER"
+    ]
+  },
+  {
+    "name": "GOWC_TRIGNEAR",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "\"x y z r\" (four floats)",
+    "description": "Logs to stderr (trignear) every 20th hit when any active script entity's trigger position is within radius r of world coordinates (x, y, z).",
+    "where": [
+      "src/gow2/game/script_frame2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_TRIGLOG",
+      "GOWC_WARP"
+    ]
+  },
+  {
+    "name": "GOWC_UPDATE_URL",
+    "games": [
+      "gamesel"
+    ],
+    "category": "other",
+    "value": "HTTP(S) URL to release JSON",
+    "description": "Overrides the GitHub releases API URL queried by the launcher's updater (and enables the update check in GOWC_DEV_BUILD development builds, which otherwise skip it).",
+    "where": [
+      "src/gamesel/updater.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NO_UPDATE"
+    ]
+  },
+  {
+    "name": "GOWC_UPS_CAMLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "1 (per upscaled frame) | 2 (also every camera report)",
+    "description": "Logs upscaler camera-cut detection and camera state checks ([cam]) to gowc.log.",
+    "where": [
+      "src/platform/rsx/upscale.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPS_LOG",
+      "GOWC_UPS_CUT",
+      "GOWC_UPS_CAMOFS",
+      "GOWC_UPS_CUTTEST"
+    ]
+  },
+  {
+    "name": "GOWC_UPS_CAMOFS",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "signed integer frame offset (default 0)",
+    "description": "Shifts which frame's reported camera (frame n + offset) the upscaler uses for frame n's motion vectors and camera-cut detection.",
+    "where": [
+      "src/platform/rsx/upscale.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPS_CAMLOG",
+      "GOWC_UPS_CUT"
+    ]
+  },
+  {
+    "name": "GOWC_UPS_CUT",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "deg,dist,mult,fov (four floats; defaults 30,120,8,1.25)",
+    "description": "Overrides the DLSS/FSR camera-cut detection thresholds: turn angle in degrees, minimum jump distance, multiple of running mean step, and FOV ratio.",
+    "where": [
+      "src/platform/rsx/upscale.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPS_CAMLOG",
+      "GOWC_UPS_CUTTEST",
+      "GOWC_UPS_LOG"
+    ]
+  },
+  {
+    "name": "GOWC_UPS_CUTTEST",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "signed integer N (N > 0: shoot N frames on cut; N < 0: shoot |N| frames without upscaler reset)",
+    "description": "Automatically triggers BMP screenshots for |N| consecutive frames starting on every detected camera cut; negative values also suppress the upscaler history reset to compare ghosting.",
+    "where": [
+      "src/platform/rsx/upscale.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPS_CUT",
+      "GOWC_UPS_CAMLOG",
+      "GOWC_SHOT"
+    ]
+  },
+  {
+    "name": "GOWC_UPS_CYCLE",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "N frames (positive integer)",
+    "description": "Cycles the live upscaler setting every N frames through Off, DLSS Quality, FSR Quality, DLAA, FSR Performance, and DLSS Ultra Performance to test runtime switching.",
+    "where": [
+      "src/platform/rsx/upscale.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPS_LOG"
+    ]
+  },
+  {
+    "name": "GOWC_UPS_JFLIP",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "N frames (positive integer)",
+    "description": "Negates both DLSS/FSR sub-pixel jitter signs every N frames to visually check jitter direction alignment.",
+    "where": [
+      "src/platform/rsx/upscale.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPS_JSIGN",
+      "GOWC_UPS_LOG"
+    ]
+  },
+  {
+    "name": "GOWC_UPS_JSIGN",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "x,y (two signed integers, e.g. -1,1)",
+    "description": "Overrides the X and Y signs (+1 or -1) of the sub-pixel jitter passed to DLSS/FSR.",
+    "where": [
+      "src/platform/rsx/upscale.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPS_JFLIP",
+      "GOWC_UPS_LOG"
+    ]
+  },
+  {
+    "name": "GOWC_UPS_LOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Enables GPU timestamp queries and logs upscaler statistics ([ups]) to gowc.log every 120 upscaled frames: depth draws, matched motion-vector draws, resets, camera cuts, average GPU ms, and mip-bias texture stats.",
+    "where": [
+      "src/platform/rsx/upscale.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPS_CAMLOG",
+      "GOWC_UPS_MIPBIAS",
+      "GOWC_UPS_CYCLE"
+    ]
+  },
+  {
+    "name": "GOWC_UPS_MIPBIAS",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "off | float extra bias",
+    "description": "Disables the automatic upscaling texture mip-LOD bias ('off') or adds a float offset to the computed log2(render/output) mip bias for jittered scene draws.",
+    "where": [
+      "src/platform/rsx/upscale.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPS_LOG"
+    ]
+  },
+  {
+    "name": "GOWC_UPS_SHARP",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "variant,levels,strength (three floats; default 1,1,1)",
+    "description": "Overrides DLSS post-upscale sharpening shader parameters: variant (0 = legacy k5), noise threshold in grey levels, and strength multiplier.",
+    "where": [
+      "src/platform/rsx/upscale.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_UPS_LOG"
+    ]
+  },
+  {
+    "name": "GOWC_VARGET",
+    "games": [
+      "gow1"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr GOW1 LevelData script variable reads whenever a slot's value changes (varget LD slot) and every LevelData write (varput LD slot).",
+    "where": [
+      "src/gow1/harness/harness_gow1.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_VARLOG",
+      "GOWC_WARP",
+      "GOWC_EVLOG"
+    ],
+    "notes": "Initializes the GOW1 harness runtime variable 'var_log' (toggleable live via var_set; consumed by script_vars.cpp). Also a run-time variable: `var_set var_log` changes it while the game runs (gow1); the environment variable only gives its first value. As a variable, an empty value or 0 means off (it used to switch on by being present).",
+    "var": "var_log",
+    "var_games": [
+      "gow1"
+    ]
+  },
+  {
+    "name": "GOWC_VARLOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr (varset) every script VM variable write with its table number, variable index, and integer value.",
+    "where": [
+      "src/gow1/engine/script_vm.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_VARGET",
+      "GOWC_EVLOG",
+      "GOWC_WARP"
+    ],
+    "notes": "Compiled into gow2 as well via src/gow2/shared_files.txt."
+  },
+  {
+    "name": "GOWC_VCDELTA",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "During a GOWC_DRAWLOG frame, logs every vertex-shader constant row (0..467) that changed since the previous logged draw ([vcd]) to gowc.log.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_DRAWLOG",
+      "GOWC_DRAWLOG_FILE"
+    ]
+  },
+  {
+    "name": "GOWC_VDECTIME",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "any (presence switches it on)",
+    "description": "Logs to stderr ([vdectime]) every 60 MPEG-2 access units/pictures the average and worst decode time, average AU byte size, and average YUV-to-RGBA32 conversion time.",
+    "where": [
+      "src/sdk/vdec.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_MOVIETIME"
+    ]
+  },
+  {
+    "name": "GOWC_VIDEOOUT",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "1080 | 720 | 480 | 576 (default 720)",
+    "description": "Selects the PS3 cellVideoOut resolution ID reported to the game (1080 -> 1920x1080, 480 -> 720x480, 576 -> 720x576, anything else -> 1280x720).",
+    "where": [
+      "src/sdk/videoout.cpp"
+    ],
+    "read": "once",
+    "related": []
+  },
+  {
+    "name": "GOWC_VSYNC_INTERVAL",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "timing",
+    "value": "N vblanks (integer >= 1, default 1)",
+    "description": "Holds each RSX VSYNC flip for at least N vertical blanks.",
+    "where": [
+      "src/platform/rsx/fifo.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NO_VSYNC",
+      "GOWC_FPS_CAP"
+    ]
+  },
+  {
+    "name": "GOWC_WALLLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "1 (hero on wall) | 2 (all hero body rays) | 3 (carried-box body rays)",
+    "description": "Logs to stderr GOW2 wall/body collision diagnostics: body ray hits ([ray]), body pushes on a wall ([bpush]), stage-by-stage wall step ([step]), and wall test inputs/outputs ([wall]).",
+    "where": [
+      "src/gow2/game/creature_body2.cpp",
+      "src/gow2/game/creature_step2.cpp",
+      "src/gow2/game/creature_wall2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_CLINGLOG",
+      "GOWC_GRABLOG",
+      "GOWC_CRLOG"
+    ]
+  },
+  {
+    "name": "GOWC_WARP",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "cheat",
+    "value": "path to a command file",
+    "description": "Polls the given file every 60 frames (or GOWC_WARP_EVERY frames in GOW2) and runs its command whenever the file text changes, printing results to stderr. Supports teleporting the hero and inspecting/mutating world state, scripts, variables, and collision geometry.",
+    "where": [
+      "src/gow1/game/player.cpp",
+      "src/gow2/engine/instance2.cpp",
+      "src/gow2/game/player2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_WARP_EVERY",
+      "GOWC_START_LEVEL",
+      "GOWC_SCRIPTCODE",
+      "GOWC_GOD",
+      "GOWC_BPLOG",
+      "GOWC_VARGET"
+    ],
+    "notes": "GOW1 commands: 'x y z', glide, orbs, give, sheets, bpdump, map, where, anim, probe, trig, rings, seg, gdump, gset, lset. GOW2 commands: 'x y z [fx fz]', '@n x y z', god, hero, sethp, scripts, fire, var, varr, trigat, trigall, trigrid, climbscan, floorgrid, ceilgrid, collobjs, entities, grapples, find, joints, msg, post. In GOW2, presence also enables instance_log2() recording (up to 65536 instances) for find/joints/post. See docs/HARNESS_ENV.md for full command syntax."
+  },
+  {
+    "name": "GOWC_WARP_EVERY",
+    "games": [
+      "gow2"
+    ],
+    "category": "cheat",
+    "value": "N player frames (positive integer, default 60)",
+    "description": "Sets how often (in player frames) GOW2 polls the GOWC_WARP command file.",
+    "where": [
+      "src/gow2/game/player2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_WARP"
+    ]
+  },
+  {
+    "name": "GOWC_WATCHARM",
+    "games": [
+      "gow2"
+    ],
+    "category": "memory",
+    "value": "substring of trigger object name",
+    "description": "Arms gowc_watch_arm2 once a script trigger matching this substring fires, passing the hero's WorldNode translation (+0x50) and actor position (+0x80) addresses for LLDB hardware write watchpoints.",
+    "where": [
+      "src/gow2/game/script_handlers2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FIRELOG",
+      "GOWC_NANWATCH"
+    ]
+  },
+  {
+    "name": "GOWC_WAVDUMP",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "audio",
+    "value": "output path prefix",
+    "description": "Records raw audio output to <prefix>_port.wav (first active port's channels) and <prefix>_mix.wav (final stereo mix), syncing headers roughly every second.",
+    "where": [
+      "src/sdk/audio.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_AUDIOLOG",
+      "GOWC_MUTE"
+    ]
+  }
+]

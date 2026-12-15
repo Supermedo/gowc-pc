@@ -384,7 +384,7 @@ FpProgram translate_fp(const uint8_t* p, const FpKey& key) {
     s += "struct PSOut { float4 c0 : SV_Target0; float4 c1 : SV_Target1; float4 c2 : SV_Target2; float4 c3 : SV_Target3;";
     if (depth_out) s += " float depth : SV_Depth;";
     s += " };\n";
-    s += R"(PSOut main(V2P i, bool ff : SV_IsFrontFace) {
+    s += R"(PSOut main(V2P i, uint prim_ : SV_PrimitiveID, bool ff : SV_IsFrontFace) {
     float y = (misc.x & 8) ? (surf.y - i.pos.y) : i.pos.y;
     float2 xy = float2(i.pos.x, y) * pc_scale.x - ((misc.x & 4) ? 0.0 : 0.5);
     in_wpos = float4(xy, i.pos.z, i.pos.w);
@@ -421,6 +421,13 @@ FpProgram translate_fp(const uint8_t* p, const FpKey& key) {
         bool keep_ = af == 0x200 ? false : af == 0x201 ? a < ref : af == 0x202 ? a == ref : af == 0x203 ? a <= ref
                   : af == 0x204 ? a > ref : af == 0x205 ? a != ref : af == 0x206 ? a >= ref : true;
         if (!keep_) discard;
+    }
+    if (misc.x & 32) {   // PC (issue #41): half a level of noise on a blend into an 8-bit target (d3d12.cpp, cb.misc[0])
+        uint n_ = uint(i.pos.x) * 0x8da6b343u ^ uint(i.pos.y) * 0xd8163841u ^ prim_ * 0xcb1ab31fu ^ (misc.x >> 8) * 0x165667b1u;
+        n_ ^= n_ >> 15; n_ *= 0x2c1b3c6du; n_ ^= n_ >> 12; n_ *= 0x297a2d39u; n_ ^= n_ >> 15;
+        float d_ = (float(n_ >> 8) * (1.0 / 16777216.0) - 0.5) / 255.0;
+        if (misc.x & 64) d_ /= max(saturate(o.c0.a), 1.0 / 16.0);   // (the source factor is its alpha)
+        o.c0.rgb += d_;
     }
     if (misc.x & 16) {   // SHADER_PACKER sRGB output: colors are encoded as they leave the shader (before blending)
         o.c0.rgb = srgb_out_(o.c0.rgb); o.c1.rgb = srgb_out_(o.c1.rgb); o.c2.rgb = srgb_out_(o.c2.rgb); o.c3.rgb = srgb_out_(o.c3.rgb);

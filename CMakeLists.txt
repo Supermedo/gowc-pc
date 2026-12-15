@@ -7,19 +7,28 @@ endif()
 project(gowc_pc CXX)
 # the release version: raise it for every release (the launcher offers a GitHub release whose tag is higher;
 # src/gamesel/updater.h)
-set(GOWC_VERSION "0.1.4")
+set(GOWC_VERSION "0.1.7")
 # the exe icons (res/*.rc, res/*.ico: tools/make_icons.py)
-enable_language(RC)
-set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} -I${CMAKE_SOURCE_DIR}/res")
+if(WIN32)
+  enable_language(RC)
+  set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} -I${CMAKE_SOURCE_DIR}/res")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_compile_options(-Wall -Wno-unused-variable -Wno-unused-function -fno-strict-aliasing)
+if(NOT WIN32)
+  add_compile_options(-fno-pie -mcmodel=small -fno-toplevel-reorder -fstack-reuse=none -Wno-unknown-pragmas -Wno-invalid-offsetof)
+endif()
 
 # Game data structures hold 32-bit addresses; the exe image (globals, functions) and the game arena must
 # live below 4 GB (see docs/ARCHITECTURE.md).
-set(GOWC_LINK_LOW -Wl,--image-base,0x10000000 -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va)
+if(WIN32)
+  set(GOWC_LINK_LOW -Wl,--image-base,0x10000000 -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va)
+else()
+  set(GOWC_LINK_LOW -no-pie -rdynamic "-Wl,-rpath,$ORIGIN/lib")
+endif()
 # While code is mid-way (it may name functions nobody has written yet), the link may
 # leave such names unresolved: a call to one jumps to address 0 and crashes (lldb shows who called it).
 # Turn it OFF once every folder is integrated, so a missing function fails the link again.
@@ -73,8 +82,25 @@ endif()
 
 add_library(gowc_platform STATIC ${PLATFORM_SRC} ${SDK_SRC})
 target_include_directories(gowc_platform PUBLIC include src)
-# xinput1_4: the XInput every Windows 8/10/11 has (plain "xinput" is 1_3, which needs the old DirectX runtime)
-target_link_libraries(gowc_platform PUBLIC d3d12 dxgi d3dcompiler xinput1_4 ole32 uuid shell32 synchronization winmm z)
+if(WIN32)
+  # xinput1_4: the XInput every Windows 8/10/11 has (plain "xinput" is 1_3, which needs the old DirectX runtime);
+  # hid + setupapi: PlayStation controllers read directly (src/platform/ps_pad.cpp); ws2_32: the agent harness's
+  # local TCP server (src/platform/harness)
+  target_link_libraries(gowc_platform PUBLIC d3d12 dxgi d3dcompiler xinput1_4 hid setupapi ole32 uuid shell32 synchronization winmm ws2_32 z)
+  # (issue #60) SDL2's game controller layer, linked statically, reads DirectInput controllers (src/platform/sdl_pad.cpp);
+  # without the library (pacman -S mingw-w64-clang-x86_64-SDL2) the games build without it
+  find_library(GOWC_SDL2_STATIC NAMES libSDL2.a)
+  find_path(GOWC_SDL2_INCLUDE NAMES SDL2/SDL.h)
+  if(GOWC_SDL2_STATIC AND GOWC_SDL2_INCLUDE)
+    target_compile_definitions(gowc_platform PRIVATE GOWC_HAVE_SDL2=1)
+    target_include_directories(gowc_platform PRIVATE ${GOWC_SDL2_INCLUDE})
+    target_link_libraries(gowc_platform PUBLIC ${GOWC_SDL2_STATIC} dinput8 imm32 version oleaut32 advapi32 gdi32 user32)
+  else()
+    message(STATUS "SDL2 not found: DirectInput controllers are not read (issue #60)")
+  endif()
+else()
+  target_link_libraries(gowc_platform PUBLIC z pthread dl)
+endif()
 # development builds only: a game copy found without gowc.ini (src/platform/game_copy.cpp)
 set(GOWC_DEV_COPY "" CACHE STRING "folder of a game copy built into development exes (empty for releases)")
 if(GOWC_DEV_COPY)
@@ -84,10 +110,15 @@ endif()
 # The engine layer is compiled once per game: the two games share most of it but differ in constants and
 # a few struct layouts, selected with GOWC_GAME (1 or 2).
 foreach(G 1 2)
-  add_executable(gow${G} ${ENGINE_SRC} ${GOW${G}_SRC} res/gow${G}.rc)
+  if(WIN32)
+    add_executable(gow${G} ${ENGINE_SRC} ${GOW${G}_SRC} res/gow${G}.rc)
+    target_link_options(gow${G} PRIVATE ${GOWC_LINK_LOW} -static -Wl,--stack,8388608)
+  else()
+    add_executable(gow${G} ${ENGINE_SRC} ${GOW${G}_SRC})
+    target_link_options(gow${G} PRIVATE ${GOWC_LINK_LOW})
+  endif()
   target_compile_definitions(gow${G} PRIVATE GOWC_GAME=${G})
   target_link_libraries(gow${G} PRIVATE gowc_platform)
-  target_link_options(gow${G} PRIVATE ${GOWC_LINK_LOW} -static -Wl,--stack,8388608)
 endforeach()
 # gow2 links in two steps (tools/gow2_link_stubs.py writes stubs for what its objects miss: work/gow2_build.sh),
 # so a plain `cmake --build` builds gow1 only
@@ -95,15 +126,17 @@ set_target_properties(gow2 PROPERTIES EXCLUDE_FROM_ALL ON)
 
 # gamesel: the PC game-select launcher (the PS3's GAMESEL.self menu drawn from the disc's own pictures; it
 # starts gow1.exe / gow2.exe from its folder). src/gamesel, docs/GAMESEL_SURVEY.md.
-file(GLOB_RECURSE GAMESEL_SRC CONFIGURE_DEPENDS src/gamesel/*.cpp)
-add_executable(gamesel ${GAMESEL_SRC} res/gamesel.rc)
-target_link_libraries(gamesel PRIVATE gowc_platform winmm winhttp bcrypt)
-target_compile_definitions(gamesel PRIVATE "GOWC_VERSION=\"${GOWC_VERSION}\"")
-if(GOWC_DEV_COPY)   # development builds look for updates only with GOWC_UPDATE_URL
-  target_compile_definitions(gamesel PRIVATE GOWC_DEV_BUILD)
+if(WIN32)
+  file(GLOB_RECURSE GAMESEL_SRC CONFIGURE_DEPENDS src/gamesel/*.cpp)
+  add_executable(gamesel ${GAMESEL_SRC} res/gamesel.rc)
+  target_link_libraries(gamesel PRIVATE gowc_platform winmm winhttp bcrypt windowscodecs ole32 uuid)   # (Add to Steam's pictures: WIC)
+  target_compile_definitions(gamesel PRIVATE "GOWC_VERSION=\"${GOWC_VERSION}\"")
+  if(GOWC_DEV_COPY)   # development builds look for updates only with GOWC_UPDATE_URL
+    target_compile_definitions(gamesel PRIVATE GOWC_DEV_BUILD)
+  endif()
+  target_link_options(gamesel PRIVATE ${GOWC_LINK_LOW} -static -Wl,--stack,8388608)
+  set_target_properties(gamesel PROPERTIES EXCLUDE_FROM_ALL ON)
 endif()
-target_link_options(gamesel PRIVATE ${GOWC_LINK_LOW} -static -Wl,--stack,8388608)
-set_target_properties(gamesel PROPERTIES EXCLUDE_FROM_ALL ON)
 
 # PC, DLSS / FSR (src/platform/rsx/upscale.h): the upscalers' DLLs beside the exes, loaded at run time
 # (without them the option is not offered): gowc_ngx.dll (tools/ngx_shim, our MSVC shim around NVIDIA's NGX

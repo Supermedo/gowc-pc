@@ -47,8 +47,8 @@ void next_frame(uint64_t frame, uint32_t win_w, uint32_t win_h, uint32_t disp_w,
 
 bool active();                 // an upscaler is on this frame
 bool scene_phase();            // the 3D scene is being drawn at the render size (before the resolve)
-float target_scale(int render_scale_setting);    // targets of at least 600x300: their scale now
-uint32_t scale_gen(int render_scale_setting);    // render targets made under another value are made again
+float target_scale(float render_scale);         // targets of at least 600x300: their scale now (settings::render_scale)
+uint32_t scale_gen(uint32_t render_scale_gen);  // render targets made under another value are made again
 float output_scale();
 
 // ---- scene draws

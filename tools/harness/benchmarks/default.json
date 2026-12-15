@@ -1,0 +1,76 @@
+{
+  "name": "default",
+  "description": "Default God of War Collection PC performance benchmark across GOW1 chapters, a heavy magic effect (Poseidon's Rage), and GOW2 Rhodes.",
+  "defaults": {
+    "frames": 120,
+    "warmup_frames": 45,
+    "hitch_ms": 33.333
+  },
+  "scenes": [
+    {
+      "id": "gow1_athens",
+      "name": "GOW1 Athens Town Square",
+      "game": "gow1",
+      "snapshot": "athens",
+      "level": "athn04a",
+      "warmup_frames": 45,
+      "frames": 120
+    },
+    {
+      "id": "gow1_desert",
+      "name": "GOW1 Desert of Lost Souls (sandstorm)",
+      "game": "gow1",
+      "snapshot": "desert",
+      "level": "dest01",
+      "warmup_frames": 45,
+      "frames": 120
+    },
+    {
+      "id": "gow1_pandora",
+      "name": "GOW1 Pandora's Temple (haze)",
+      "game": "gow1",
+      "snapshot": "pandoras_temple",
+      "level": "pand01a",
+      "warmup_frames": 45,
+      "frames": 120
+    },
+    {
+      "id": "gow1_hades",
+      "name": "GOW1 Hades",
+      "game": "gow1",
+      "snapshot": "hades",
+      "level": "hdes01a",
+      "warmup_frames": 45,
+      "frames": 120
+    },
+    {
+      "id": "gow1_poseidon_rage",
+      "name": "GOW1 Poseidon's Rage (heavy magic FX)",
+      "game": "gow1",
+      "snapshot": "athens",
+      "level": "athn04a",
+      "warmup_frames": 30,
+      "frames": 120,
+      "setup": [
+        {"cmd": "give_item", "args": {"item": "poseidon"}},
+        {"cmd": "var_set", "args": {"name": "magic", "value": 1}},
+        {"cmd": "var_set", "args": {"name": "god", "value": 1}}
+      ],
+      "pad_script": "f0+18:l2;f22+16:circle;f60+18:l2;f82+16:circle",
+      "teardown": [
+        {"cmd": "pad_clear"},
+        {"cmd": "var_set", "args": {"name": "magic", "value": 0}},
+        {"cmd": "var_set", "args": {"name": "god", "value": 0}}
+      ]
+    },
+    {
+      "id": "gow2_rhodes",
+      "name": "GOW2 Rhodes",
+      "game": "gow2",
+      "snapshot": "rhodes",
+      "level": "rhod10",
+      "warmup_frames": 45,
+      "frames": 120
+    }
+  ]
+}

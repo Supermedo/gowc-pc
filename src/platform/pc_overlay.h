@@ -40,15 +40,17 @@ struct Quad {
     float r = 1, g = 1, b = 1, a = 1;       // colour multipliers and alpha (premultiplied: all four times alpha)
     float texels = 1;                       // atlas texels per image pixel (1: drawn 1:1)
     int page = 0;
-    bool solid = false;                     // a dark box of alpha `a` (no texture)
+    bool solid = false;                     // a box of colour r g b and alpha `a` (no texture)
 };
 // (the RSX thread, at a flip, first) the icons of the frame shown as quads, in drawing order, for an image w x h
 // pixels; returns how many (none while the controls screen is open). No allocation, no drawing on the CPU.
 int icon_quads(int w, int h, Quad* out, int max);
 // (the RSX thread, at a flip, after icon_quads) what the overlay draws on the CPU: the controls screen and the
-// launcher's texts, into premultiplied BGRA pixels of the game image's size; false: nothing to draw (the pixels were
-// not touched; the case in game while the controls screen is shut)
-bool compose(uint32_t* px, int w, int h, int stride);
+// launcher's texts, into premultiplied BGRA pixels (the game image's size, at most 4K: issue #36); 0: nothing to draw
+// (the pixels were not touched; the case in game while the controls screen is shut), 1: drawn, 2 (issue #28): the
+// same picture as the last call's, not drawn again (the caller keeps showing it). `redraw`: draw it anyway (the caller
+// lost the last picture)
+int compose(uint32_t* px, int w, int h, int stride, bool redraw);
 // (test aid, the RSX thread once per flip) GOWC_FRAMETIME=<file>: the frame-time log line of this flip
 // (`overlay_ms`: the time the overlay took in it)
 void frame_timing(double overlay_ms);

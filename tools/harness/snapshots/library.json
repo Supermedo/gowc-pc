@@ -1,0 +1,366 @@
+{
+  "schema": 1,
+  "description": "Declarative definitions for rebuilding the GOW1 and GOW2 agent-harness snapshot library (build/harness/snapshots/<game>/<name>.bin + .json).",
+  "snapshots": [
+    {
+      "game": "gow1",
+      "name": "aegean_sea",
+      "level": "athn01b",
+      "from": null,
+      "items": [],
+      "upgrades": {
+        "blades": 0
+      },
+      "stats": {
+        "health": 100,
+        "magic": 0,
+        "red_orbs": 250,
+        "rage": 50
+      },
+      "script_vars": [],
+      "expect": {
+        "level": "athn01b",
+        "hero_health_max": 100,
+        "hero_magic_max": 0,
+        "red_orbs": 250,
+        "blades_level": 0,
+        "magic_levels": {
+          "lightning": 0,
+          "medusa": 0,
+          "thunderbolt": 0,
+          "raise_dead": 0,
+          "berserk": 0
+        }
+      },
+      "notes": "Chapter 1: Aegean Sea (athn01b). Starting gear: Blades of Chaos Lv1, no magic yet, 100/100 HP, 250 red orbs.",
+      "faithful": {
+        "accurate": "Starting level (athn01b), camera, music, Blades of Chaos Lv1 (blades_level=0), 100/100 HP (health_level=0 from g_player_stats_tweaks), 0/0 MP (magic_level=0), no magics owned, GlobalData HydraDead=false.",
+        "not_faithful": "Built via level_load rather than watching the opening intro FMVs; starting red_orbs set to 250 (mid-deck orb count) and rage to 50."
+      }
+    },
+    {
+      "game": "gow1",
+      "name": "athens",
+      "level": "athn04a",
+      "from": null,
+      "items": [
+        {"item": "lightning", "count": 1},
+        {"item": "gorgon_eye", "count": 3},
+        {"item": "phoenix_feather", "count": 3}
+      ],
+      "upgrades": {
+        "blades": 1,
+        "lightning": 0
+      },
+      "stats": {
+        "health": 100,
+        "magic": 100,
+        "red_orbs": 1000,
+        "rage": 50
+      },
+      "script_vars": [
+        {"name": "HydraDead", "value": true, "optional": true}
+      ],
+      "expect": {
+        "level": "athn04a",
+        "hero_health_max": 100,
+        "hero_magic_max": 100,
+        "red_orbs": 1000,
+        "blades_level": 1,
+        "magic_levels": {
+          "lightning": 0,
+          "medusa": 0,
+          "thunderbolt": 0,
+          "raise_dead": 0,
+          "berserk": 0
+        }
+      },
+      "notes": "Chapter 2: Athens (athn04a). Blades of Chaos Lv2, Poseidon's Rage Lv1, 3 Gorgon Eyes, 3 Phoenix Feathers, 100/100 HP & MP, 1000 red orbs.",
+      "faithful": {
+        "accurate": "Athens Town Square entry (athn04a), Blades of Chaos Lv2 (blades_level=1, Rage of the Gods unlocked, R_Wpn0_1 loaded), Poseidon's Rage Lv1, 3/6 Eyes and 3/6 Feathers (100 HP / 100 MP per g_player_stats_tweaks), 1000 red orbs; HydraDead=true when declared in GlobalData.",
+        "not_faithful": "Intermediate Aegean Sea and Port of Athens rooms were not played through, so their visited-level records and GlobalData flags (e.g. cameFromA5C, DoorKey, ShesDeadJim) remain at defaults; PowerUp_FirstTime stays at default 1."
+      }
+    },
+    {
+      "game": "gow1",
+      "name": "desert",
+      "level": "dest01",
+      "from": null,
+      "items": [
+        {"item": "lightning", "count": 1},
+        {"item": "medusa", "count": 1},
+        {"item": "thunderbolt", "count": 1},
+        {"item": "gorgon_eye", "count": 6},
+        {"item": "phoenix_feather", "count": 6}
+      ],
+      "upgrades": {
+        "blades": 2,
+        "lightning": 1,
+        "medusa": 0,
+        "thunderbolt": 0
+      },
+      "stats": {
+        "health": 125,
+        "magic": 125,
+        "red_orbs": 2500,
+        "rage": 50
+      },
+      "script_vars": [
+        {"name": "HydraDead", "value": true, "optional": true}
+      ],
+      "expect": {
+        "level": "dest01",
+        "hero_health_max": 125,
+        "hero_magic_max": 125,
+        "red_orbs": 2500,
+        "blades_level": 2,
+        "magic_levels": {
+          "lightning": 1,
+          "medusa": 0,
+          "thunderbolt": 0,
+          "raise_dead": 0,
+          "berserk": 0
+        }
+      },
+      "notes": "Chapter 3: Desert of Lost Souls (dest01). Blades Lv3, Poseidon's Rage Lv2, Medusa's Gaze Lv1, Zeus' Fury Lv1, 6 Eyes (125 HP), 6 Feathers (125 MP), 2500 red orbs.",
+      "faithful": {
+        "accurate": "Desert of Lost Souls entry (dest01), Blades of Chaos Lv3 (blades_level=2, R_Wpn0_2 loaded), Poseidon's Rage Lv2 (lightning=1, R_Lghtn1 loaded), Medusa's Gaze Lv1, Zeus' Fury Lv1, 6 Eyes (health_level=1 -> 125 HP), 6 Feathers (magic_level=2 -> 125 MP), 2500 red orbs.",
+        "not_faithful": "Skipped Athens and Road to Athens levels have no visited-level save records and intermediate GlobalData flags remain at defaults."
+      }
+    },
+    {
+      "game": "gow1",
+      "name": "pandoras_temple",
+      "level": "pand01a",
+      "from": null,
+      "items": [
+        {"item": "lightning", "count": 1},
+        {"item": "medusa", "count": 1},
+        {"item": "thunderbolt", "count": 1},
+        {"item": "berserk", "count": 1},
+        {"item": "gorgon_eye", "count": 12},
+        {"item": "phoenix_feather", "count": 6}
+      ],
+      "upgrades": {
+        "blades": 3,
+        "lightning": 1,
+        "medusa": 1,
+        "thunderbolt": 1,
+        "berserk": 0
+      },
+      "stats": {
+        "health": 150,
+        "magic": 125,
+        "red_orbs": 4000,
+        "rage": 50
+      },
+      "script_vars": [
+        {"name": "HydraDead", "value": true, "optional": true}
+      ],
+      "expect": {
+        "level": "pand01a",
+        "hero_health_max": 150,
+        "hero_magic_max": 125,
+        "red_orbs": 4000,
+        "blades_level": 3,
+        "magic_levels": {
+          "lightning": 1,
+          "medusa": 1,
+          "thunderbolt": 1,
+          "raise_dead": 0,
+          "berserk": 0
+        }
+      },
+      "notes": "Chapter 4: Pandora's Temple (pand01a). Blades Lv4, Poseidon/Medusa/Zeus Lv2, Blade of Artemis Lv1, 12 Eyes (150 HP), 6 Feathers (125 MP), 4000 red orbs.",
+      "faithful": {
+        "accurate": "Pandora's Temple entry (pand01a), Blades of Chaos Lv4 (blades_level=3, R_Wpn0_3 loaded), Poseidon/Medusa/Zeus Lv2, Blade of Artemis Lv1, 12 Eyes (health_level=2 -> 150 HP), 6 Feathers (magic_level=2 -> 125 MP), 4000 red orbs.",
+        "not_faithful": "Skipped Desert / Cronos / Temple exterior rooms have no visited-level records; pand01a GlobalData flags (CaveShield=0, DoorOpen=false) stay at entry defaults."
+      }
+    },
+    {
+      "game": "gow1",
+      "name": "hades",
+      "level": "hdes01a",
+      "from": null,
+      "items": [
+        {"item": "lightning", "count": 1},
+        {"item": "medusa", "count": 1},
+        {"item": "thunderbolt", "count": 1},
+        {"item": "raise_dead", "count": 1},
+        {"item": "berserk", "count": 1},
+        {"item": "trident", "count": 1},
+        {"item": "gorgon_eye", "count": 18},
+        {"item": "phoenix_feather", "count": 12}
+      ],
+      "upgrades": {
+        "blades": 4,
+        "lightning": 2,
+        "medusa": 1,
+        "thunderbolt": 1,
+        "raise_dead": 1,
+        "berserk": 1
+      },
+      "stats": {
+        "health": 175,
+        "magic": 150,
+        "red_orbs": 6000,
+        "rage": 75
+      },
+      "script_vars": [
+        {"name": "HydraDead", "value": true, "optional": true}
+      ],
+      "expect": {
+        "level": "hdes01a",
+        "hero_health_max": 175,
+        "hero_magic_max": 150,
+        "red_orbs": 6000,
+        "blades_level": 4,
+        "magic_levels": {
+          "lightning": 2,
+          "medusa": 1,
+          "thunderbolt": 1,
+          "raise_dead": 1,
+          "berserk": 1
+        }
+      },
+      "notes": "Chapter 5: Path of Hades (hdes01a). Blades Lv5 (MAX), Poseidon Lv3 (MAX), Medusa/Zeus/Hades/Artemis Lv2, Trident, 18 Eyes (175 HP), 12 Feathers (150 MP), 6000 red orbs.",
+      "faithful": {
+        "accurate": "Path of Hades entry (hdes01a), all 4 magics + Blade of Artemis + Poseidon's Trident, Blades of Chaos Lv5 MAX (blades_level=4, R_Wpn0_4 loaded), Poseidon's Rage MAX, other magics/Artemis Lv2, 18 Eyes (health_level=3 -> 175 HP), 12 Feathers (magic_level=3 -> 150 MP), 6000 red orbs.",
+        "not_faithful": "Pandora's Temple puzzle/chest states and visited-level records are absent; optional Muse Keys health/magic bonus (200 HP / 200 MP) is not granted."
+      }
+    },
+    {
+      "game": "gow1",
+      "name": "olympus",
+      "level": "olymp01",
+      "from": null,
+      "items": [
+        {"item": "lightning", "count": 1},
+        {"item": "medusa", "count": 1},
+        {"item": "thunderbolt", "count": 1},
+        {"item": "raise_dead", "count": 1},
+        {"item": "berserk", "count": 1},
+        {"item": "trident", "count": 1},
+        {"item": "gorgon_eye", "count": 18},
+        {"item": "phoenix_feather", "count": 18}
+      ],
+      "upgrades": {
+        "blades": 5,
+        "lightning": 2,
+        "medusa": 2,
+        "thunderbolt": 2,
+        "raise_dead": 2,
+        "berserk": 2
+      },
+      "stats": {
+        "health": 175,
+        "magic": 175,
+        "red_orbs": 10000,
+        "rage": 100
+      },
+      "script_vars": [
+        {"name": "HydraDead", "value": true, "optional": true}
+      ],
+      "expect": {
+        "level": "olymp01",
+        "hero_health_max": 175,
+        "hero_magic_max": 175,
+        "red_orbs": 10000,
+        "blades_level": 5,
+        "magic_levels": {
+          "lightning": 2,
+          "medusa": 2,
+          "thunderbolt": 2,
+          "raise_dead": 2,
+          "berserk": 2
+        }
+      },
+      "notes": "Chapter 6: Mount Olympus (olymp01). Blades of Athena (blades_level=5), all 4 magics & Blade of Artemis MAX (Lv3), Trident, 18 Eyes (175 HP), 18 Feathers (175 MP), 10000 red orbs.",
+      "faithful": {
+        "accurate": "Mount Olympus ascent (olymp01, ZoneArea=18), Blades of Athena (blades_level=5, R_Wpn0_5 loaded), all 4 magics and Blade of Artemis at MAX (Lv3), Poseidon's Trident, 18 Eyes (175 HP), 18 Feathers (175 MP), full Rage, 10000 red orbs.",
+        "not_faithful": "Prior chapter visited-level records and intermediate GlobalData flags are absent; optional Muse Keys 200 HP / 200 MP bonus is not applied."
+      }
+    },
+    {
+      "game": "gow2",
+      "name": "rhodes",
+      "level": "rhod10",
+      "from": null,
+      "items": [],
+      "upgrades": {
+        "blades": 5,
+        "poseidon": 2
+      },
+      "stats": {
+        "health": 200,
+        "magic": 200,
+        "red_orbs": 500,
+        "rage": 100
+      },
+      "script_vars": [],
+      "expect": {
+        "level": "rhod10",
+        "hero_health_max": 200,
+        "hero_magic_max": 200,
+        "red_orbs": 500,
+        "hero_levels": {
+          "blades": 5,
+          "poseidon": 2
+        }
+      },
+      "notes": "GOW2 Opening: Rhodes (rhod10). God of War starting gear: Athena's Blades (opening Lv6 / blades=5), Poseidon's Rage MAX (Lv3 / poseidon=2), 200/200 HP & MP, 500 red orbs.",
+      "faithful": {
+        "accurate": "Matches hero_stats_start2() in Rhodes opening (rhod10): health_level=4 (200 HP), magic_level=5 (200 MP), blades=5 (R_Weapon0_5), poseidon=2 (R_M_Lghtn2), items=0x00000001, waited past the opening camera fly-in until playable.",
+        "not_faithful": "Loaded via level_load from the title screen rather than skipping the IntroHUD FMV; red_orbs set to 500."
+      }
+    },
+    {
+      "game": "gow2",
+      "name": "rhodes_courtyard",
+      "level": "rhod15",
+      "from": null,
+      "items": [],
+      "upgrades": {
+        "blades": 4,
+        "poseidon": 2,
+        "cronos": 2,
+        "typhon": 2,
+        "atlas": 2,
+        "medusa": 2,
+        "spear": 2,
+        "hammer": 2,
+        "olympus": 2
+      },
+      "stats": {
+        "fill_all": true,
+        "health": 200,
+        "magic": 200,
+        "red_orbs": 5000,
+        "rage": 100
+      },
+      "script_vars": [],
+      "expect": {
+        "level": "rhod15",
+        "hero_health_max": 200,
+        "hero_magic_max": 200,
+        "red_orbs": 5000,
+        "hero_levels": {
+          "blades": 4,
+          "poseidon": 2,
+          "cronos": 2,
+          "typhon": 2,
+          "atlas": 2,
+          "medusa": 2,
+          "spear": 2,
+          "hammer": 2,
+          "olympus": 2
+        }
+      },
+      "notes": "GOW2: Rhodes Courtyard (rhod15). Full sandbox kit (all items via fill_all, Blades Lv5 MAX, all magics & sub-weapons Lv3 MAX, 200/200 HP & MP, 5000 red orbs).",
+      "faithful": {
+        "accurate": "Rhodes Courtyard (rhod15) entry transform, camera, and enemies; full combat kit with Athena's Blades Lv5 MAX (blades=4, R_Weapon0_4), all magics and sub-weapons at MAX (2), Amulet of the Fates bar3 active, 200/200 HP & MP.",
+        "not_faithful": "Intentionally grants the full endgame/sandbox arsenal (hero_stats_fill2 / items=0xffffffff) in Rhodes Courtyard for combat, magic, and Power Up testing rather than Rhodes-only progression; rhod10 visited-level record is absent."
+      }
+    }
+  ]
+}

@@ -1,0 +1,77 @@
+{
+  // Headless smoke test for God of War 1: launch, verify core info/status,
+  // round-trip a setting and a runtime variable, then stop cleanly.
+  "name": "smoke gow1 headless",
+  "description": "Launch gow1 headless, wait for ticks, verify info/status, settings round-trip, and var round-trip.",
+  "game": "gow1",
+  "launch": {
+    "game": "gow1",
+    "headless": true,
+    "fixed_step": true,
+    "paused": false,
+    "restart": true,
+    "timeout": 180
+  },
+  "defaults": {
+    "timeout_ms": 30000
+  },
+  "steps": [
+    { "comment": "Verify core handshake and process metadata" },
+    { "cmd": "ping", "expect": { "pong": true } },
+    {
+      "cmd": "info",
+      "expect": {
+        "protocol": 1,
+        "game": "gow1",
+        "headless": true,
+        "pid": { ">": 0 }
+      }
+    },
+
+    { "comment": "Wait for the game thread to tick and verify status" },
+    { "wait": { "ticks": 30 } },
+    {
+      "cmd": "status",
+      "expect": {
+        "tick": { ">=": 30 },
+        "paused": false,
+        "can_shoot": false
+      }
+    },
+
+    { "comment": "Round-trip a setting (Sharpness) and restore its original value" },
+    {
+      "cmd": "settings_get",
+      "args": { "name": "Sharpness" },
+      "save": { "orig_sharpness": "settings.Sharpness" }
+    },
+    { "set": { "Sharpness": 7 }, "expect": { "value": 7 } },
+    {
+      "cmd": "settings_get",
+      "args": { "name": "Sharpness" },
+      "expect": { "settings.Sharpness": 7 }
+    },
+    { "set": { "Sharpness": "$orig_sharpness" }, "expect": { "value": "$orig_sharpness" } },
+
+    { "comment": "Round-trip a core runtime variable (fixed_step)" },
+    {
+      "cmd": "var_list",
+      "expect": { "vars": { "len": { ">": 0 } } }
+    },
+    {
+      "cmd": "var_get",
+      "args": { "name": "fixed_step" },
+      "save": { "orig_fixed_step": "value" }
+    },
+    { "var": { "fixed_step": 0 }, "expect": { "value": 0 } },
+    {
+      "cmd": "var_get",
+      "args": { "name": "fixed_step" },
+      "expect": { "value": 0 }
+    },
+    { "var": { "fixed_step": "$orig_fixed_step" }, "expect": { "value": "$orig_fixed_step" } },
+
+    { "cmd": "quit", "args": { "code": 0 } }
+  ],
+  "stop": true
+}

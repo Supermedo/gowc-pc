@@ -31,6 +31,26 @@ void pc_frame_step(f32 step) {
     g_frame_frac -= whole;
 }
 
+// PC (issue #26): the 60 Hz frames a frame steps at the PS3's frame rate (frame_timing_update / GOW2's
+// frame_timing_update2: `frames`, already at least `least`, the 60 Hz frames of the rate; `percent`, the frame's real
+// length in percent of a 60 Hz frame). On the PS3 the vblank made a frame at least 1/60 s long, so the step (1/60 s,
+// or the frame's length when it was late) never gave the game more time than had passed. A PC's timer starts a frame
+// a little early or late, a few percent either way: an early frame still stepped 1/60 s and a late one its whole
+// length, so the game clock ran ahead of the wall clock and of the sound (0.5% here at 60 FPS, more on a busier PC)
+// and a scene's speech and music ran on into the next scene. What a frame was given beyond its length is now taken
+// off the next longer frames (never below `least`): the game keeps time with the clock, as on the PS3.
+f32 pc_even_frames(f32 frames, f32 percent, f32 least) {
+    static f32 ahead = 0.0f;   // 60 Hz frames stepped beyond the frames' real lengths
+    if (platform::settings::fps_unlocked()) {   // (the unlocked step is the frame's length already)
+        ahead = 0.0f;
+        return frames;
+    }
+    const f32 real = percent < 400.0f ? percent / 100.0f : 4.0f;
+    if (frames > least) frames = std::fmax(least, frames - ahead);
+    ahead = std::fmin(std::fmax(ahead + frames - real, 0.0f), 1.0f);
+    return frames;
+}
+
 // a Flash player started (its video frame count is 0)
 void pc_flash_start(const void* player) { g_flash_offset[player] = g_frame_offset; }
 
@@ -53,10 +73,10 @@ bool pc_option_get(const char* name, u32* type, const void** val) {
 
 // the "PS2_" source's write of a PC variable: the setting taken (applied and saved)
 bool pc_option_set(const char* name, u32 type, const void* val) {
-    // PC feature: the Options lists' "Controls" row (GOW1 flash_movie.cpp, GOW2 flp_load2.cpp) sets
-    // PS2_PC_Controls: the PC controls screen opens over the menu (pc_menu keeps the game's pad idle while it is up)
+    // PC feature: the Options lists' "PC Settings" row (GOW1 flash_movie.cpp, GOW2 flp_load2.cpp) sets
+    // PS2_PC_Controls: the PC Settings screen opens over the menu (pc_menu keeps the game's pad idle while it is up)
     if (std::strcmp(name, "PC_Controls") == 0) {
-        platform::pc_menu::open();
+        platform::pc_menu::open(platform::pc_menu::kSettings);
         return true;
     }
     const int k = platform::settings::menu_var(name);

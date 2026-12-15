@@ -8,7 +8,11 @@
 // the raw CellSaveDataSystemFileParam the save set; secure files are kept unencrypted.
 #include "sdk/savedata.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include "platform/linux_compat.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -28,9 +32,13 @@ namespace {
 constexpr const char* kParamFile = "PARAM.BIN";
 
 fs::path savedata_root() {
+#ifdef _WIN32
     wchar_t buf[MAX_PATH];
     GetModuleFileNameW(nullptr, buf, MAX_PATH);
     return fs::path(buf).parent_path() / "userdata" / "dev_hdd0" / "home" / "00000001" / "savedata";
+#else
+    return gowc::linux_compat::exe_dir() / "userdata" / "dev_hdd0" / "home" / "00000001" / "savedata";
+#endif
 }
 
 s64 file_time(const fs::path& p) {

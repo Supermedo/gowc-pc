@@ -276,6 +276,7 @@ void material_bind_linked2(u8* mp) {
                 m->color_animated = 1;
             } else if ((kind & 0x80) == 0) {
                 channel_bind2(ch, addr_of(m->layers[s16(kind - 1)].get()) + 0x14, 8);
+                m->color_animated = 1;   // PS3 0x2dcb94: a layer colour channel marks the colour driven too (issue #61)
             } else {
                 channel_bind2(ch, addr_of(m->layers[s16(kind & 0xff7f)].get()) + 0x34, 3);
             }

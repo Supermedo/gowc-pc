@@ -9,8 +9,9 @@
 //     gow_credits1080.gtf; each is the whole menu drawn with that item highlighted); the picked item's picture
 //     fades in (1/15 per frame) while the others fade out;
 //   - item 2 (bonus) shows data/gow_bonusoverlay1080.gtf added over a 90 % darkened menu, circle closes it;
-//   - item 3 (credits) plays data/BonusCredits.m2v on the PS3; that movie player is not done here, the pick
-//     fades out and back in as if the movie had ended;
+//   - item 3 (credits) plays data/BonusCredits.m2v on the PS3. (PC feature, k20) Here it is SETTINGS: the word
+//     is rebuilt from the disc's own letters in the pictures (gamesel/settings_item.h) and the pick opens the PC
+//     Settings screen (platform/pc_menu.h);
 //   - items 0 / 1 fade the pictures out (1 s), then fade to black (0.5 s), then start the game;
 //   - the music is data/bootloader.wav (48 kHz 16-bit stereo PCM), its volume follows the fade to black.
 //   The menu blips (GENERAL.bnk, a SCREAM bank) are not played.
@@ -22,6 +23,7 @@
 // find the player's game copy like this launcher: platform/game_copy.h), then the launcher exits.
 // (PC feature) Square changes the game copy: the copy dialogs, then the launcher starts again with the new one.
 // (PC feature) Select installs a newer release when there is one (gamesel/updater.h).
+// (PC feature) PC Settings has one more row here, Add to Steam (gamesel/steam_shortcut.h).
 #include <windows.h>
 #include <mmsystem.h>
 
@@ -32,9 +34,12 @@
 #include <string>
 #include <vector>
 
+#include "gamesel/settings_item.h"
+#include "gamesel/steam_shortcut.h"
 #include "gamesel/updater.h"
 #include "gowc/arena.h"
 #include "platform/game_copy.h"
+#include "platform/harness/harness.h"
 #include "platform/input_bindings.h"
 #include "platform/pc_menu.h"
 #include "platform/pc_overlay.h"
@@ -91,7 +96,7 @@ constexpr float kAlmostMinusOne = -0.99999988f;   // TOC 0x2b05f0 (0xbf7ffffe): 
 constexpr float kTiny = 1.1920929e-7f;            // TOC 0x2b066c (0x34000000): a fade that has just started
 
 struct Menu {
-    int index = 0;                       // 0 GOD OF WAR, 1 GOD OF WAR II, 2 bonus, 3 credits
+    int index = 0;                       // 0 GOD OF WAR, 1 GOD OF WAR II, 2 bonus, 3 credits (PC: settings)
     float item_alpha[4] = {1, 0, 0, 0};  // the pictures' fade
     float black = kAlmostMinusOne;       // +0x328: <0 fading in from black, >0 fading out to black, 0 none
     float leave = 0;                     // +0x32c: the pictures fading out after a pick (0..1)
@@ -136,14 +141,15 @@ void update(Menu& m, const Input& in) {
         if (edge(in.right, m.dpad_right)) dir = 1;
         if (dir) m.index = (m.index + dir + 4) % 4;
         if (in.controls) {
-            gowc::platform::pc_menu::open();   // (PC feature) the CONTROLS screen; the pad reads idle while it is open
+            gowc::platform::pc_menu::open(gowc::platform::pc_menu::kBindings);   // (PC feature) the CONTROLS screen: the bindings; the pad reads idle while it is open
         } else if (in.copy) {
             m.change_copy = true;              // (PC feature) the game-copy dialogs (main loop)
         } else if (in.update) {
             m.do_update = true;                // (PC feature) the update, when there is one (main loop)
         } else if (in.cross) {
             if (m.index == 2) m.overlay = kTiny;
-            else m.leave = kTiny;   // 0, 1: start a game; 3: the credits movie
+            else if (m.index == 3) gowc::platform::pc_menu::open(gowc::platform::pc_menu::kSettings);   // (PC feature, k20) SETTINGS, in place of the credits movie
+            else m.leave = kTiny;   // 0, 1: start a game
         } else if (in.circle || in.quit_key) {
             m.quit = true;          // (PC) circle / Esc on the menu quits; the PS3 menu had no way out
         }
@@ -172,10 +178,6 @@ void update(Menu& m, const Input& in) {
             if (m.index == 0 || m.index == 1) {
                 m.launch = m.index;
                 m.quit = true;
-            } else if (m.index == 3) {
-                // the PS3 plays BonusCredits.m2v here; when it ends (movie state 7) the menu comes back
-                m.black = kAlmostMinusOne;
-                m.leave = 0;
             }
         }
     }
@@ -307,6 +309,9 @@ Input read_input(Menu& m) {
     static bool was_cross = false, was_circle = false, was_esc = false, was_triangle = false, was_square = false,
                 was_select = false;
     Input in;
+    // (k20) whether a PC screen was open before this read: the pad read runs it (pc_menu::poll), and the Esc that
+    // closes it there must not also quit the launcher below
+    const bool screen_was_open = gowc::platform::pc_menu::is_open();
     CellPadData pad{};
     if (cellPadGetData(0, &pad) == 0 && pad.len > 0) {
         const u32 d1 = pad.button[2], d2 = pad.button[3];
@@ -324,10 +329,16 @@ Input read_input(Menu& m) {
         in.update = edge(d1 & 0x01, was_select);        // (PC feature) select: update the port
     }
     const HWND w = HWND(gowc::platform::window::hwnd());
-    const bool focus = w && GetForegroundWindow() == w;
+    const bool focus = !gowc::harness::script_only() && w && GetForegroundWindow() == w;
     // (PC feature) Esc closes the controls screen when it is open (platform/pc_menu.cpp), not the launcher
-    const bool esc = focus && (GetAsyncKeyState(VK_ESCAPE) & 0x8000);
-    if (gowc::platform::pc_menu::is_open()) was_esc = true;
+    // PC harness: bindings::key_down(VK_ESCAPE, focus) also honours injected Esc when unfocused / script_only
+    const bool esc = gowc::platform::bindings::key_down(VK_ESCAPE, focus);
+    if (screen_was_open || gowc::platform::pc_menu::is_open()) {
+        was_esc = true;
+        // (k20) and the cross / start that closed it (on its Close row) must not pick SETTINGS again: what is
+        // held counts as pressed before (edge() above already took it in)
+        in.cross = in.circle = in.controls = in.copy = in.update = false;
+    }
     in.quit_key = edge(esc, was_esc);
     if (g_input_resync) {   // (a key or button still down from the dialogs starts nothing)
         g_input_resync = false;
@@ -341,7 +352,18 @@ Input read_input(Menu& m) {
 
 std::vector<u8> g_music;
 
+// PC test aid GOWC_MUTE=1 / GOWC_HEADLESS, as sdk/audio.cpp's: no sound device is touched (the harness runner sets
+// GOWC_MUTE for its runs). Off: nothing changes.
+bool music_muted() {
+    static const bool muted = [] {
+        const char* mute = std::getenv("GOWC_MUTE");
+        return std::getenv("GOWC_HEADLESS") != nullptr || (mute && *mute && *mute != '0');
+    }();
+    return muted;
+}
+
 void start_music() {
+    if (music_muted()) return;
     if (!read_file(std::string(kData) + "bootloader.wav", g_music)) {
         std::fprintf(stderr, "gamesel: no data/bootloader.wav, no music\n");
         return;
@@ -350,6 +372,7 @@ void start_music() {
 }
 
 void set_music_volume(float v) {   // the PS3 set SCREAM groups 1 and 6 to (1 - |black|) * 1024
+    if (music_muted()) return;
     const DWORD q = DWORD(std::clamp(v, 0.0f, 1.0f) * 0xffff);
     waveOutSetVolume(nullptr, q | q << 16);
 }
@@ -435,6 +458,7 @@ void flip(Display& d) {
 
 int main(int, char**) {
     gowc::arena::init();
+    gowc::harness::start(0);   // PC harness: TCP control server when GOWC_HARNESS is set
     gowc::log("[gamesel] version %s\n", gowc::updater::version());
     gowc::updater::clean_old();     // (PC feature) what the last update left behind
     gowc::updater::start_check();   // (PC feature) a newer release? (in the background)
@@ -455,11 +479,19 @@ int main(int, char**) {
         std::fprintf(stderr, "gamesel: cannot read data/gow_bonusoverlay1080.gtf from the game copy\n");
         return 1;
     }
+    {   // (PC feature, k20) CREDITS becomes SETTINGS in all four pictures (kept as they are when not found)
+        uint8_t* pics[4] = {items[0].texels.data(), items[1].texels.data(), items[2].texels.data(), items[3].texels.data()};
+        gowc::gamesel::credits_to_settings(pics, kPitch);
+    }
     static Image items_pc[4];   // (PC feature) the pictures with their baked button hint painted over
     for (int i = 0; i < 4; ++i) {
         items_pc[i] = items[i];
         erase_hint(items_pc[i]);
     }
+
+    // (PC feature) Add to Steam, a row of the PC Settings screen (gamesel/steam_shortcut.h); no Steam here: no row
+    if (gowc::gamesel::steam::init([](const char* p, std::vector<uint8_t>& out) { return read_file(p, out); }))
+        gowc::platform::pc_menu::set_extra_row({"Add to Steam", gowc::gamesel::steam::value, gowc::gamesel::steam::press});
 
     cellPadInit(4);
     Display disp;

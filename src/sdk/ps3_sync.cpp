@@ -2,7 +2,14 @@
 //
 // sys_lwmutex_t / sys_lwcond_t live in game memory with their PS3 sizes; the port keeps a native object
 // per primitive in a table and stores its index in the PS3 structure.
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <cstdlib>
+#include <pthread.h>
+#include <unistd.h>
+#include "platform/linux_compat.h"
+#endif
 
 #include <condition_variable>
 #include <string>
@@ -15,10 +22,12 @@
 #include "gowc/arena.h"
 #include "platform/exit_trace.h"
 #include "platform/time.h"
+#include "platform/harness/harness.h"
 #include "sdk/ps3_api.h"
 
 // fn(arg) called with the stack pointer moved to `top` (rounded down to 16 bytes); back on the old stack after
 extern "C" void gowc_call_on_stack(void (*fn)(void*), void* arg, void* top);
+#ifdef _WIN32
 __asm__(
     ".text\n"
     ".globl gowc_call_on_stack\n"
@@ -34,6 +43,24 @@ __asm__(
     "    movq %rbp, %rsp\n"
     "    popq %rbp\n"
     "    retq\n");
+#else
+__asm__(
+    ".text\n"
+    ".globl gowc_call_on_stack\n"
+    ".type gowc_call_on_stack, @function\n"
+    "gowc_call_on_stack:\n"
+    "    pushq %rbp\n"
+    "    movq %rsp, %rbp\n"
+    "    movq %rdx, %rsp\n"
+    "    andq $-16, %rsp\n"
+    "    movq %rdi, %rax\n"
+    "    movq %rsi, %rdi\n"
+    "    callq *%rax\n"
+    "    movq %rbp, %rsp\n"
+    "    popq %rbp\n"
+    "    retq\n"
+    ".size gowc_call_on_stack, .-gowc_call_on_stack\n");
+#endif
 
 namespace gowc::ps3 {
 
@@ -114,9 +141,20 @@ struct ThreadExit {
     u64 value;
 };
 std::mutex g_thread_lock;
-std::unordered_map<DWORD, u64> g_thread_ids;
+#ifdef _WIN32
+using HostTid = DWORD;
+using HostThread = HANDLE;
+inline HostTid current_host_tid() { return GetCurrentThreadId(); }
+#else
+using HostTid = u64;
+using HostThread = pthread_t;
+inline HostTid current_host_tid() { return u64(::pthread_self()); }
+thread_local uintptr_t g_arena_stack_lo = 0;
+thread_local uintptr_t g_arena_stack_hi = 0;
+#endif
+std::unordered_map<HostTid, u64> g_thread_ids;
 // joinable threads: PS3 id -> handle, and the exit value once the thread ended
-std::unordered_map<u64, HANDLE> g_thread_handles;
+std::unordered_map<u64, HostThread> g_thread_handles;
 std::unordered_map<u64, u64> g_thread_exit_values;
 std::unordered_map<u64, s32> g_thread_prios;   // creation priority (the main thread: 1001)
 u64 g_next_thread_id = 0x01000000;
@@ -146,7 +184,7 @@ void thread_body(void* p) {
 }
 
 u64 self_id() {
-    DWORD tid = GetCurrentThreadId();
+    HostTid tid = current_host_tid();
     std::lock_guard lk(g_thread_lock);
     auto it = g_thread_ids.find(tid);
     if (it != g_thread_ids.end()) return it->second;
@@ -320,6 +358,7 @@ s32 sys_ppu_thread_create(be<u64>* thread_id, sys_ppu_thread_entry entry, u64 ar
     // blocks): a thread's stack must be below 4 GB. Windows puts thread stacks where it likes (above 4 GB
     // once the little free space low down is used), so the thread's body runs on a stack from the arena.
     const u32 stack_bytes = stacksize < 0x100000 ? 0x100000 : (stacksize + 0xffff) & ~0xffffu;
+#ifdef _WIN32
     HANDLE h = CreateThread(
         nullptr, 0x40000,
         [](LPVOID p) -> DWORD {
@@ -346,6 +385,35 @@ s32 sys_ppu_thread_create(be<u64>* thread_id, sys_ppu_thread_entry entry, u64 ar
         },
         new ThreadStart{id, entry, arg, nm, stack_bytes}, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (!h) return CELL_EINVAL;
+#else
+    pthread_t h{};
+    auto* ts = new ThreadStart{id, entry, arg, nm, stack_bytes};
+    if (::pthread_create(
+            &h, nullptr,
+            [](void* p) -> void* {
+                auto* a = static_cast<ThreadStart*>(p);
+                if (!a->name.empty()) gowc::linux_compat::set_thread_name(a->name.c_str());
+                {
+                    std::lock_guard lk(g_thread_lock);
+                    g_thread_ids[current_host_tid()] = a->tid;
+                }
+                u8* stack = static_cast<u8*>(gowc::arena::alloc_block(a->stack_bytes, 0x10000));
+                a->stack_lo = stack;
+                a->stack_hi = stack + a->stack_bytes;
+                g_arena_stack_lo = reinterpret_cast<uintptr_t>(a->stack_lo);
+                g_arena_stack_hi = reinterpret_cast<uintptr_t>(a->stack_hi);
+                gowc_call_on_stack(thread_body, a, a->stack_hi - 64);
+                g_arena_stack_lo = 0;
+                g_arena_stack_hi = 0;
+                gowc::arena::free_block(stack);
+                delete a;
+                return nullptr;
+            },
+            ts) != 0) {
+        delete ts;
+        return CELL_EINVAL;
+    }
+#endif
     {
         std::lock_guard lk(g_thread_lock);
         g_thread_handles[id] = h;
@@ -357,7 +425,7 @@ s32 sys_ppu_thread_create(be<u64>* thread_id, sys_ppu_thread_entry entry, u64 ar
 
 // @sdk sys_ppu_thread_join
 s32 sys_ppu_thread_join(u64 thread_id, be<u64>* exit_value) {
-    HANDLE h;
+    HostThread h;
     {
         std::lock_guard lk(g_thread_lock);
         auto it = g_thread_handles.find(thread_id);
@@ -366,8 +434,12 @@ s32 sys_ppu_thread_join(u64 thread_id, be<u64>* exit_value) {
         h = it->second;
         g_thread_handles.erase(it);
     }
+#ifdef _WIN32
     WaitForSingleObject(h, INFINITE);
     CloseHandle(h);
+#else
+    ::pthread_join(h, nullptr);
+#endif
     std::lock_guard lk(g_thread_lock);
     if (exit_value) *exit_value = g_thread_exit_values[thread_id];
     g_thread_exit_values.erase(thread_id);
@@ -376,7 +448,13 @@ s32 sys_ppu_thread_join(u64 thread_id, be<u64>* exit_value) {
 
 // @sdk sys_timer_usleep
 s32 sys_timer_usleep(u64 usec) {
+    const bool track = gowc::harness::enabled();   // PC harness: exclude usleep from game_ms
+    const auto t0 = track ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     std::this_thread::sleep_for(std::chrono::microseconds(usec));
+    if (track) {
+        const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+        if (dt > 0) gowc::harness::on_game_wait_ns(uint64_t(dt));
+    }
     return CELL_OK;
 }
 
@@ -424,15 +502,55 @@ u64 sys_time_get_timebase_frequency() { return platform::timebase_freq(); }
 void sys_process_exit(s32 status) {
     gowc::log("[ps3] sys_process_exit(%d)\n", status);
     gowc::platform::exit_trace::note("sys_process_exit");
+#ifdef _WIN32
     ExitProcess(UINT(status));
+#else
+    std::_Exit(status);
+#endif
 }
 
 // @sdk sys_process_is_stack
 s32 sys_process_is_stack(const void* p) {
+#ifdef _WIN32
     ULONG_PTR lo, hi;
     GetCurrentThreadStackLimits(&lo, &hi);
     auto v = reinterpret_cast<ULONG_PTR>(p);
     return v >= lo && v < hi ? 1 : 0;
+#else
+    const auto v = reinterpret_cast<uintptr_t>(p);
+    if (g_arena_stack_lo && v >= g_arena_stack_lo && v < g_arena_stack_hi) return 1;
+    pthread_attr_t attr;
+    if (::pthread_getattr_np(::pthread_self(), &attr) == 0) {
+        void* addr = nullptr;
+        size_t sz = 0;
+        if (::pthread_attr_getstack(&attr, &addr, &sz) == 0) {
+            const auto lo = reinterpret_cast<uintptr_t>(addr);
+            ::pthread_attr_destroy(&attr);
+            return v >= lo && v < lo + sz ? 1 : 0;
+        }
+        ::pthread_attr_destroy(&attr);
+    }
+    return 0;
+#endif
 }
+
+#ifndef _WIN32
+// Linux: main thread's OS stack lives at ~0x7fff... (above 4 GB). Switch main onto an 8 MB arena stack
+// so stack-local variables passed to 32-bit addr_of() / bep<T> fit below 4 GB.
+void gowc_run_main_on_arena_stack(int (*fn)(int, char**), int argc, char** argv, int* out_rc) {
+    struct Ctx { int (*fn)(int, char**); int argc; char** argv; int* out_rc; } ctx{fn, argc, argv, out_rc};
+    constexpr u32 kMainStack = 8u << 20;
+    u8* stack = static_cast<u8*>(gowc::arena::alloc_block(kMainStack, 0x10000));
+    g_arena_stack_lo = reinterpret_cast<uintptr_t>(stack);
+    g_arena_stack_hi = reinterpret_cast<uintptr_t>(stack + kMainStack);
+    gowc_call_on_stack([](void* p) {
+        auto* c = static_cast<Ctx*>(p);
+        *c->out_rc = c->fn(c->argc, c->argv);
+    }, &ctx, stack + kMainStack - 64);
+    g_arena_stack_lo = 0;
+    g_arena_stack_hi = 0;
+    gowc::arena::free_block(stack);
+}
+#endif
 
 }  // extern "C"

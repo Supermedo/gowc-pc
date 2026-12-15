@@ -12,6 +12,7 @@
 #include "gow1/mem/heap.h"
 #include "gow1/game/script_entities.h"
 #include "gow1/game/level_system.h"
+#include "gow1/harness/harness_gow1.h"
 #include "sdk/libc.h"
 #include <cstring>
 
@@ -522,7 +523,7 @@ void game_load_read(s32 step) {
         stream_read(names[i], 10);
         stream_read(&flags[i], 1);
     }
-    if (std::getenv("GOWC_FLOWLOG"))   // port debug aid (with game_flow.cpp's flowlog)
+    if (harness::g_var_flow_log.get() > 0)   // port debug aid (GOWC_FLOWLOG / harness var "flow_log", with game_flow.cpp)
         std::fprintf(stderr, "loadlog: step %d hero %d/%d names '%s' %u '%s' %u slots '%s' %x '%s' %x\n", step, s32(hero),
                      s32(g_level_system.hero->index), names[0], flags[0], names[1], flags[1], g_level_system.levels[0]->name,
                      u32(g_level_system.levels[0]->flags), g_level_system.levels[1]->name, u32(g_level_system.levels[1]->flags));

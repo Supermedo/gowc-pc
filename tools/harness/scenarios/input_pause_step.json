@@ -1,0 +1,59 @@
+{
+  // Attach to an already-running game, pause, step deterministic tick counts,
+  // press Cross while paused, and verify ticks advance by the exact stepped amount.
+  "name": "input pause and step",
+  "description": "Attach to running game, verify pause/step/press determinism, and resume cleanly.",
+  "defaults": {
+    "timeout_ms": 15000
+  },
+  "steps": [
+    { "comment": "Isolate harness pad scripts from real keyboard/controller input" },
+    { "cmd": "input_mode", "args": { "script_only": true }, "expect": { "script_only": true } },
+
+    { "comment": "Pause the game thread and record the starting tick" },
+    {
+      "pause": true,
+      "expect": { "paused": true, "parked": true },
+      "save": { "tick_start": "tick" }
+    },
+
+    { "comment": "Step 10 ticks and confirm the game parks again with tick advanced" },
+    {
+      "step": 10,
+      "expect": {
+        "parked": true,
+        "tick": { ">": "$tick_start", "approx": ["$tick_start", 10] }
+      },
+      "save": { "tick_after_step": "tick" }
+    },
+
+    { "comment": "Press Cross for 6 ticks while paused (automatically steps 6 + 2 = 8 ticks)" },
+    {
+      "press": ["cross"],
+      "ticks": 6,
+      "expect": {
+        "parked": true,
+        "tick": { ">": "$tick_after_step", "approx": ["$tick_after_step", 8] }
+      },
+      "save": { "tick_after_press": "tick" }
+    },
+
+    { "comment": "Step 1 more tick and verify status remains paused and parked" },
+    {
+      "step": 1,
+      "expect": {
+        "parked": true,
+        "tick": { ">": "$tick_after_press", "approx": ["$tick_after_press", 1] }
+      }
+    },
+    {
+      "cmd": "status",
+      "expect": { "paused": true, "parked": true }
+    }
+  ],
+  "finally": [
+    { "cmd": "pad_clear" },
+    { "cmd": "input_mode", "args": { "script_only": false } },
+    { "resume": true }
+  ]
+}

@@ -602,6 +602,7 @@ using ExitFn = void (*)(HfsmState*, HfsmState*, Hfsm*, HfsmMsg*);
 namespace gowc::foe {
 void enemy1_exit_none(engine::HfsmState*, engine::HfsmState*, engine::Hfsm*, engine::HfsmMsg*);   // 0x3add70
 void enemy1_child_exit(engine::HfsmState*, engine::HfsmState*, engine::Hfsm*, engine::HfsmMsg*);  // 0x3add7c
+void enemy1_data_child_exit(engine::HfsmState*, engine::HfsmState*, engine::Hfsm*, engine::HfsmMsg*);   // 0x3b331c
 }  // namespace gowc::foe
 
 namespace gowc::game {
@@ -621,14 +622,17 @@ HfsmState* reactive_enter2(Behaviour* b, Hfsm* h, HfsmMsg*);
 
 namespace {
 const BehaviourVt k_reactive_vt2 = {reactive_destruct2, reactive_destroy2, reactive_enter2};   // 0x512950
-// (the exits 0x3b31ac.. are copies of enemy1_child_exit; 0x3b31a8 the root's: nothing)
+// (the exits 0x3b31ac..0x3b32c0 are copies of enemy1_child_exit, the done state's 0x3b331c of enemy1_data_child_exit;
+// 0x3b31a8 the root's: nothing)
 const HfsmStateVt k_reactive_root_vt2 = {reactive_root_handle2, foe::enemy1_exit_none};   // 0x512988
 const HfsmStateVt k_reactive_state_vt2[5] = {
     {reactive_idle_handle2, foe::enemy1_child_exit},   // 0x512998
     {reactive_s1_handle2, foe::enemy1_child_exit},     // 0x5129a8
     {reactive_s2_handle2, foe::enemy1_child_exit},     // 0x5129b8
     {reactive_s3_handle2, foe::enemy1_child_exit},     // 0x5129c8
-    {reactive_done_handle2, foe::enemy1_child_exit},   // 0x5129d8 (parent at +8)
+    // (issue #73) the done state's parent is at +8 (its countdown byte at +4): with the plain child exit, an HFSM
+    // freed in this state (a level unloading, e.g. entering the Colossus) took the countdown (0x0b000000) for its parent
+    {reactive_done_handle2, foe::enemy1_data_child_exit},   // 0x5129d8
 };
 }  // namespace
 

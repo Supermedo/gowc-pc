@@ -10,6 +10,7 @@
 #include "gow1/core/trig.h"
 #include "gow1/vfs/vfs.h"
 #include "gowc/arena.h"
+#include "platform/harness/harness.h"
 #include "platform/settings.h"
 #include "platform/time.h"
 
@@ -84,6 +85,7 @@ u32 clock_ticks() {
 }  // namespace
 
 void pc_frame_step(f32 step);   // src/engine/engine/pc_options.cpp (PC: the Flash movies' clock when unlocked)
+f32 pc_even_frames(f32 frames, f32 percent, f32 least);   // pc_options.cpp (PC: the step kept with the clock)
 f32 g_pc_frames = 1.0f;         // PC: this frame's length in 60 Hz frames when unlocked, else 1 (gow1/engine/pc_frames.h)
 
 // @gow1 001c23d0  the step of the frame about to run
@@ -101,11 +103,17 @@ void frame_timing_update() {
     f32 step = rate_f / 60.0f;
     fr.nominal = step;
     const bool skipped = u32(tm.skip) != 0;
-    // (PC test aid GOWC_FIXED_STEP=1, as GOW2's: every frame steps 1/60 s whatever its wall-clock length, so a
-    // recorded run (GOWC_RECORD) is smooth at any speed. Off by default)
-    static const bool fixed = std::getenv("GOWC_FIXED_STEP") && std::getenv("GOWC_FIXED_STEP")[0] == '1';
+    // (PC test aid GOWC_FIXED_STEP=1 / PC harness "fixed_step", as GOW2's: every frame steps 1/60 s whatever its
+    // wall-clock length, so a recorded or stepped run replays the same way. Off by default)
+    const bool fixed = gowc::harness::fixed_step();
     if (s32(fr.adaptive) == 0 || skipped || fixed) {
         tm.skip = 0;
+        // (PC harness: a fixed step at a lower shown frame rate ("fps_limit") steps the frames each shown frame
+        // stands for, as the adaptive step below does for a steadily late frame, so the game keeps its speed)
+        if (fixed && s32(fr.adaptive) != 0 && !skipped) {
+            const f32 frames = f32(gowc::harness::fixed_step_frames());
+            if (!(rate_f > frames)) step = frames / 60.0f;
+        }
     } else {
         // the frame's length against a 60 Hz frame (115.2 or 96.1 units per percent), clamped to 1..4
         const f32 per = s32(render::g_video._30) == 3 ? 115.2f : 96.1f;
@@ -114,6 +122,7 @@ void frame_timing_update() {
         if (percent > 100.0f) frames = percent < 400.0f ? percent / 100.0f : 4.0f;
         else frames = 100.0f / 100.0f;
         if (!(rate_f > frames)) step = frames / 60.0f;
+        step = pc_even_frames(step * 60.0f, percent, rate_f) / 60.0f;   // PC (issue #26): pc_options.cpp
     }
     // (PC test aid GOWC_FPS_FILE=<file>, as GOW2's: every 5 frames the file's first character, 0 or 1, sets the
     // unlocked frame rate setting, so a pad-scripted run reaches a place first and then goes on unlocked)

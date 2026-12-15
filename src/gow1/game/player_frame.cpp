@@ -29,6 +29,7 @@
 #include "gow1/platform/trophy.h"
 #include "gow1/rope/creature.h"
 #include "gow1/vfs/tweak_template.h"
+#include "gow1/harness/harness_gow1.h"
 
 extern "C" {
 // not decompiled yet
@@ -109,9 +110,9 @@ void player_stick_shake(PlayerCtl* p) {
     f32 a = wl * std::sqrt(std::fmaf(dlx, dlx, dly * dly));
     const f32 b = wr * std::sqrt(std::fmaf(drx, drx, dry * dry));
     if (!(a > b)) a = b;
-    // port debug aid (GOWC_AUTOQTE=1): the stick shaken full left / full right every frame (the
+    // port debug aid (GOWC_AUTOQTE=1 / harness var "auto_qte"): the stick shaken full left / full right every frame (the
     // travel 2 at weight 0.2), so the shake-out links (Medusa's stone, move 121 -> 122) pass at once
-    static const bool auto_shake = std::getenv("GOWC_AUTOQTE") != nullptr;
+    const bool auto_shake = harness::g_var_auto_qte.get() != 0;
     if (auto_shake && !(a > 0.4f)) a = 0.4f;
     f32 m = a + f32(at<be<f32>>(p, 0x50));
     at<be<f32>>(p, 0x50) = m;
