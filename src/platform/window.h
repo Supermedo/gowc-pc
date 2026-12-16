@@ -38,6 +38,9 @@ void add_message_hook(MessageHook hook);
 
 // What closing the window does (default: log and end the process). Called on the window thread.
 void set_close_handler(void (*handler)());
+// (PC feature, issue #74) closes the game as the window's close button does (PC Settings' Exit to desktop / Exit to
+// launcher): the close handler, or the logged end of the process. Any thread.
+void request_close();
 
 #ifndef _WIN32
 // Linux PC feature: Vulkan surface + SDL3 gamepad bridge (no PS3 counterpart)

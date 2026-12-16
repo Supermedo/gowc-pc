@@ -4,11 +4,13 @@
 // registered callbacks are kept so cellSysutilCheckCallback has something to call when that changes.
 // Modules are part of the program, so loading one does nothing. PSN (sceNp) stays offline.
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <unordered_map>
 
 #include "sdk/libc.h"
 #include "sdk/ps3_api.h"
+#include "platform/trophies.h"
 
 using namespace gowc;
 
@@ -64,8 +66,16 @@ s32 sceNpTrophyInit(void*, u32, u32, u64) { return 0; }
 // @sdk sceNpTrophyTerm
 s32 sceNpTrophyTerm() { return 0; }
 // @sdk sceNpTrophyCreateContext
-s32 sceNpTrophyCreateContext(be<u32>* ctx, const void*, const void*, u64) {
+// (PC feature) the set is read from the game copy's trophy pack: platform/trophies.h. comm_id is the
+// SceNpCommunicationId: 9 characters ("NPWR00950"), a 0, the number
+s32 sceNpTrophyCreateContext(be<u32>* ctx, const void* comm_id, const void*, u64) {
     *ctx = 1;
+    if (comm_id) {
+        const char* c = static_cast<const char*>(comm_id);
+        char id[10] = {};
+        std::memcpy(id, c, 9);
+        gowc::platform::trophies::open_set(id, static_cast<unsigned char>(c[10]));
+    }
     return 0;
 }
 // @sdk sceNpTrophyDestroyContext
@@ -85,10 +95,11 @@ s32 sceNpTrophyGetRequiredDiskSpace(u32, u32, be<u64>* bytes, u64) {
     return 0;
 }
 // @sdk sceNpTrophyUnlockTrophy
+// (PC feature) kept and shown: platform/trophies.h
 s32 sceNpTrophyUnlockTrophy(u32, u32, s32 trophy_id, be<s32>* platinum_id) {
     std::printf("trophy %d unlocked\n", trophy_id);
     std::fflush(stdout);
-    *platinum_id = -1;
+    *platinum_id = gowc::platform::trophies::unlock(trophy_id);
     return 0;
 }
 

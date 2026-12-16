@@ -239,13 +239,13 @@ void seek_pcm(f32 sec, QueuedFile* qf);               // 0x3f4ac0
 void seek_vag(f32 sec, QueuedFile* qf);               // 0x3f4bf0
 s32 dec_open_nop();                                  // 0x3f4d60 → -1
 s32 dec_open_nop2();                                 // 0x3f4d68 → -1
-s32 dec_open_mem(u32 base, u32** out);               // 0x3f4d70 slot in g_9491e0
+s32 dec_open_mem(u32 base, s32* out);                // 0x3f4d70 slot in g_9491e0 (handle: its 32-bit address)
 s32 dec_read_nop();                                  // 0x3f4df0 → -1
-s32 dec_seek_mem(u32* slot, s64 off, s32 whence);    // 0x3f4df8
+s32 dec_seek_mem(u32 h, s64 off, s32 whence);        // 0x3f4df8
 s32 dec_tell_nop();                                  // 0x3f4ea0 → -1
-s32 dec_close_mem(u32* slot);                        // 0x3f4ea8
+s32 dec_close_mem(u32 h);                            // 0x3f4ea8
 s32 dec_ok();                                        // 0x3f4ed0 → 0
-s32 dec_read_mem(u32* slot, void* dst, u32 nbytes, s32* got);  // 0x3f6c48
+s32 dec_read_mem(u32 h, void* dst, u32 nbytes, s32* got);  // 0x3f6c48
 s32 open_xvag(Stream* s, QueuedFile* qf);            // 0x3f4f00 XVAG header @qf+0x160
 s32 open_vag(Stream* s, QueuedFile* qf);             // 0x3f5200 VAGp 0x30 header
 s32 open_wav(Stream* s, QueuedFile* qf);             // 0x3f53c8 RIFF PCM16

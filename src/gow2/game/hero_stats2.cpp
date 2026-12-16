@@ -977,14 +977,17 @@ u32 hero_item_max2(u8*, u32 item) {
     }
 }
 
-// @gow2 00089a50  a per-item byte of the hero state (0 for the others)
+// @gow2 00089a50  a per-item byte of the hero state (0 for the others). The PS3 jump table (0x89a74): 1 +0x8d,
+// 2 (Cronos' Rage) +0x8c, 3 (Typhon's Bane) +0x8e, 6 (Atlas Quake) +0x8b, 14..17 +0x8f..+0x92. (issue #86: items
+// 2, 3 and 6 were read one byte off each other, so Typhon's Bane went by Cronos' Rage's level: the bow unseen and
+// its tornado / tempest locked while Cronos' Rage was lower; Cronos' Rage by Atlas Quake's, Atlas Quake by Typhon's.)
 u8 hero_item_byte2(u32 item) {
     if (item > 0x11) return 0;
     switch (item) {
     case 1: return H()._8d;
-    case 2: return H()._8b;
-    case 3: return H()._8c;
-    case 6: return H()._8e;
+    case 2: return H()._8c;
+    case 3: return H()._8e;
+    case 6: return H()._8b;
     case 14: return H()._8f;
     case 15: return H()._90;
     case 16: return H()._91;

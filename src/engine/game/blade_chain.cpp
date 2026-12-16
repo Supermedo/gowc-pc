@@ -4,7 +4,9 @@
 // the rope tweaks 0x50e84c, GOW2 the GBL block +0x9c), which the callers pass in.
 #include "engine/game/blade_chain.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <initializer_list>
 
 #include "gow1/engine/object.h"
@@ -117,6 +119,17 @@ V4 shadow_point(const V4& x, const V4& n, f32 d, const V4& from) {
     const f32 t = (d + std::fma(n.z, x.z, std::fma(n.x, x.x, n.y * x.y))) /
                   std::fma(n.z, dx.z, std::fma(n.x, dx.x, n.y * dx.y));
     return {x.x - dx.x * t, x.y - dx.y * t, x.z - dx.z * t, 1.0f - (1.0f - from.w) * t};
+}
+
+// (PC, issue #42) a cast that lands too far from its chain point: more than 6 times the point's height over the
+// plane (the light within ~10 degrees of the plane, or a steep plane such as a pillar's side the ray found), at least
+// 8 units, or not a number. The game casts with no such check (PS3 0xc4f24 / 0xc69f8), so for a frame the chain's
+// shadow became a long dark band across the floor and walls (seen at the Desert of Lost Souls horn).
+bool cast_far(const V4& x, const V4& sp, const V4& n, f32 d) {
+    const f32 h = std::fabs(d + std::fma(n.z, x.z, std::fma(n.x, x.x, n.y * x.y)));
+    const f32 dx = sp.x - x.x, dy = sp.y - x.y, dz = sp.z - x.z;
+    const f32 limit = std::max(h * 6.0f, 8.0f * 16.0f);
+    return !(dx * dx + dy * dy + dz * dz <= limit * limit);
 }
 
 }  // namespace
@@ -286,9 +299,14 @@ void blade_chain_draw(const BladeChainDraw& fx, const V4& p0, const V4& d0, cons
     be<u32>* st = batch_data(fx.stencil, 0, 0);
     const f32 S8 = shadow_d * 16.0f * 8.0f;
     V4 prev_s{}, prev_p{};   // the last shadow point and its side (x S8)
+    // (PC, issue #42) a cast too far from the chain anywhere: no shadow this frame (all its records blanked at the
+    // end, as with no ground). GOWC_CHAIN_SHADOW_GUARD=0: off (the PS3's long band)
+    static const bool guard = [] { const char* e = std::getenv("GOWC_CHAIN_SHADOW_GUARD"); return !(e && *e == '0'); }();
+    bool shadow_far = false;
     if (fx.shadow) {
         // P1 cast with w 1 (its own w is not used)
         prev_s = shadow_point(V4{P1.x, P1.y, P1.z, 1.0f}, n, plane_d, from);
+        if (guard && cast_far(P1, prev_s, n, plane_d)) shadow_far = true;
         const V4 perp = normalized(cross(n, d1));
         prev_p = {perp.x * S8, perp.y * S8, perp.z * S8, 0.0f};
     }
@@ -377,6 +395,7 @@ void blade_chain_draw(const BladeChainDraw& fx, const V4& p0, const V4& d0, cons
                 break;
             }
             const V4 sp = shadow_point(x, n, plane_d, from);
+            if (guard && cast_far(x, sp, n, plane_d)) shadow_far = true;
             const V4 perp = normalized(cross(n, dir));
             const V4 p{perp.x * S8, perp.y * S8, perp.z * S8, 0.0f};
             const V4 a_lo{prev_s.x - prev_p.x, prev_s.y - prev_p.y, prev_s.z - prev_p.z, 0.0f};
@@ -449,7 +468,9 @@ void blade_chain_draw(const BladeChainDraw& fx, const V4& p0, const V4& d0, cons
             batch_blank(fx.glow, r);
         }
     }
-    if (fx.st_records > st_rec) {
+    if (shadow_far) {
+        for (s32 r = 0; fx.st_records > r; ++r) batch_blank(fx.stencil, r);
+    } else if (fx.st_records > st_rec) {
         s32 r = st_rec;
         if (st_verts != 0) {
             batch_set_count(fx.stencil, r, u32(st_verts) | 0x8000);

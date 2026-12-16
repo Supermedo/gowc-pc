@@ -7,6 +7,7 @@
 // answers "last". The PS3's system files are not made: the directory's PARAM.SFO is replaced by PARAM.BIN,
 // the raw CellSaveDataSystemFileParam the save set; secure files are kept unencrypted.
 #include "sdk/savedata.h"
+#include "platform/game_exit.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -20,6 +21,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -100,6 +102,9 @@ bool file_op(const fs::path& dir, const CellSaveDataFileSet& set, u32* moved) {
 s32 auto_load_save(bool save, const char* dir_name, CellSaveDataSetBuf* set_buf, CellSaveDataStatCallback func_stat,
                    CellSaveDataFileCallback func_file, void* userdata) {
     if (!dir_name || !set_buf || !func_stat || !func_file) return s32(kCellSaveDataErrorParam);
+    // (PC feature, issue #74) PC Settings' Exit rows wait for a save being written
+    std::optional<gowc::platform::game_exit::SaveWrite> writing;
+    if (save) writing.emplace();
     const fs::path dir = savedata_root() / dir_name;
     std::error_code ec;
     const bool exists = fs::is_directory(dir, ec);

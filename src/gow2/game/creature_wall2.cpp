@@ -193,9 +193,10 @@ s32 creature_ceiling_to_wall2(u8* c, engine::Vec4* p) {
 }
 
 // @gow2 0006aaa0  room to hang off a ledge: a segment from p - row 1 * size.y + n * size.y along -n by size.z / 2 +
-// size.y (n: row 2, negated without +0x16c bit 8) must hit a material without surface flag 0x20 (+0x258's table) and
-// with ground flag 0x10 (+0x254's), and the point half the body depth out from it must be clear from p: 1. Else 0.
-// Checked against the asm.
+// size.y (n: row 2, negated without +0x16c bit 8) must hit a material with neither flag 0x20 (bitfield0) nor
+// NoWallHang (bitfield1 0x10), and the point half the body depth out from it must be clear from p: 1. Else 0.
+// Checked against the asm (issue #77: the NoWallHang test was the wrong way round, so the R1 drop from a ledge to a
+// hang never found a wall it could use).
 s32 creature_hang_off_test2(u8* c, engine::Vec4* p) {
     engine::Vec4 n = vec_at(c + 0x70);
     if (!(u32(w(c, 0x16c)) & 0x100)) n = engine::Vec4{-f32(n.x), -f32(n.y), -f32(n.z), -f32(n.w)};
@@ -225,7 +226,7 @@ s32 creature_hang_off_test2(u8* c, engine::Vec4* p) {
     const u32 mat = h.material;
     if (mat == 0) return 0;
     if (u32(w(p8(mat + u32(g_00576838)), 0)) & 0x20) return 0;
-    if (!(u32(w(p8(mat + u32(g_0057683c)), 0)) & 0x10)) return 0;
+    if (u32(w(p8(mat + u32(g_0057683c)), 0)) & 0x10) return 0;   // (NoWallHang)
     const engine::Vec4 to{std::fmaf(sz * f32(h.normal.x), 0.5f, f32(h.point.x)),
                           std::fmaf(sz * f32(h.normal.y), 0.5f, f32(h.point.y)),
                           std::fmaf(sz * f32(h.normal.z), 0.5f, f32(h.point.z)),

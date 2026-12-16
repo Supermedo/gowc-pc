@@ -23,6 +23,8 @@ uint64_t hash_vp(const uint32_t* ucode, uint32_t start);
 struct FpKey {
     uint8_t tex_dim[16];          // 0 unused, 1 = 1D, 2 = 2D, 3 = 3D, 4 = cube
     uint16_t shadow_mask;         // textures sampled with depth compare
+    uint16_t conv_mask;           // (issue #75) textures sampled with the RSX convolution filter (fp.cpp tex); 0 keeps
+                                  // the hash of every other program as it was (the key's bytes are hashed)
     uint32_t ctrl;                // SHADER_CONTROL
 };
 struct FpProgram {

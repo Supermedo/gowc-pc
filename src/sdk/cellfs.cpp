@@ -344,6 +344,10 @@ u64 unix_time(const FILETIME& ft) {
 #endif
 
 }  // namespace
+
+// (PC feature: platform/trophies.cpp keeps the trophies there too)
+std::filesystem::path user_data_root() { return user_root(); }
+
 }  // namespace gowc::ps3
 
 using namespace gowc;

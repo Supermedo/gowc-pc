@@ -60,11 +60,69 @@ s32 pc_flash_ticks(const void* player, s32 ticks) {
     return it == g_flash_offset.end() ? ticks : ticks + g_frame_offset - it->second;
 }
 
+// (issue #85) the Options lists' Resolution row. It is the PS2's Sound Mode row, three values the movie shows as three
+// frames (Mono / Stereo / Surround), and PC Settings has four resolutions (720p, 1080p, 1440p, 4K): with 1080p set the
+// row showed 1440p and changing it never gave 1080p. Now the row's value is the frame the movie shows, and each frame's
+// label is the resolution it stands for at the time (pc_res_label): a press goes to the next frame (the movie's way,
+// + 1, or - 1 for GOW1's left, with its wrap), which is relabelled with the next resolution, and that one is set. Both
+// movies read the value again at every press, so the row steps through all four.
+namespace {
+constexpr const char* kResNames[4] = {"720p", "1080p", "1440p", "4K"};
+s32 g_res_frame = -1;   // the frame showing the current resolution (-1: not yet asked)
+s32 g_res_of[3] = {};   // each frame's resolution step
+u32 g_res_gen = 0;      // changes with the labels
+
+// the labels following the resolution (set here or in PC Settings); the frame the movie shows stays
+void res_sync() {
+    const s32 c = platform::pc_menu::resolution_step();
+    if (g_res_frame < 0) {
+        static const s32 kFrame[4] = {0, 1, 1, 2};   // 720p, 1440p and 4K on the frames they always had
+        g_res_frame = kFrame[c];
+    } else if (g_res_of[g_res_frame] == c) {
+        return;
+    }
+    for (s32 f = 0; f < 3; ++f) g_res_of[f] = (c + f - g_res_frame + 4) % 4;
+    ++g_res_gen;
+}
+
+// the movie set the row to frame v
+void res_set(s32 v) {
+    res_sync();
+    v = (v % 3 + 3) % 3;
+    const s32 d = (v - g_res_frame + 3) % 3;   // 1: the next frame, 2: the one before
+    if (d == 0) return;
+    const s32 step = d == 1 ? 1 : 3;
+    const s32 c = (g_res_of[g_res_frame] + step) % 4;
+    g_res_of[v] = c;                                 // the frame it goes to shows the new one; the frame it
+    g_res_of[3 - v - g_res_frame] = (c + step) % 4;  // leaves keeps its label (GOW1 fades it out), the third the next
+    g_res_frame = v;
+    ++g_res_gen;
+    platform::pc_menu::set_resolution_step(c);
+}
+}  // namespace
+
+// the Resolution row's label on frame f (0..2), and a number that changes whenever the labels do
+const char* pc_res_label(s32 f) {
+    res_sync();
+    return kResNames[g_res_of[(f % 3 + 3) % 3]];
+}
+u32 pc_res_label_gen() {
+    res_sync();
+    return g_res_gen;
+}
+
 // the "PS2_" source's read of a PC variable: true (an int) when `name` is one
 bool pc_option_get(const char* name, u32* type, const void** val) {
     const int k = platform::settings::menu_var(name);
     if (k < 0) return false;
     const auto key = platform::settings::Key(k);
+    if (key == platform::settings::kRenderScale) {   // (issue #85) the Resolution row: the frame it shows
+        res_sync();
+        g_words[k] = u32(g_res_frame);
+        *type = 7;
+        *val = &g_words[k];
+        return true;
+    }
     g_words[k] = u32(platform::settings::menu_value(key, platform::settings::get(key)));
     *type = 7;
     *val = &g_words[k];
@@ -82,6 +140,10 @@ bool pc_option_set(const char* name, u32 type, const void* val) {
     const int k = platform::settings::menu_var(name);
     if (k < 0) return false;
     const auto key = platform::settings::Key(k);
+    if (key == platform::settings::kRenderScale) {   // (issue #85) the Resolution row went to another frame
+        res_set(value_int(type, val));
+        return true;
+    }
     platform::settings::set(key, platform::settings::from_menu(key, value_int(type, val)));
     return true;
 }

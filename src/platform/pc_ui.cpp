@@ -304,6 +304,60 @@ void rule(Canvas& c, float x0, float x1, float y, float alpha) {
     });
 }
 
+void image(Canvas& c, float x0, float y0, float x1, float y1, const uint32_t* src, int sw, int sh, float alpha,
+           uint64_t key, float grey) {
+    if (c.sig) {
+        sig_mix(c, uint64_t(0x800));
+        sig_mix(c, key);
+        for (float v : {x0, y0, x1, y1, alpha, grey}) sig_mix(c, v);
+        return;
+    }
+    if (!src || sw <= 0 || sh <= 0 || alpha <= 0.0f) return;
+    const int ix0 = int(std::lround(x0)), iy0 = int(std::lround(y0));
+    const int dw = int(std::lround(x1)) - ix0, dh = int(std::lround(y1)) - iy0;
+    if (dw <= 0 || dh <= 0) return;
+    const float sx = float(sw) / float(dw), sy = float(sh) / float(dh);
+    const uint32_t ka = uint32_t(std::lround(clamp01(alpha) * 256.0f));
+    const uint32_t kg = uint32_t(std::lround(clamp01(grey) * 256.0f));
+    for (int y = 0; y < dh; ++y) {
+        const int dy = iy0 + y;
+        if (dy < 0 || dy >= c.h) continue;
+        const int v0 = std::min(sh - 1, int(float(y) * sy)), v1 = std::max(v0 + 1, std::min(sh, int(float(y + 1) * sy)));
+        uint32_t* row = c.px + size_t(dy) * c.stride;
+        for (int x = 0; x < dw; ++x) {
+            const int dx = ix0 + x;
+            if (dx < 0 || dx >= c.w) continue;
+            const int u0 = std::min(sw - 1, int(float(x) * sx)), u1 = std::max(u0 + 1, std::min(sw, int(float(x + 1) * sx)));
+            uint32_t b = 0, g = 0, r = 0, a = 0, n = 0;
+            for (int v = v0; v < v1; ++v) {
+                const uint32_t* s = src + size_t(v) * sw;
+                for (int u = u0; u < u1; ++u) {
+                    const uint32_t p = s[u];
+                    b += p & 0xff;
+                    g += (p >> 8) & 0xff;
+                    r += (p >> 16) & 0xff;
+                    a += p >> 24;
+                    ++n;
+                }
+            }
+            b /= n; g /= n; r /= n; a /= n;
+            if (kg) {
+                const uint32_t l = (r * 77 + g * 150 + b * 29) >> 8;
+                r = (r * (256 - kg) + l * kg) >> 8;
+                g = (g * (256 - kg) + l * kg) >> 8;
+                b = (b * (256 - kg) + l * kg) >> 8;
+            }
+            if (ka < 256) { b = b * ka >> 8; g = g * ka >> 8; r = r * ka >> 8; a = a * ka >> 8; }
+            if (!a) continue;
+            uint32_t& d = row[dx];
+            const uint32_t k = 255 - a;
+            const uint32_t nb = b + ((d & 0xff) * k + 127) / 255, ng = g + (((d >> 8) & 0xff) * k + 127) / 255;
+            const uint32_t nr = r + (((d >> 16) & 0xff) * k + 127) / 255, na = a + ((d >> 24) * k + 127) / 255;
+            d = std::min(255u, nb) | std::min(255u, ng) << 8 | std::min(255u, nr) << 16 | std::min(255u, na) << 24;
+        }
+    }
+}
+
 float text_width(const char* s, float px) {
     std::lock_guard lk(g_font_lock);
     std::vector<Run> rs;
