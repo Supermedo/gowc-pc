@@ -505,9 +505,9 @@ u32 creature_cling_test2(u8* c, engine::Vec4* p, engine::Vec4 from) {
         if (level_hit_segment2(level, vec(q2), vec(e2)) == 0) return 0;
         keep();
         if (level_hit_segment2(level, vec(q2), vec(sub(e2, hr2))) == 0) return 0;
-        // (GOW2 0x6e820 joins the upper pair's code with the first hit's normal z still in the register that holds
-        // its point x there: the wall's normal and p below use normal.z as the first point's x)
-        first_p.x = first_n.z;
+        // (GOW2 0x6e820 joins the upper pair's code at 0x6e2ec, before its fmr f27, f26 at 0x6e2f0, so the first
+        // point's x is the hit's own x (f26) here too, as in the upper pair. The port once used the hit's normal z,
+        // which put a hanging creature at about half its x when the stick moved it: thrown off the ledge)
     }
     const CollHit2& g2 = coll_hit2();   // the second of the pair
     const V4 sp = ld(g2.point);

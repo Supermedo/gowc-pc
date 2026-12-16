@@ -13,11 +13,13 @@ static inline short GetAsyncKeyState(int) { return 0; }
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <vector>
 
 #include "platform/rsx/upscale.h"
 #include "platform/settings.h"
+#include "platform/trophies.h"
 #include "platform/window.h"
 
 namespace gowc::platform::pc_menu {
@@ -38,10 +40,11 @@ constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kFovRow
               kTexRow = 13, kVibRow = 14, kAudioRow = 15,
               kFirstAction = 16, kKeyRow = kFirstAction + bd::kActionCount,
               kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kExtraRow = kCloseRow + 1, kExtraMax = 4,
-              kRows = kExtraRow + kExtraMax;
+              kTrophyRow = kExtraRow + kExtraMax, kRows = kTrophyRow + 1;
 constexpr int kVisible = 11;   // list lines shown at once
+constexpr int kTrophyVisible = 7;   // (PC feature: trophies) trophies shown at once on the Trophies page
 using Mode = pc_menu::Mode;
-constexpr Mode kModeSettings = pc_menu::kSettings, kModeBindings = pc_menu::kBindings;
+constexpr Mode kModeSettings = pc_menu::kSettings, kModeBindings = pc_menu::kBindings, kModeTrophies = pc_menu::kTrophies;
 
 // (PC) the upscaler rows offer only what this PC can use; they apply at once (settings.ini Upscaler,
 // UpscaleMode, Sharpness)
@@ -151,6 +154,7 @@ std::vector<int> rows_of(int mode) {
         for (int i : {kDispRow, kWinRow, kResRow, kUpsRow, kUpsModeRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
                       kMaxFpsRow, kFovRow, kDistRow, kVibRow, kAudioRow})
             r.push_back(i);
+        if (trophies::loaded()) r.push_back(kTrophyRow);   // (PC feature: the game's trophies, once its set is read)
         for (int i = 0; i < g_extra_count; ++i)
             if (!g_extra[i].last) r.push_back(kExtraRow + i);
     } else {
@@ -181,6 +185,7 @@ struct State {
     int guard = 0;            // after closing: frames the game still sees an idle pad (until all is let go)
     Clock::time_point guard_start;   // (issue #80) when the guard began: it ends after kGuardMax at the latest
     int win_idx = -1;         // (k20) the window size picked on the Window size row since the screen opened
+    int tsel = 0, ttop = 0;   // (PC feature) the Trophies page: the trophy selected, the first one shown
 };
 std::mutex g_lock;
 State g;
@@ -335,6 +340,34 @@ void run(const bd::RawPad* p, bool focused) {
         return;
     }
     const Nav e = g_edges.step(raw);
+    if (g.mode == kModeTrophies) {   // (PC feature) the trophy list: up / down (left / right a page), Back to PC Settings
+        const int n = trophies::count();
+        if (e.menu) {
+            close_menu();
+            return;
+        }
+        if (e.back) {
+            g.mode = kModeSettings;
+            g.sel = kTrophyRow;
+            keep_visible();
+            return;
+        }
+        if (n > 0) {
+            if (e.up) g.tsel = (g.tsel + n - 1) % n;
+            if (e.down) g.tsel = (g.tsel + 1) % n;
+            if (e.left) g.tsel = std::max(0, g.tsel - kTrophyVisible);
+            if (e.right) g.tsel = std::min(n - 1, g.tsel + kTrophyVisible);
+            if (g.tsel < g.ttop) g.ttop = g.tsel;
+            if (g.tsel >= g.ttop + kTrophyVisible) g.ttop = g.tsel - kTrophyVisible + 1;
+        }
+        return;
+    }
+    if (g.sel == kTrophyRow && (e.ok || e.right)) {   // (PC feature) opens the Trophies page
+        g.mode = kModeTrophies;
+        g.tsel = g.ttop = 0;
+        g.ask = -1;
+        return;
+    }
     if (e.back || e.menu) {
         if (g.ask >= 0) g.ask = -1;
         else close_menu();
@@ -416,6 +449,11 @@ void run(const bd::RawPad* p, bool focused) {
 
 }  // namespace
 
+int resolution_step() { return res_index(); }
+void set_resolution_step(int step) {
+    if (step >= 0 && step < kResCount) res_set(step);
+}
+
 void add_extra_row(const ExtraRow& row) {
     std::lock_guard lk(g_lock);
     if (g_extra_count < kExtraMax) g_extra[g_extra_count++] = row;
@@ -426,8 +464,9 @@ void open(Mode mode) {
     if (g.open) return;
     g.open = true;
     g.mode = mode;
-    g.sel = mode == kModeBindings ? kFirstAction : rows_of(mode).front();
+    g.sel = mode == kModeBindings ? kFirstAction : mode == kModeTrophies ? kTrophyRow : rows_of(mode).front();
     g.top = 0;
+    g.tsel = g.ttop = 0;
     g.win_idx = -1;
     g.capture = 0;
     g.ask = -1;
@@ -464,6 +503,93 @@ bool poll(const bd::RawPad* pad, bool focused) {
     return true;
 }
 
+// (PC feature: trophies.h) the Trophies page: the game's trophies from its own trophy pack, each with its icon (grey
+// while locked), name, description, grade and the day it was unlocked; a hidden one stays hidden until unlocked
+static void draw_trophies(ui::Canvas& c, const State& s) {
+    using namespace ui;
+    const float k = float(c.h) / 720.0f, cx = float(c.w) * 0.5f;
+    fill(c, 0, 0, float(c.w), float(c.h), Rgba{0, 0, 0, 0.55f});
+    const float x0 = cx - 470 * k, x1 = cx + 470 * k, y0 = 34 * k, y1 = 690 * k;
+    panel(c, x0, y0, x1, y1);
+    text(c, cx, 78 * k, "Trophies", 34 * k, kTitle, 1);
+    rule(c, x0 + 60 * k, x1 - 60 * k, 108 * k);
+    const int n = trophies::count(), got = trophies::unlocked_count();
+    text(c, x0 + 60 * k, 134 * k, trophies::set_title(), 17 * k, kGold, 0);
+    char prog[64];
+    std::snprintf(prog, sizeof prog, "%d of %d unlocked  (%d%%)", got, n, n ? got * 100 / n : 0);
+    text(c, x1 - 60 * k, 134 * k, prog, 17 * k, kTitle, 2);
+    const float bx0 = x0 + 60 * k, bx1 = x1 - 60 * k, by = 156 * k;
+    fill(c, bx0, by - 2 * k, bx1, by + 2 * k, Rgba{0.22f, 0.16f, 0.08f, 0.9f});
+    if (n && got) fill(c, bx0, by - 2 * k, bx0 + (bx1 - bx0) * float(got) / float(n), by + 2 * k, Rgba{0.95f, 0.78f, 0.38f, 1.0f});
+
+    const float row_h = 62 * k, list_y = 198 * k;   // (row centres)
+    const float ih = 50 * k, ix = x0 + 56 * k, tx = ix + ih + 18 * k, gx = x1 - 186 * k;
+    for (int line = 0; line < kTrophyVisible; ++line) {
+        const int i = s.ttop + line;
+        trophies::Info t;
+        if (i >= n || !trophies::info(i, t)) break;
+        const float y = list_y + float(line) * row_h, iy = y - ih * 0.5f;
+        const bool selr = i == s.tsel, secret = t.hidden && !t.unlocked;
+        if (selr) fill(c, x0 + 30 * k, y - row_h * 0.47f, x1 - 30 * k, y + row_h * 0.47f, Rgba{0.86f, 0.68f, 0.34f, 0.10f});
+        // the icon in a frame of its grade's colour (dark while locked)
+        Rgba frame = trophies::grade_colour(t.grade);
+        if (!t.unlocked) frame = Rgba{0.30f, 0.24f, 0.16f, 1.0f};
+        fill(c, ix - 2 * k, iy - 2 * k, ix + ih + 2 * k, iy + ih + 2 * k, frame);
+        fill(c, ix, iy, ix + ih, iy + ih, Rgba{0.05f, 0.03f, 0.02f, 1.0f});
+        if (secret) text(c, ix + ih * 0.5f, y, "?", 26 * k, kDim, 1);
+        else if (t.icon) image(c, ix, iy, ix + ih, iy + ih, t.icon, t.icon_w, t.icon_h, t.unlocked ? 1.0f : 0.5f,
+                               uint64_t(t.id) + 1, t.unlocked ? 0.0f : 1.0f);
+        // the name and description (smaller letters when one would run into the grade)
+        const char* name = secret ? "Hidden trophy" : t.name;
+        const char* detail = secret ? "Unlock it to see what it is" : t.detail;
+        const float room = gx - 24 * k - tx;
+        float npx = 19 * k, dpx = 13 * k;
+        if (const float w = text_width(name, npx); w > room) npx *= room / w;
+        if (const float w = text_width(detail, dpx); w > room) dpx *= room / w;
+        text(c, tx, y - 11 * k, name, npx, selr ? kSelected : t.unlocked ? kTitle : kDim, 0);
+        text(c, tx, y + 13 * k, detail, dpx, kDim, 0);
+        // the grade, and the day it was unlocked
+        trophies::grade_gem(c, gx + 6 * k, y - 11 * k, 6 * k, t.grade, t.unlocked ? 1.0f : 0.45f);
+        text(c, gx + 20 * k, y - 11 * k, trophies::grade_name(t.grade), 15 * k, t.unlocked ? kGold : kDim, 0);
+        char when[32] = "Locked";
+        if (t.unlocked) {
+            std::snprintf(when, sizeof when, "Unlocked");
+            if (t.time > 0) {
+                const std::time_t tt = std::time_t(t.time);
+                std::tm tm{};
+#ifdef _WIN32
+                localtime_s(&tm, &tt);
+#else
+                localtime_r(&tt, &tm);
+#endif
+                std::strftime(when, sizeof when, "%Y-%m-%d", &tm);
+            }
+        }
+        text(c, gx + 20 * k, y + 13 * k, when, 12 * k, kDim, 0);
+    }
+    if (n == 0) text(c, cx, 360 * k, "No trophies: the game copy has no trophy pack", 18 * k, kDim, 1);
+    // the scroll position
+    if (n > kTrophyVisible) {
+        const float sx = x1 - 34 * k, sy0 = list_y - row_h * 0.5f, sy1 = list_y + (kTrophyVisible - 0.5f) * row_h;
+        fill(c, sx - 1 * k, sy0, sx + 1 * k, sy1, Rgba{0.55f, 0.42f, 0.2f, 0.6f});
+        const float a = sy0 + (sy1 - sy0) * float(s.ttop) / float(n), b = sy0 + (sy1 - sy0) * float(s.ttop + kTrophyVisible) / float(n);
+        fill(c, sx - 3 * k, a, sx + 3 * k, b, Rgba{0.95f, 0.78f, 0.38f, 0.9f});
+    }
+    rule(c, x0 + 60 * k, x1 - 60 * k, y1 - 50 * k);
+    const float hy = y1 - 26 * k, hih = 26 * k;
+    float x = x0 + 70 * k;
+    if (bd::icon_set() == 2) {
+        const float w = key_icon_width("Esc", hih);
+        key_icon(c, x + w * 0.5f, hy, hih, "Esc");
+        x += w + 8 * k;
+    } else {
+        pad_icon(c, x + hih * 0.5f, hy, hih, bd::kPadB);
+        x += hih + 8 * k;
+    }
+    text(c, x, hy, "Back", 16 * k, kTitle, 0);
+    text(c, x1 - 70 * k, hy, "Kept in userdata/trophies", 14 * k, kDim, 2);
+}
+
 void draw(ui::Canvas& c) {
     State s;
     {
@@ -472,6 +598,10 @@ void draw(ui::Canvas& c) {
         s = g;
     }
     using namespace ui;
+    if (s.mode == kModeTrophies) {
+        draw_trophies(c, s);
+        return;
+    }
     const float k = float(c.h) / 720.0f;
     const float cx = float(c.w) * 0.5f;
     // the game behind is darkened
@@ -615,6 +745,12 @@ void draw(ui::Canvas& c) {
             pad_icon(c, c_pad - 26 * k, y, pih, bd::kPadView);
             text(c, c_pad, y, "+", 18 * k, kDim, 1);
             pad_icon(c, c_pad + 26 * k, y, pih, bd::kPadMenu);
+        } else if (row == kTrophyRow) {   // (PC feature) the game's trophies: how many are unlocked, Enter the list
+            const float wn = text(c, c_name, y, "Trophies", 22 * k, ts, 0);
+            text(c, c_name + wn + 14 * k, y, "the game's own", 14 * k, kDim, 0);
+            char v[48];
+            std::snprintf(v, sizeof v, "%d / %d  >", trophies::unlocked_count(), trophies::count());
+            text(c, c_k2 + 60 * k, y, v, 22 * k, selr ? kSelected : kGold, 1);
         } else if (extra_row(row)) {   // (PC feature) the program's own rows
             const ExtraRow& x = g_extra[row - kExtraRow];
             const bool asking = x.ask && s.ask == row;

@@ -29,6 +29,9 @@ gowc::s32 fn_0031bb2c(void* f);
 
 namespace gowc::engine {
 
+const char* pc_res_label(s32 frame);   // engine/pc_options.cpp (issue #85: the Resolution row's labels)
+u32 pc_res_label_gen();
+
 namespace {
 
 using namespace flp;
@@ -525,7 +528,8 @@ FlpBind g_shell_binds[] = {   // @gow1 0052f684
     {78, 0, "Loading... please wait.", nullptr, nullptr, {0, 0}, {0, 0}, {0, 0}, {}},
 };
 
-// PC: the PC rows' labels and Resolution's values (Sound Mode's Mono / Stereo / Surround)
+// PC: the PC rows' labels and Resolution's values (Sound Mode's Mono / Stereo / Surround) (issue #85: the values are bound
+// with the labels the row has at the time, res_bind below)
 FlpBind g_shell_pc_binds[] = {
     {27, 0, "VSync:", nullptr, nullptr, {0, 0}, {0, 0}, {0, 0}, {}},
     {23, 0, "Anti-Aliasing:", nullptr, nullptr, {0, 0}, {0, 0}, {0, 0}, {}},
@@ -696,6 +700,54 @@ void flp_bind_right(FlpBind* b, FlpMovie* flp) {
         x[0] = u8(nx);
         x[1] = u8(u32(nx) >> 8);
     }
+}
+
+// (issue #85) the Resolution values' binds (g_*_pc_binds[4..6]: Mono, Stereo, Surround, the row's frames 1, 2 and 0),
+// bound with the labels engine/pc_options.cpp gives those frames, and bound again when the labels change (a press on
+// the row or PC Settings: pc_res_label_drawn), each time from the record the movie had before the PC bind
+struct PcResBinds {
+    FlpBind* binds;
+    u32 movie = 0;                    // the movie they are bound in (0: none)
+    u32 gen = 0;                      // the labels' number they were bound with
+    u32 text[3] = {}, len[3] = {};    // the records' texts before the PC bind
+};
+constexpr s32 kResFrame[3] = {1, 2, 0};
+PcResBinds g_res_shell{g_shell_pc_binds + 4}, g_res_hud{g_hud_pc_binds + 4};
+
+// (issue #85) the font's '8' sits at the left of its width (it touched a '0' before it: "1080p"): a ninth of its
+// advance moved to the glyph before it, so it sits as the other digits do (the text's width stays)
+void space_eights(u8* c, const char* text) {
+    u8* q = c + 1 + (c[0] & 8 ? 4 : 0) + (c[0] & 4 ? 4 : 0) + (c[0] & 2 ? 2 : 0) + (c[0] & 1 ? 2 : 0);
+    const u32 n = *q++;
+    for (u32 i = 1; i < n && text[i]; ++i) {
+        if (text[i] != '8') continue;
+        u8* a = q + (i - 1) * 4 + 2;
+        u8* b = q + i * 4 + 2;
+        const u32 eight = u32(b[0] | b[1] << 8), d = eight / 9;
+        const u32 before = u32(a[0] | a[1] << 8) + d;
+        a[0] = u8(before), a[1] = u8(before >> 8);
+        b[0] = u8(eight - d), b[1] = u8((eight - d) >> 8);
+    }
+}
+
+void res_bind(PcResBinds& r, FlpMovie* flp, bool first) {
+    for (u32 k = 0; k < 3; ++k) {
+        FlpBind& b = r.binds[k];
+        u8* e = flp->p3.get() + u16(b.index) * 0x24;
+        if (first) {
+            r.text[k] = ru32(e + 0x18);
+            r.len[k] = ru32(e + 0x14);
+        } else {
+            *reinterpret_cast<be<u32>*>(e + 0x18) = r.text[k];
+            *reinterpret_cast<be<u32>*>(e + 0x14) = r.len[k];
+        }
+        const char* label = pc_res_label(kResFrame[k]);
+        b.name1 = label;
+        flp_bind_right(&b, flp);
+        space_eights(rp(e + 0x18), label);
+    }
+    r.movie = addr_of(flp);
+    r.gen = pc_res_label_gen();
 }
 
 // ---------------------------------------------------------------- PC: the Options lists' "Controls" row
@@ -871,6 +923,26 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
     }
     wp(e + 0x18, code);
     *reinterpret_cast<be<u32>*>(e + 0x14) = len;
+}
+
+// (issue #85, each static text's draw, before it reads its text) the Resolution values bound again when their labels
+// changed
+void pc_res_label_drawn(const u8* entry, FlpMovie* flp) {
+    if (!flp || !flp->p3.get()) return;
+    for (PcResBinds* r : {&g_res_shell, &g_res_hud}) {
+        if (r->movie != addr_of(flp)) continue;
+        const u32 off = addr_of(entry) - addr_of(flp->p3.get());
+        bool ours = false;
+        for (u32 k = 0; k < 3; ++k) ours |= off == u32(u16(r->binds[k].index)) * 0x24;
+        if (!ours || r->gen == pc_res_label_gen()) return;
+        for (u32 k = 0; k < 3; ++k)   // (only over its own binds: the records still hold them)
+            if (rp(flp->p3.get() + u16(r->binds[k].index) * 0x24 + 0x18) != r->binds[k].code) {
+                r->movie = 0;
+                return;
+            }
+        res_bind(*r, flp, false);
+        return;
+    }
 }
 
 namespace {
@@ -1288,13 +1360,19 @@ ObjHdr* flp_record_load(ObjClass*, RecordHeader* rec, u8* payload) {
     if (shell) {
         *reinterpret_cast<bep<FlpMovie>*>(g_0069e7e8 + 0x34) = flp;
         for (FlpBind& b : g_shell_binds) flp_bind(&b, flp);
-        if (pc_shell)
-            for (FlpBind& b : g_shell_pc_binds) flp_bind_right(&b, flp);
+        g_res_shell.movie = 0;
+        if (pc_shell) {
+            for (u32 i = 0; i < 4; ++i) flp_bind_right(&g_shell_pc_binds[i], flp);
+            res_bind(g_res_shell, flp, true);   // (issue #85) the Resolution values
+        }
     } else if (hud) {
         *reinterpret_cast<bep<FlpMovie>*>(g_0069e7e8 + 0x38) = flp;
         for (FlpBind& b : g_hud_binds) flp_bind(&b, flp);
-        if (pc_hud)
-            for (FlpBind& b : g_hud_pc_binds) flp_bind_right(&b, flp);
+        g_res_hud.movie = 0;
+        if (pc_hud) {
+            for (u32 i = 0; i < 4; ++i) flp_bind_right(&g_hud_pc_binds[i], flp);
+            res_bind(g_res_hud, flp, true);
+        }
     }
     // PC: the Options lists' "Controls" row (above; with the PC rows only)
     if (pc_shell) add_controls_row(flp, kShellControls, &g_shell_controls_bind);

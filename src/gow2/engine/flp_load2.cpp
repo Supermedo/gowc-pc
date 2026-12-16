@@ -974,4 +974,5 @@ namespace gowc::engine {
 // flash_text.cpp calls it). GOW2's diagram shows messages instead: src/gow2/game/pc_options2.cpp answers those.
 struct FlpMovie;
 void pc_stick_label_drawn(const u8*, FlpMovie*) {}
+void pc_res_label_drawn(const u8*, FlpMovie*) {}   // (issue #85: GOW2's Resolution values are messages too)
 }  // namespace gowc::engine

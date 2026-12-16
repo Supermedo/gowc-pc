@@ -52,6 +52,13 @@ enum TextStyle {
     kGold,       // gold (values, key names)
     kDim,        // grey (hints)
 };
+// (PC feature: trophies) a picture of premultiplied BGRA pixels (sw x sh, rows of sw) laid over the box x0..x1, y0..y1
+// (whole pixels), each canvas pixel the average of the picture's pixels under it; `alpha` its strength, `grey` 0..1
+// how far its colours go to grey (a locked trophy). `key` stands for the pixels in a recording canvas's signature:
+// another key when they change
+void image(Canvas& c, float x0, float y0, float x1, float y1, const uint32_t* src, int sw, int sh, float alpha,
+           uint64_t key, float grey = 0.0f);
+
 // text in the games' small caps (capitals larger); `px` is the capital height in pixels. align: 0 left,
 // 1 centre, 2 right. Returns the width drawn.
 float text(Canvas& c, float x, float y, const char* s, float px, TextStyle st, int align = 0, float alpha = 1.0f);

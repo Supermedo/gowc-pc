@@ -7,6 +7,8 @@
 //   - Bindings: every PS3 input bound to two keys and one controller input, the button icon set, the PC Settings key.
 //     Opened from the games' Controls page (the controller diagram: Select, or at once for keyboard players) and the
 //     launcher's CONTROLS entry.
+//   - Trophies (PC feature): the game's own trophies and which are unlocked (platform/trophies.h); PC Settings'
+//     Trophies row opens it once the game has read its trophy set.
 // Each has its reset to defaults. Changes apply at once and are saved.
 // The screen's own navigation is fixed (arrows / Enter / Esc, d-pad / A / B) so no binding can lock it.
 #pragma once
@@ -20,7 +22,8 @@ namespace gowc::platform::pc_menu {
 // (or its keys are still held after closing), the game must see an idle pad
 bool poll(const bindings::RawPad* pad, bool focused);
 
-enum Mode { kSettings, kBindings };
+// (PC feature) kTrophies: the game's trophies (platform/trophies.h), PC Settings' Trophies row
+enum Mode { kSettings, kBindings, kTrophies };
 void open(Mode mode);
 bool is_open();
 
@@ -43,5 +46,10 @@ struct ExtraRow {
     bool last = false;
 };
 void add_extra_row(const ExtraRow& row);
+
+// (issue #85) the render resolution as the Resolution row's step (0 720p, 1 1080p, 2 1440p, 3 4K; the nearest), and
+// set the way that row sets it (the window goes to the size too). The games' Options lists use these.
+int resolution_step();
+void set_resolution_step(int step);
 
 }  // namespace gowc::platform::pc_menu
