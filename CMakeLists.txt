@@ -1,5 +1,9 @@
 # SuperMedo God of War Collection PC - native source port (decompiled C++).
 cmake_minimum_required(VERSION 3.24)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+  set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS Debug Release MinSizeRel RelWithDebInfo)
+endif()
 project(gowc_pc CXX)
 # the release version: raise it for every release (the launcher offers a GitHub release whose tag is higher;
 # src/gamesel/updater.h)
@@ -12,9 +16,6 @@ endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-if(NOT CMAKE_BUILD_TYPE)
-  set(CMAKE_BUILD_TYPE RelWithDebInfo)
-endif()
 
 add_compile_options(-Wall -Wno-unused-variable -Wno-unused-function -fno-strict-aliasing)
 if(NOT WIN32)
