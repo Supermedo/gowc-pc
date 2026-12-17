@@ -3,6 +3,8 @@
 // payload, types 0xf / 0x10 that do not fit the ring are skipped, and "SBP_" payloads go to the BP heap.
 #include "gow2/engine/level_file.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "engine/engine/sound_bank_load.h"
@@ -10,6 +12,7 @@
 #include "gow1/engine/level_set.h"
 #include "gow1/engine/object.h"
 #include "gow1/mem/heap.h"
+#include "sdk/libc.h"
 
 extern "C" {
 extern gowc::u8 g_008226f0[0x300];   // the loader block (LevelLoader2); the level stack follows at 0x822910
@@ -56,6 +59,23 @@ void list_head_make(be<u32>* holder) {
     *holder = addr_of(h);
 }
 
+namespace {
+// (PC, issue #89) the heap levels go in when the heap the game picked has no free piece of their size: 32 MB from
+// the C heap, made the first time (the current heap is left as it was). Null when even it has no room.
+mem::Heap* level_reserve_heap2(u32 bytes) {
+    static mem::Heap* reserve = nullptr;
+    if (!reserve) {
+        constexpr u32 kSize = 32u << 20;
+        void* m = sdk::malloc(kSize);
+        if (!m) return nullptr;
+        mem::Heap* cur = mem::heap_current();
+        reserve = mem::heap_create(m, kSize, "Levels (PC)", 0, 0);
+        mem::heap_set_current(cur);
+    }
+    return mem::heap_largest_free(reserve, 8) >= bytes ? reserve : nullptr;
+}
+}  // namespace
+
 // @gow2 002bb520  GOW1 level_heap_create 0x1cf368: a level's heap (size -1: the current heap), with 5% more room
 // than asked (a size set in next_size wins once), its sound context, and an empty registry list; the world gets a
 // fresh node pool
@@ -78,11 +98,42 @@ LevelHeap* level_heap_create2(s32 size, u32, const char* name) {
         mem::heap_push(from);
         u32 bytes = (u32(size) / 0x14 + u32(size) + 3) & ~3u;
         lh = static_cast<LevelHeap*>(mem::pool_alloc(w->pool));
-        const u32 largest = mem::heap_largest_free(nullptr, 8);
-        if (largest < bytes) bytes = largest;
-        lh->memory = static_cast<u8*>(u32(l.ready) ? mem::heap_alloc_top(from, bytes, 8) : mem::heap_alloc(from, bytes, 8));
+        const u32 asked = bytes;
+        u32 largest = mem::heap_largest_free(nullptr, 8);
+        // (PC test aid, issue #89) GOWC_FORCE_CUT=<level>:<bytes>: that level's heap finds <bytes> less room than it
+        // asks for; GOWC_NO_RESERVE=1 cuts it the PS3 way
+        static const char* force_cut = std::getenv("GOWC_FORCE_CUT");
+        if (force_cut && name) {
+            const char* colon = std::strchr(force_cut, ':');
+            const size_t n = colon ? size_t(colon - force_cut) : std::strlen(force_cut);
+            const char* lv = std::strncmp(name, "WAD_", 4) == 0 ? name + 4 : name;
+            if (std::strlen(lv) == n && strncasecmp(lv, force_cut, n) == 0) {
+                const u32 less = colon ? u32(std::strtoul(colon + 1, nullptr, 0)) : bytes / 4;
+                if (largest > bytes - less) largest = bytes - less;
+            }
+        }
+        static const bool no_reserve = std::getenv("GOWC_NO_RESERVE") != nullptr;
+        mem::Heap* reserve = nullptr;
+        if (largest < bytes) {
+            // PC: the PS3 cut the level's heap to the largest free piece here. A level cut short loads only the
+            // records that fit and then runs out of memory while its objects are made, which crashed GOW2 at random
+            // in the Ice Cavern and elsewhere (issue #89). The level gets its whole size from a PC reserve instead;
+            // levels that fit are placed as before. The reserve is made the first time one is needed.
+            reserve = no_reserve ? nullptr : level_reserve_heap2(bytes);
+            if (!reserve) bytes = largest;
+        }
+        if (reserve)
+            lh->memory = static_cast<u8*>(mem::heap_alloc(reserve, bytes, 8));
+        else
+            lh->memory = static_cast<u8*>(u32(l.ready) ? mem::heap_alloc_top(from, bytes, 8) : mem::heap_alloc(from, bytes, 8));
         mem::heap_pop();
         lh->heap = mem::heap_create(lh->memory, bytes, name, 0, 0);
+        // (PC log) a level that did not fit where the PS3 put it; GOWC_HEAPLOG=1 prints every level heap made
+        static const bool hlog = std::getenv("GOWC_HEAPLOG") != nullptr;
+        if (largest < asked || hlog)
+            std::fprintf(stderr, "[heap] level heap '%s': %u of %u bytes (%s %s: %u free, %u in one piece)\n", name ? name : "",
+                         bytes, asked, reserve ? "PC reserve; did not fit in" : bytes < asked ? "CUT," : "from", from->name,
+                         mem::heap_free_bytes(from, nullptr), mem::heap_largest_free(from, 8));
     }
     auto* snd = static_cast<u8*>(mem::alloc(8));
     *reinterpret_cast<be<u32>*>(snd + 4) = 0;
