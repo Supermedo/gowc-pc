@@ -243,11 +243,14 @@ class TestHeroUpgradeMockGame(unittest.TestCase):
 
             # MCP gowc_hero_upgrade
             mcp = HarnessMCPServer(host="127.0.0.1", port=srv.port)
-            res = mcp._tool_hero_upgrade({"blades": 4, "medusa": 2})
-            self.assertEqual(res["blades_level"], 4)
-            self.assertEqual(res["magic_levels"]["medusa"], 2)
-            with self.assertRaises(_ToolError):
-                mcp._tool_hero_upgrade({})
+            try:
+                res = mcp._tool_hero_upgrade({"blades": 4, "medusa": 2})
+                self.assertEqual(res["blades_level"], 4)
+                self.assertEqual(res["magic_levels"]["medusa"], 2)
+                with self.assertRaises(_ToolError):
+                    mcp._tool_hero_upgrade({})
+            finally:
+                mcp.close()
 
 
 class TestRebuildOrchestrationAndHints(unittest.TestCase):

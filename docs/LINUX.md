@@ -26,9 +26,9 @@ This guide covers running **God of War Collection PC** on Linux desktops and the
 
 ## 2. Runtime Selection: Native Linux & Proton
 
-When bundled native Linux binaries (`gow1` and `gow2`) are present, the launcher automatically selects **`Native Linux`** as the default recommended runtime. It runs directly on Linux (zero Wine, Proton, or Steam required) while sharing the exact same `gowc.ini`, `settings.ini`, and `userdata/` saves in `~/.local/share/gowc-pc/game/` as the Windows build.
+When bundled native Linux binaries (`gow1`, `gow2`, and `lib/libSDL3.so.0` + `lib/libshaderc_shared.so.1`) are present, the launcher automatically selects **`Native Linux`** as the default recommended runtime. It runs directly on Linux (zero Wine, Proton, Steam, or host SDL3/shaderc packages required) while sharing the exact same `gowc.ini`, `settings.ini`, and `userdata/` saves in `~/.local/share/gowc-pc/game/` as the Windows build.
 
-You can switch between **`Native Linux`** and any installed **Proton-GE / Proton-CachyOS / umu** build at any time under **Options -> Runtime** (when Windows `.exe` binaries are also present).
+You can switch between **`Native Linux`** and any installed **Proton-GE / Proton-CachyOS / umu** build at any time under **Options -> Runtime** (when Windows `.exe` binaries are also present). Note that **Collection Menu (`gamesel.exe`)** is a Windows-only binary: when `Native Linux` is active, it launches via Proton if Windows binaries and a Proton runner are installed, and is hidden on native-only installs.
 
 ### Optional: Install Proton-GE or Proton-CachyOS via ProtonPlus
 
@@ -60,7 +60,7 @@ Steam and ProtonPlus are **not required** to play on Linux. Release AppImages bu
    - **ISO** — pick a decrypted `.iso` of the disc.
 4. The launcher validates your copy (`PARAM.SFO`, `gow_i1080.gtf`, `gow1.psarc`, `gow2.psarc`) and writes `gowc.ini` automatically using Wine `Z:\` paths with `updates=off` (so updates are handled cleanly by Gear Lever / the AppImage). Once valid, it takes you straight to the main menu to launch **God of War** or **God of War II**.
 
-You can change your game copy at any time from the main menu (press `X` / `□` on a controller, `J` on keyboard, or open **Options**). From **Options -> Game Settings**, you can also edit `settings.ini` directly (display mode, window size, render scale, DLSS/FSR upscaler, sharpness, VSync, unlocked FPS, max FPS, anti-aliasing, texture filtering, button icons, vibration, and background audio) without touching your custom `Bind.*` controls.
+You can change your game copy at any time from the main menu (press `X` / `□` on a controller, `J` on keyboard, or open **Options**). From **Options -> Game Settings**, you can edit `settings.ini` directly — display mode, window size, resolution (`720p` / `1080p` / `1440p` / `2160p`, syncing both `RenderScale` and `RenderHeight`), DLSS/FSR upscaler, sharpness, anti-aliasing, texture filtering, VSync, unlocked FPS, max FPS, FPS counter (`ShowFPS`), camera FOV & distance, Photo Mode, controller preset (`ControlPreset`), button icons, vibration & vibration strength, and background audio — without touching your custom `CustomButtons`, `CustomFlags`, `ControlsKey`, or `Bind.*` controls. Full keyboard & controller remapping is available under **Options -> Controls**.
 
 ---
 
@@ -85,7 +85,7 @@ Because the launcher is fully navigable with a controller, Steam Deck users can 
 Open **Options** (`Y` / `△` or `I`) and choose a **Steam Shortcut** mode. **Close Steam before adding shortcuts** so Steam does not overwrite `CompatToolMapping` when it exits:
 
 - **This Launcher (AppImage)** *(recommended for Steam Deck Gaming Mode and native Steam installs)* — adds the native Linux `.AppImage` directly to Steam (no Proton wrapper on the launcher itself) so you get controller-driven game selection, automatic binary syncing after Gear Lever updates, and Options right inside Gaming Mode. *(Flatpak Steam users should use **GoW I & II Separate** or **Collection (`gamesel.exe`)** below because Flatpak Steam's sandbox cannot execute arbitrary host AppImages cleanly.)*
-- **GoW I & II Separate** — adds two standalone Steam library entries (`gow1.exe` and `gow2.exe`) with their own icons.
+- **GoW I & II Separate** — adds two standalone Steam library entries (`gow1` and `gow2` directly with `GOWC_DISC` when **Native Linux** is active, or `gow1.exe` and `gow2.exe` with Proton when a Proton runtime is selected) with their own icons.
 - **Collection (`gamesel.exe`)** — adds a single **God of War Collection** entry that opens the classic PS3 game-select menu.
 
 For Windows `.exe` shortcuts, the launcher automatically assigns your chosen **Proton-GE** or **Proton-CachyOS** runner (falling back to Proton Experimental if none is visible to that Steam install) in Steam's `config.vdf` compatibility settings and sets `GOWC_NO_UPDATE=1 %command%`.
@@ -121,14 +121,16 @@ Then restart Steam.
 
 All user data stays outside the AppImage so updates never wipe your progress:
 
-| Purpose | Default Path (respects `XDG_DATA_HOME`) |
+| Purpose | Default Path (respects XDG directories) |
 |---|---|
-| Game binaries, saves (`userdata/`), `gowc.ini`, `settings.ini`, `gowc.log` | `~/.local/share/gowc-pc/game/` |
+| Game binaries (`gow1`/`gow2`, `lib/*.so*`, `.exe`/`.dll`), saves (`userdata/`), `gowc.ini`, `settings.ini`, `gowc.log` | `~/.local/share/gowc-pc/game/` |
 | Proton compatibility prefix (direct launches) | `~/.local/share/gowc-pc/prefix/` |
 | Bundled `umu-run` runtime (Steamless GE-Proton) | `~/.local/share/gowc-pc/umu/` |
 | Launcher & Steam shortcut icons | `~/.local/share/gowc-pc/icons/` |
+| Launcher runtime preferences (`launcher.ini`) | `~/.config/gowc-pc/launcher.ini` |
+| Last launch output log & Vulkan shader cache | `~/.cache/gowc-pc/last-launch.log`, `~/.cache/gowc-pc/vk_shader_cache/` |
 
-When the AppImage updates, only the port's `.exe` and bundled `.dll` files are refreshed (never downgrading a newer local install). `userdata/`, `gowc.ini`, `settings.ini`, `gowc.log`, and any user-added DLLs (such as `nvngx_dlss.dll`) are preserved.
+When the AppImage updates, both bundled Native Linux files (`gow1`, `gow2`, `lib/*.so*`) and Windows binaries (`.exe`, `.dll`) are refreshed (never downgrading a newer local install, and automatically healing any missing bundled library). `userdata/`, `gowc.ini`, `settings.ini`, `gowc.log`, and any user-added DLLs (such as `nvngx_dlss.dll`) are preserved.
 
 ---
 
@@ -178,5 +180,5 @@ The GitHub Actions workflow [`.github/workflows/linux-appimage.yml`](../.github/
 
 1. Builds `launcher/` on `ubuntu-24.04`, runs CTest unit tests, `xvfb-run --smoke-test-gui`, `shellcheck`, `desktop-file-validate`, and `appstreamcli validate`.
 2. Downloads `GOWC-PC*.zip` from the target GitHub Release (polling briefly on newly published releases so asset uploads never race; manual `workflow_dispatch` runs can optionally build Windows binaries via MSYS2 CLANG64).
-3. Builds the C++20 launcher and self-contained x86_64 AppImage on `ubuntu-22.04` (bundling `umu-run`, Windows binaries, and `gh-releases-zsync` metadata), verifies `.upd_info`, `.zsync`, `.sha256`, and runs clean `debian:bookworm-slim` container checks.
+3. Builds the C++20 launcher, Native Linux Vulkan binaries + bundled `libSDL3.so.0` and `libshaderc_shared.so.1`, and self-contained x86_64 AppImage on `ubuntu-22.04` (bundling `umu-run`, Windows binaries, and `gh-releases-zsync` metadata), verifies `.upd_info`, `.zsync`, `.sha256`, and runs clean `debian:bookworm-slim` container `ldd` and CLI checks.
 4. Automatically attaches the `.AppImage`, `.AppImage.zsync`, and `.AppImage.sha256` assets to published GitHub Releases.

@@ -1626,20 +1626,33 @@ std::string ellipsize_to_width(
     if (text.empty() || max_width <= 20.0f) return text;
     auto [w, h] = measure_gow_text(fonts, text, px, small_caps, bold, tracking, body);
     if (w <= max_width) return text;
-    size_t lo = 1, hi = text.size();
+
+    // Collect valid UTF-8 codepoint boundaries so truncation never splits a multi-byte character.
+    std::vector<size_t> cuts;
+    cuts.reserve(text.size());
+    for (size_t i = 0; i < text.size();) {
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        size_t step = 1;
+        if ((c & 0xE0u) == 0xC0u) step = 2;
+        else if ((c & 0xF0u) == 0xE0u) step = 3;
+        else if ((c & 0xF8u) == 0xF0u) step = 4;
+        i = std::min(text.size(), i + step);
+        cuts.push_back(i);
+    }
+
+    size_t lo = 0, hi = cuts.size();
     std::string best = "...";
-    while (lo <= hi) {
-        size_t mid = (lo + hi) / 2;
-        std::string cand = text.substr(0, mid);
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        std::string cand = text.substr(0, cuts[mid]);
         while (!cand.empty() && cand.back() == ' ') cand.pop_back();
         cand += "...";
         auto [cw, ch] = measure_gow_text(fonts, cand, px, small_caps, bold, tracking, body);
         if (cw <= max_width) {
-            best = cand;
+            best = std::move(cand);
             lo = mid + 1;
         } else {
-            if (mid == 0) break;
-            hi = mid - 1;
+            hi = mid;
         }
     }
     return best;

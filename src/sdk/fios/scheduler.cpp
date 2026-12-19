@@ -14,6 +14,10 @@
 #include "platform/time.h"
 #include "sdk/fios/fios_internal.h"
 
+#ifndef _WIN32
+extern "C" void gowc_run_on_arena_stack(void (*fn)(void*), void* arg, gowc::u32 stack_bytes);
+#endif
+
 namespace gowc::fios {
 
 namespace {
@@ -437,7 +441,15 @@ scheduler* scheduler_create_for_media(media* m, const scheduler_attr_t* attr) {
     s->m = m;
     s->impl = new SchedImpl;
     m->sched = s;
+#ifdef _WIN32
     s->impl->worker = std::thread(worker_main, s);
+#else
+    // Linux: run the FIOS worker on a low-4GB arena stack so decompiled PS3 op callbacks
+    // that pass stack variables to 32-bit addr_of()/bep<T> never abort.
+    s->impl->worker = std::thread([s] {
+        gowc_run_on_arena_stack([](void* p) { worker_main(static_cast<scheduler*>(p)); }, s, 1u << 20);
+    });
+#endif
     return s;
 }
 

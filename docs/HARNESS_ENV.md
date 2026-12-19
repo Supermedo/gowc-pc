@@ -1,6 +1,6 @@
 # Environment variables
 
-The port has 174 `GOWC_*` environment variables: the agent harness switches, the game copy override, and the
+The port has 189 `GOWC_*` environment variables: the agent harness switches, the game copy override, and the
 debug and test aids left in the source while decompiling both games. The machine-readable copy of this catalog
 is [tools/harness/env_catalog.json](../tools/harness/env_catalog.json).
 
@@ -69,6 +69,7 @@ Where output goes:
 | Name | Games | Value | What it does |
 |---|---|---|---|
 | `GOWC_HARNESS` | gow1, gow2, gamesel | port (`1..65535`, `1` = 28771) or `0` | Starts the TCP JSON-line harness server on `127.0.0.1:<port>` and writes `gowc_harness.json` beside the exe. |
+| `GOWC_HARNESS_NATIVE` | gow1, gow2 | `1` (non-zero; `0` off) | Host-side harness switch on Linux: defaults `gowc-harness build`, `launch`, `doctor`, and MCP build/launch to native Linux ELF binaries under `build/linux/` instead of Windows/Proton. |
 | `GOWC_HARNESS_PAUSED` | gow1, gow2, gamesel | `1` (non-zero; `0` off) | With `GOWC_HARNESS`, parks the game thread at its first pad tick so a tool can attach before anything runs. |
 | `GOWC_OFFSCREEN` | gow1, gow2, gamesel | `1` (non-zero; `0` off) | Only with `GOWC_HARNESS`: the window is shown right of every monitor, without a taskbar button or Alt+Tab entry, and never active, so a test run on a Windows desktop is never seen and gets no keyboard input; Direct3D 12 presents and screenshots work as usual. Fullscreen and window sizes stay off-screen (any size up to 16384), message boxes are skipped. `gowc-harness launch` sets it on Windows hosts unless `--visible` / `--headless`. |
 | `GOWC_CRASHDUMP` | gow1, gow2, gamesel | `1` (non-zero; `0` off) \| `full` | On a crash, writes `gowc_crash.json` (exception, faulting module+offset, registers, stack, recent log lines and harness commands) and the minidump `gowc_crash.dmp` (`full`: all memory) beside the exe. Always on with `GOWC_HARNESS`; read it with `gowc-harness crash`. |
@@ -109,10 +110,12 @@ Where output goes:
 | Name | Games | Value | What it does |
 |---|---|---|---|
 | `GOWC_ICON_MODE` | gow1, gow2, gamesel | `auto` \| `xbox` \| `keyboard` \| `ps` | Overrides the displayed button-icon set without changing `settings.ini`. |
+| `GOWC_NO_PS_PAD` | gow1, gow2 | `1` (non-zero) | Disables native DualShock/DualSense HID controller polling in `ps_pad.cpp`. |
 | `GOWC_PADFILE` | gow1, gow2, gamesel | path to script file | Live pad script re-read whenever the file changes (checked every 50 ms), echoing reloads to stderr; disables default 60 FPS cap. |
 | `GOWC_PADSCRIPT` | gow1, gow2, gamesel | `[f\|t]N[+M]:input[,...];...` | Startup pad script using fixed PS3 button names (bypassing remappings); disables default 60 FPS cap. |
 | `GOWC_RAWPADSCRIPT` | gow1, gow2, gamesel | `[f]N[+M]:input[,...];...` | Startup raw XInput pad script fed before PC bindings and the F1 menu (works even with `GOWC_SCRIPT_ONLY`). |
 | `GOWC_SCRIPT_ONLY` | gow1, gow2, gamesel | `1` (non-empty, first char != `'0'`) | Ignores real keyboard and XInput controller input on port 0 so only scripts drive the game. Also toggleable in either direction via harness `input_mode`. |
+| `GOWC_SDL_PAD` | gow1, gow2 | `0` (off; default on) | Controls SDL3 gamepad input and rumble on PC (`0` disables the SDL3 pad backend). |
 
 ## Timing
 
@@ -153,6 +156,8 @@ Where output goes:
 
 | Name | Games | Value | What it does |
 |---|---|---|---|
+| `GOWC_BLEND_DITHER` | gow1, gow2 | `0` (off; default on) | Controls additive/blended pass ordered dithering in D3D12 and Vulkan to smooth 8-bit haze banding (`0` disables it). |
+| `GOWC_CHAIN_SHADOW_GUARD` | gow1, gow2 | `0` (off; default on) | Guards blade-chain shadow projection from stretching into a long band when no ground is hit (`0` restores PS3 behavior). |
 | `GOWC_D3DDEBUG` | gow1, gow2, gamesel | any | Enables the Direct3D 12 debug validation layer at device creation. |
 | `GOWC_DRED` | gow1, gow2, gamesel | any | Enables D3D12 DRED auto-breadcrumbs at device creation (for GPU device-removed diagnostics in gowc.log). |
 | `GOWC_FP_DEBUG` | gow1, gow2 | `1..9` | Overrides newly translated fragment shader outputs: `1` magenta, `2` tc0, `3` tc1, `4` tc5, `5` col0, `6` rgb, `7` alpha, `8` tex0, `9` tex0 LOD. |
@@ -169,8 +174,10 @@ Where output goes:
 | `GOWC_NULL_TEX` | gow1, gow2 | comma-separated 8-digit hex addresses | Samples a zero/null texture for RSX textures at the listed addresses. |
 | `GOWC_NULL_TEXFMT` | gow1, gow2 | hex format byte | Samples a zero/null texture for every RSX texture with this format byte. |
 | `GOWC_OTHER_MONITOR` | gow1, gow2, gamesel | `1` (non-zero; `0` off) | Opens the window on the first non-primary monitor's work area. |
+| `GOWC_OVERLAY_CAP` | gow1, gow2 | pixel count (float `> 0`, default `3840*2160`) | Overrides the maximum pixel budget of the 2D HUD/menu overlay target in D3D12 and Vulkan. |
 | `GOWC_PCMENU_AT` | gow1, gow2, gamesel | shown frame (`>= 0`) | Auto-opens the F1 PC controls/options overlay menu at that shown frame. |
 | `GOWC_PROMPT_TEST` | gow1, gow2 | `a[-b]` (gow1) \| `name[,name...]` without `PB_` (gow2) | Force-displays HUD button prompts when none are active, cycling every 120 calls. |
+| `GOWC_ROTATE_ICON` | gow1, gow2 | float `> 0` (default `0.27`) | Test aid overriding the size ratio of the stick icon inside a stick-rotation QTE disc prompt. |
 | `GOWC_SKIP_FP` | gow1, gow2 | 16-char hex FP hash(es) | Drops all RSX draws whose fragment program hash appears in this string. |
 | `GOWC_SYNC_SHADERS` | gow1, gow2 | any | Compiles shaders and PSOs synchronously on the RSX thread (no background workers, no skipped frames waiting on shaders). |
 | `GOWC_TEX_HASH` | gow1, gow2 | `0` (off; default on) | Disables texture memory content-change hashing (trusts uploaded textures forever). |
@@ -183,6 +190,9 @@ Where output goes:
 | `GOWC_UPS_MIPBIAS` | gow1, gow2 | `off` \| float offset | Disables upscaling texture mip bias (`off`) or adds an extra float offset. |
 | `GOWC_UPS_SHARP` | gow1, gow2 | `variant,levels,strength` (default `1,1,1`) | Overrides DLSS sharpening shader parameters. |
 | `GOWC_VIDEOOUT` | gow1, gow2 | `1080` \| `720` \| `480` \| `576` (default `720`) | Selects the PS3 `cellVideoOut` display resolution reported to the game. |
+| `GOWC_VK_CPU` | gow1, gow2 | `1` (non-zero; `0` off) | On native Linux Vulkan builds, prefers a CPU/software Vulkan device (such as llvmpipe/lavapipe) over a discrete GPU. |
+| `GOWC_VK_OFFSCREEN` | gow1, gow2 | `1` (non-zero; `0` off) | On native Linux builds, runs full Vulkan GPU rendering offscreen without opening an SDL window or requiring a display server. |
+| `GOWC_VK_SHADER_CACHE` | gow1, gow2 | `0` (disable) \| path | Controls the Vulkan pipeline/shader cache on native Linux builds (`0` disables caching; a path overrides the cache location). |
 
 ## Audio
 
@@ -198,7 +208,10 @@ Where output goes:
 | Name | Games | Value | What it does |
 |---|---|---|---|
 | `GOWC_BPLOG` | gow1 | any | Records 8-frame native call stacks for live BP mspace allocations (dumped via `GOWC_WARP` `bpdump`). |
+| `GOWC_FORCE_CUT` | gow2 | `<level>:<bytes>` | Test aid reducing the named GOW2 level heap's available space by `<bytes>` to exercise low-headroom fallback paths. |
+| `GOWC_HEAPLOG` | gow2 | `1` (any presence) | Logs every GOW2 level heap creation and its before/after free space during level object construction. |
 | `GOWC_HEAPWATCH` | gow1 | N frames (default `1`) | Walks boundary-tag heaps every N frames checking headers/footers, records alloc stacks, and installs a null-call VEH (stderr). |
+| `GOWC_NO_RESERVE` | gow2 | `1` (any presence) | Disables the PC level-heap reserve guard in GOW2 so tight level heaps are trimmed the original PS3 way. |
 | `GOWC_TEXDR` | gow1 | N (`>= 1`) | With `GOWC_HEAPWATCH`, logs id-`0x4000000c` textures to stderr and sets a hardware write watch on the N-th one's data pointer. |
 | `GOWC_WATCHARM` | gow2 | trigger name substring | Arms `gowc_watch_arm2` (LLDB hardware write watchpoint addresses for hero node/actor position) when a matching trigger fires. |
 
@@ -273,6 +286,7 @@ Where output goes:
 | `GOWC_PLACELOG` | gow2 | any | Logs `[place]` level instance-hierarchy parent-joint attachments to stderr. |
 | `GOWC_RAILLOG` | gow2 | any | Logs `[rail]` every 20th rail-camera evaluation to stderr. |
 | `GOWC_ROPELOG` | gow2 | N frames (any for drops) | Logs `[ropedrop]` callers to stdout on rope release, and `[rope]` skinned-rope coordinates every N frames to stderr. |
+| `GOWC_RUMBLELOG` | gow1, gow2 | `1` (non-zero; `0` off) | Logs every controller vibration motor change along with the current shown frame. |
 | `GOWC_S47` | gow1 | any | Logs collision/visibility sheet updates and `s47box` zone-box tables to stderr. |
 | `GOWC_S78_TGT` | gow1 | any | *(TEMP)* Logs auto-aim rejections (`s78rej`), candidates (`s78pick`), and picks (`s78tgt`) every 10th frame to stderr. |
 | `GOWC_SCALELOG` | gow1, gow2 | any | Logs `scalelog` / `scalelog fix` to stderr when a model part's world joint scale exceeds `1e4` or is non-finite on a billboard. |
@@ -295,6 +309,7 @@ Where output goes:
 
 | Name | Games | Value | What it does |
 |---|---|---|---|
+| `GOWC_FREECAM` | gow1, gow2 | `1` (toggle F3/R3) \| `2` (always on) \| `0` (off) | Enables the PC debug free camera (never exposed in the player menu): `1` toggles with F3 or R3 in photo mode; `2` forces it on. |
 | `GOWC_NO_UPDATE` | gamesel | any non-empty string | Turns off the launcher's startup GitHub release check. |
 | `GOWC_UPDATE_URL` | gamesel | HTTP(S) URL | Overrides the GitHub release JSON URL queried by the launcher (and enables update checks in dev builds). |
 

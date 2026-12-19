@@ -28,8 +28,10 @@
 namespace gowc {
 
 static FILE* g_log;
+static std::mutex g_log_lock;
 
 void log(const char* fmt, ...) {
+    std::lock_guard<std::mutex> lk(g_log_lock);
     if (!g_log) g_log = std::fopen("gowc.log", "w");
     va_list ap;
     va_start(ap, fmt);

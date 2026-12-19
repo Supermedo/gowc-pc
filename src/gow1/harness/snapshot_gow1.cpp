@@ -22,6 +22,7 @@
 #include "gow1/rope/creature.h"
 #include "gowc/types.h"
 #include "platform/harness/harness.h"
+#include "platform/harness/internal.h"
 #include "sdk/libc.h"
 
 extern "C" {
@@ -192,21 +193,22 @@ void cmd_snapshot_save(const Args& in, Reply& out) {
     }
     at<be<u32>>(g_snapshot_stage, kGow1ChecksumOffset) = compute_save_checksum(g_snapshot_stage);
 
-    std::FILE* fp = std::fopen(path.c_str(), "wb");
+    const std::string resolved = detail::full_path_utf8(path);
+    std::FILE* fp = detail::open_file_utf8(resolved, "wb");
     if (!fp) {
-        out.fail("snapshot_save could not open output file: " + path);
+        out.fail("snapshot_save could not open output file: " + resolved);
         return;
     }
     const size_t written = std::fwrite(g_snapshot_stage, 1, sizeof(g_snapshot_stage), fp);
     const int closed = std::fclose(fp);
     if (written != sizeof(g_snapshot_stage) || closed != 0) {
-        out.fail("snapshot_save failed writing output file: " + path);
+        out.fail("snapshot_save failed writing output file: " + resolved);
         return;
     }
 
     const SavedHeaderInfo hdr = parse_saved_header(g_snapshot_stage);
     std::vector<std::string> slots = {hdr.slots[0], hdr.slots[1]};
-    out.set_str("path", path);
+    out.set_str("path", resolved);
     out.set_int("bytes", bytes);
     out.set_int("file_bytes", kGow1SaveSize);
     out.set_str("level", hdr.primary_level.empty() ? current_level_name() : hdr.primary_level);
@@ -241,9 +243,10 @@ void cmd_snapshot_load(const Args& in, Reply& out) {
         return;
     }
 
-    std::FILE* fp = std::fopen(path.c_str(), "rb");
+    const std::string resolved = detail::full_path_utf8(path);
+    std::FILE* fp = detail::open_file_utf8(resolved, "rb");
     if (!fp) {
-        out.fail("snapshot_load could not open file: " + path);
+        out.fail("snapshot_load could not open file: " + resolved);
         return;
     }
     const size_t got = std::fread(g_snapshot_stage, 1, sizeof(g_snapshot_stage), fp);

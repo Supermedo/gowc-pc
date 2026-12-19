@@ -41,9 +41,9 @@
   </supports>
   <content_rating type="oars-1.1" />
   <releases>
-    <release version="0.1.4" date="2026-04-01">
+    <release version="0.1.15" date="2026-04-22">
       <description>
-        <p>Initial Linux and Steam Deck AppImage release with Proton-GE/Proton-CachyOS detection, Steam shortcut management, and Gear Lever zsync updates.</p>
+        <p>Linux and Steam Deck AppImage release with Native Linux Vulkan runtime support, bundled SDL3 and shaderc libraries, full settings.ini parity (1080p RenderHeight, ShowFPS, Camera FOV/Distance, Photo Mode, Control Presets, Vibration Strength), Proton-GE/Proton-CachyOS detection, Steam shortcut management, and Gear Lever zsync updates.</p>
       </description>
     </release>
   </releases>

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 # Auto-sync GOWC_VERSION from parent repository CMakeLists.txt when not explicitly provided.
 if(NOT DEFINED GOWC_VERSION OR "${GOWC_VERSION}" STREQUAL "")
-    set(_gowc_default_ver "0.1.4")
+    set(_gowc_default_ver "0.1.15")
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../CMakeLists.txt")
         file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../CMakeLists.txt" _parent_cmake)
         if(_parent_cmake MATCHES "set\\([ \t]*GOWC_VERSION[ \t]+\"([^\"]+)\"")
@@ -19,7 +19,7 @@ if(_gowc_ver_full MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)")
 elseif(_gowc_ver_full MATCHES "^([0-9]+\\.[0-9]+)")
     set(_gowc_cmake_ver "${CMAKE_MATCH_1}.0")
 else()
-    set(_gowc_cmake_ver "0.1.4")
+    set(_gowc_cmake_ver "0.1.15")
 endif()
 
 project(gowc-launcher VERSION ${_gowc_cmake_ver} LANGUAGES CXX ASM)

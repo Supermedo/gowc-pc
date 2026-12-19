@@ -3,6 +3,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,6 +50,7 @@ std::string exe_path_utf8();
 std::string exe_dir_utf8();
 std::string cwd_utf8();
 std::string full_path_utf8(const std::string& path);
+std::FILE* open_file_utf8(const std::string& path, const char* mode);
 int64_t uptime_ms();
 void remove_discovery_file();
 

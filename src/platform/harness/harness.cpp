@@ -673,6 +673,13 @@ std::string full_path_utf8(const std::string& path) {
     buf.resize(got);
     return wide_to_utf8(buf.c_str(), int(buf.size()));
 }
+
+std::FILE* open_file_utf8(const std::string& path, const char* mode) {
+    const std::wstring wp = utf8_to_wide(path);
+    const std::wstring wm = utf8_to_wide(mode ? std::string(mode) : std::string());
+    if (wp.empty() || wm.empty()) return nullptr;
+    return _wfopen(wp.c_str(), wm.c_str());
+}
 #else
 std::string exe_path_utf8() { return get_exe_path_posix(); }
 std::string exe_dir_utf8() { return get_exe_dir_posix(); }
@@ -683,7 +690,7 @@ std::string cwd_utf8() {
 std::string full_path_utf8(const std::string& path) {
     if (path.empty()) return {};
     std::string p = path;
-    // Normalize Wine Z:\... paths sent by host tools (e.g. gowc-harness shot) onto native Linux paths
+    // Normalize Wine Z:\... paths sent by host tools (e.g. gowc-harness shot/snapshot) onto native Linux paths
     if (p.size() >= 3 && (p[0] == 'Z' || p[0] == 'z') && p[1] == ':' && (p[2] == '\\' || p[2] == '/')) {
         p = p.substr(2);
         for (char& ch : p) if (ch == '\\') ch = '/';
@@ -691,6 +698,12 @@ std::string full_path_utf8(const std::string& path) {
     std::error_code ec;
     auto abs = std::filesystem::absolute(std::filesystem::path(p), ec).lexically_normal();
     return ec ? p : abs.string();
+}
+
+std::FILE* open_file_utf8(const std::string& path, const char* mode) {
+    const std::string resolved = full_path_utf8(path);
+    if (resolved.empty() || !mode || !*mode) return nullptr;
+    return std::fopen(resolved.c_str(), mode);
 }
 #endif
 

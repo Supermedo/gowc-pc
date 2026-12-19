@@ -93,6 +93,22 @@
     ]
   },
   {
+    "name": "GOWC_BLEND_DITHER",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "0 (off; default on)",
+    "description": "Controls additive/blended pass ordered dithering in the D3D12 and Vulkan renderers to smooth 8-bit haze banding. Set to 0 to disable.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp",
+      "src/platform/rsx/vulkan.cpp"
+    ],
+    "read": "once",
+    "related": []
+  },
+  {
     "name": "GOWC_BPLOG",
     "games": [
       "gow1"
@@ -248,6 +264,21 @@
     ]
   },
   {
+    "name": "GOWC_CHAIN_SHADOW_GUARD",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "0 (off; default on)",
+    "description": "Guards blade-chain shadow projection from stretching into a long band when no ground is hit. Set to 0 to restore the PS3 behavior.",
+    "where": [
+      "src/engine/game/blade_chain.cpp"
+    ],
+    "read": "once",
+    "related": []
+  },
+  {
     "name": "GOWC_CHOICELOG",
     "games": [
       "gow2"
@@ -337,6 +368,25 @@
       "GOWC_CPLOG"
     ],
     "notes": "Applied only once per process run, on the first step-0 checkpoint_load2 call."
+  },
+  {
+    "name": "GOWC_CRASHDUMP",
+    "games": [
+      "gow1",
+      "gow2",
+      "gamesel"
+    ],
+    "category": "harness",
+    "value": "1 (non-zero; 0 off) | full (minidump with all memory)",
+    "description": "On a crash, writes gowc_crash.json (exception, faulting module+offset, access violation target, registers, thread, stack as module+offset, recent log lines and harness commands) and the minidump gowc_crash.dmp beside the executable, and logs '[crash] report written to ...'. Always on while the harness runs (GOWC_HARNESS); read it with `gowc-harness crash`.",
+    "where": [
+      "src/platform/crash_report.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HARNESS"
+    ],
+    "notes": "With the harness on, the process then ends itself with the exception code (no system crash dialog or debugger left hanging); with GOWC_CRASHDUMP alone the system's usual unhandled-exception handling follows."
   },
   {
     "name": "GOWC_CRATEGOD",
@@ -849,6 +899,23 @@
     "notes": "Also a run-time variable: `var_set foe_hp_hurt` changes it while the game runs (gow2); the environment variable only gives its first value. As a variable, an empty value or 0 means off (it used to switch on by being present)."
   },
   {
+    "name": "GOWC_FORCE_CUT",
+    "games": [
+      "gow2"
+    ],
+    "category": "memory",
+    "value": "<level>:<bytes>",
+    "description": "Test aid that reduces the available space for the named GOW2 level heap by <bytes> to exercise low-headroom heap fallback paths.",
+    "where": [
+      "src/gow2/engine/level_file.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NO_RESERVE",
+      "GOWC_HEAPLOG"
+    ]
+  },
+  {
     "name": "GOWC_FORCE_TRIGGER",
     "games": [
       "gow2"
@@ -1015,6 +1082,21 @@
     ]
   },
   {
+    "name": "GOWC_FREECAM",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "other",
+    "value": "1 (toggle with F3/R3) | 2 (always on) | 0 (off)",
+    "description": "Enables the PC debug free camera (never exposed in the player menu): 1 allows toggling with F3 or R3 in photo mode; 2 forces it on.",
+    "where": [
+      "src/platform/pc_camera.cpp"
+    ],
+    "read": "once",
+    "related": []
+  },
+  {
     "name": "GOWC_FXCLOG",
     "games": [
       "gow1",
@@ -1160,6 +1242,25 @@
     ]
   },
   {
+    "name": "GOWC_HARNESS_NATIVE",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "harness",
+    "value": "1 (non-zero; 0 off)",
+    "description": "Host-side harness switch on Linux: defaults gowc-harness build, launch, doctor, and MCP build/launch to native Linux ELF binaries under build/linux/ instead of Windows/Proton.",
+    "where": [
+      "tools/harness/gowc_harness/runner.py",
+      "tools/harness/gowc_harness/doctor.py"
+    ],
+    "read": "every",
+    "related": [
+      "GOWC_HARNESS",
+      "GOWC_VK_OFFSCREEN"
+    ]
+  },
+  {
     "name": "GOWC_HARNESS_PAUSED",
     "games": [
       "gow1",
@@ -1177,25 +1278,6 @@
       "GOWC_HARNESS",
       "GOWC_FIXED_STEP"
     ]
-  },
-  {
-    "name": "GOWC_CRASHDUMP",
-    "games": [
-      "gow1",
-      "gow2",
-      "gamesel"
-    ],
-    "category": "harness",
-    "value": "1 (non-zero; 0 off) | full (minidump with all memory)",
-    "description": "On a crash, writes gowc_crash.json (exception, faulting module+offset, access violation target, registers, thread, stack as module+offset, recent log lines and harness commands) and the minidump gowc_crash.dmp beside the executable, and logs '[crash] report written to ...'. Always on while the harness runs (GOWC_HARNESS); read it with `gowc-harness crash`.",
-    "where": [
-      "src/platform/crash_report.cpp"
-    ],
-    "read": "once",
-    "related": [
-      "GOWC_HARNESS"
-    ],
-    "notes": "With the harness on, the process then ends itself with the exception code (no system crash dialog or debugger left hanging); with GOWC_CRASHDUMP alone the system's usual unhandled-exception handling follows."
   },
   {
     "name": "GOWC_HEADLESS",
@@ -1222,6 +1304,24 @@
       "GOWC_NOACTIVATE"
     ],
     "notes": "Also disables the default 60 FPS HSYNC flip cap unless GOWC_FPS_CAP=1 is set. Note arena.cpp and audio.cpp test presence (!= nullptr), whereas window.cpp, fifo.cpp, and msgdialog.cpp also reject '0'."
+  },
+  {
+    "name": "GOWC_HEAPLOG",
+    "games": [
+      "gow2"
+    ],
+    "category": "memory",
+    "value": "1 (any presence)",
+    "description": "Logs every GOW2 level heap creation and its before/after free space during level object construction.",
+    "where": [
+      "src/gow2/engine/level_file.cpp",
+      "src/gow2/game/level_queue2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FORCE_CUT",
+      "GOWC_NO_RESERVE"
+    ]
   },
   {
     "name": "GOWC_HEAPWATCH",
@@ -1915,6 +2015,41 @@
     "notes": "Also a run-time variable: `var_set no_load` changes it while the game runs (gow2); the environment variable only gives its first value. As a variable, an empty value or 0 means off (it used to switch on by being present)."
   },
   {
+    "name": "GOWC_NO_PS_PAD",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "input",
+    "value": "1 (non-zero)",
+    "description": "Disables native DualShock/DualSense HID controller polling in ps_pad.cpp (test aid).",
+    "where": [
+      "src/platform/ps_pad.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_SDL_PAD",
+      "GOWC_RUMBLELOG"
+    ]
+  },
+  {
+    "name": "GOWC_NO_RESERVE",
+    "games": [
+      "gow2"
+    ],
+    "category": "memory",
+    "value": "1 (any presence)",
+    "description": "Disables the PC level-heap reserve guard in GOW2 so tight level heaps are trimmed the original PS3 way.",
+    "where": [
+      "src/gow2/engine/level_file.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FORCE_CUT",
+      "GOWC_HEAPLOG"
+    ]
+  },
+  {
     "name": "GOWC_NO_UPDATE",
     "games": [
       "gamesel"
@@ -2005,23 +2140,6 @@
     ]
   },
   {
-    "name": "GOWC_OLD_HVBLEND",
-    "games": [
-      "gow2"
-    ],
-    "category": "timing",
-    "value": "any (presence switches it on)",
-    "description": "Uses the original PS3 unscaled 0.1 per-frame hit-volume blend factor instead of frame-rate-scaled pc_ease2(0.1) in GOW2.",
-    "where": [
-      "src/gow2/game/hit_volume2.cpp"
-    ],
-    "read": "once",
-    "related": [
-      "GOWC_FPS_FILE",
-      "GOWC_FIXED_STEP"
-    ]
-  },
-  {
     "name": "GOWC_OFFSCREEN",
     "games": [
       "gow1",
@@ -2045,6 +2163,23 @@
     ]
   },
   {
+    "name": "GOWC_OLD_HVBLEND",
+    "games": [
+      "gow2"
+    ],
+    "category": "timing",
+    "value": "any (presence switches it on)",
+    "description": "Uses the original PS3 unscaled 0.1 per-frame hit-volume blend factor instead of frame-rate-scaled pc_ease2(0.1) in GOW2.",
+    "where": [
+      "src/gow2/game/hit_volume2.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_FPS_FILE",
+      "GOWC_FIXED_STEP"
+    ]
+  },
+  {
     "name": "GOWC_OTHER_MONITOR",
     "games": [
       "gow1",
@@ -2062,6 +2197,22 @@
       "GOWC_NOACTIVATE",
       "GOWC_HEADLESS"
     ]
+  },
+  {
+    "name": "GOWC_OVERLAY_CAP",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "pixel count (float > 0; default 3840*2160)",
+    "description": "Overrides the maximum pixel budget of the 2D HUD/menu overlay target in D3D12 and Vulkan.",
+    "where": [
+      "src/platform/rsx/d3d12.cpp",
+      "src/platform/rsx/vulkan.cpp"
+    ],
+    "read": "once",
+    "related": []
   },
   {
     "name": "GOWC_PADFILE",
@@ -2473,6 +2624,41 @@
     "notes": "rope2.cpp caches N once; creature2.cpp re-reads presence live."
   },
   {
+    "name": "GOWC_ROTATE_ICON",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "float > 0 (default 0.27)",
+    "description": "Test aid overriding the size ratio of the stick icon inside a stick-rotation QTE disc prompt.",
+    "where": [
+      "src/engine/engine/pc_button_icons.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_BTNLOG"
+    ]
+  },
+  {
+    "name": "GOWC_RUMBLELOG",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "logging",
+    "value": "1 (non-zero; 0 off)",
+    "description": "Logs every controller vibration motor change along with the current shown frame.",
+    "where": [
+      "src/sdk/pad.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NO_PS_PAD",
+      "GOWC_SDL_PAD"
+    ]
+  },
+  {
     "name": "GOWC_S47",
     "games": [
       "gow1"
@@ -2632,6 +2818,24 @@
     "related": [
       "GOWC_MEVLOG",
       "GOWC_MOVELOG"
+    ]
+  },
+  {
+    "name": "GOWC_SDL_PAD",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "input",
+    "value": "0 (off; default on)",
+    "description": "Controls SDL3 gamepad input and rumble on PC. Set to 0 to disable the SDL3 pad backend.",
+    "where": [
+      "src/platform/sdl_pad.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_NO_PS_PAD",
+      "GOWC_RUMBLELOG"
     ]
   },
   {
@@ -3281,6 +3485,63 @@
     ],
     "read": "once",
     "related": []
+  },
+  {
+    "name": "GOWC_VK_CPU",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "1 (non-zero; 0 off)",
+    "description": "On native Linux Vulkan builds, prefers a CPU/software Vulkan device (such as llvmpipe/lavapipe) instead of a discrete GPU.",
+    "where": [
+      "src/platform/rsx/vulkan.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_VK_OFFSCREEN",
+      "GOWC_VK_SHADER_CACHE"
+    ]
+  },
+  {
+    "name": "GOWC_VK_OFFSCREEN",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "1 (non-zero; 0 off)",
+    "description": "On native Linux builds, runs full Vulkan GPU rendering offscreen without opening an SDL window or requiring a display server.",
+    "where": [
+      "src/platform/rsx/fifo.cpp",
+      "src/platform/window.cpp",
+      "src/platform/rsx/vulkan.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_HEADLESS",
+      "GOWC_OFFSCREEN",
+      "GOWC_HARNESS_NATIVE"
+    ]
+  },
+  {
+    "name": "GOWC_VK_SHADER_CACHE",
+    "games": [
+      "gow1",
+      "gow2"
+    ],
+    "category": "render",
+    "value": "0 (disable) | path",
+    "description": "Controls the Vulkan pipeline/shader cache on native Linux builds (0 disables caching; a path overrides the cache location).",
+    "where": [
+      "src/platform/rsx/vulkan.cpp"
+    ],
+    "read": "once",
+    "related": [
+      "GOWC_VK_CPU",
+      "GOWC_VK_OFFSCREEN"
+    ]
   },
   {
     "name": "GOWC_VSYNC_INTERVAL",

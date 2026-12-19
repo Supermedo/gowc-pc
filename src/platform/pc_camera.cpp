@@ -85,12 +85,29 @@ void orbit(float* m, V3 pivot, V3 axis, float a) {
     for (int r = 0; r < 3; ++r) set_row(m, r, rotate(row(m, r), axis, a));
     set_row(m, 3, add(pivot, rotate(sub(row(m, 3), pivot), axis, a)));
 }
-// the axes made orthonormal again (z kept, x from y x z)
+// the axes made orthonormal again (z kept, x from y x z; safe fallback if y is near parallel to z)
 void orthonormal(float* m) {
     const V3 z = norm(row(m, 2));
-    const V3 x = norm(cross(row(m, 1), z));
+    V3 up = row(m, 1);
+    V3 cx = cross(up, z);
+    if (len(cx) < 1e-4f) {
+        up = std::fabs(z.y) < 0.9f ? V3{0, 1, 0} : V3{1, 0, 0};
+        cx = cross(up, z);
+    }
+    const V3 x = norm(cx);
     const V3 y = cross(z, x);
     set_row(m, 0, x), set_row(m, 1, y), set_row(m, 2, z);
+    m[3] = m[7] = m[11] = 0.0f;
+    m[15] = 1.0f;
+}
+// Clamp a pitch delta (radians, + = tilt view up) so the camera's forward (-z) never crosses +/-max_pitch
+// and flips upside down (even on steep overhead cameras).
+float clamp_pitch_delta(const float* m, float delta, float max_pitch) {
+    const V3 z = norm(row(m, 2));
+    const float elev = std::asin(std::clamp(-z.y, -1.0f, 1.0f));
+    if (delta > 0.0f && elev + delta > max_pitch) return std::max(0.0f, max_pitch - elev);
+    if (delta < 0.0f && elev + delta < -max_pitch) return std::min(0.0f, -max_pitch - elev);
+    return delta;
 }
 bool finite(const float* m) {
     for (int i = 0; i < 16; ++i)
@@ -136,13 +153,22 @@ enum Mode { kOff, kStarting, kFlying, kLanding };
 std::atomic<int> g_photo{kOff};   // photo mode's state
 std::atomic<int> g_free{kOff};    // the debug free camera's state (kOff / kStarting / kFlying)
 std::atomic<bool> g_help{true};   // photo mode's help shown
-uint64_t g_reads = 0, g_play_read = ~0ull >> 1;
+std::atomic<uint64_t> g_reads{0}, g_play_read{~0ull >> 1};
 std::atomic<uint64_t> g_play_ms{0};  // (issue #111) when the game last ran a playing frame (GetTickCount64)
 std::atomic<uint64_t> g_ctl_ms{0};   // (the overlay) when the Controller Display was last drawn (GetTickCount64)
 std::atomic<uint64_t> g_game_ms{0};  // when the game was last in play or a menu over it (note_flow)
 std::atomic<bool> g_flow_seen{false};   // a game's flow runs (not the launcher, gamesel.exe, whose Back is Circle)
+std::atomic<bool> g_in_play{false};     // exact flow state == playing (set by note_flow / note_play_frame)
+std::atomic<bool> g_can_photo{false};   // playing and no movie / fade / load / death / info popup
+constexpr ULONGLONG kGuardMaxMs = 1000; // (matches pc_menu.cpp issue #80: drifting triggers cannot lock input)
 bool g_guard = false;             // after a toggle: the pad stays idle until everything is let go
-bool g_f2_was = false, g_f3_was = false;
+ULONGLONG g_guard_ms = 0;
+bool g_f2_was = false, g_f3_was = false, g_esc_was = false;
+
+// Unmodified PS3 gameplay camera eye position for PVS / visibility-zone queries (issue #100).
+// Valid only when pc_camera actually displaced the main camera (distance, nudge, free cam or photo mode).
+float g_vis_eye[3] = {0.0f, 0.0f, 0.0f};
+bool g_vis_eye_valid = false;
 
 struct Fly {
     float m[16]{};
@@ -166,6 +192,7 @@ struct Fly {
     // the start it may go (0: anywhere)
     void frame(const Input& in, float radius) {
         const float dt = clock.step();
+        if (pc_menu::is_open()) return;   // PC Settings is over photo mode: pause free-camera motion
         if (in.e2 & kD2Triangle) {
             std::memcpy(m, saved_m, sizeof m);
             orthonormal(m);
@@ -176,8 +203,9 @@ struct Fly {
         if (in.d2 & kD2R1) speed *= 4.0f;
         if (in.d2 & kD2L1) speed *= 0.2f;
         const float turn = 1.6f * dt;   // radians a second at full stick
-        float yaw = -in.rx * turn - in.mouse_dx * 0.003f;
-        float pitch = in.ry * turn - in.mouse_dy * 0.003f;
+        const float yaw = -in.rx * turn - in.mouse_dx * 0.003f;
+        const float raw_pitch = in.ry * turn - in.mouse_dy * 0.003f;
+        const float pitch = clamp_pitch_delta(m, raw_pitch, 85.0f * kDeg);
         float roll = 0.0f;
         if (in.d1 & kD1Left) roll += 0.6f * dt;
         if (in.d1 & kD1Right) roll -= 0.6f * dt;
@@ -186,13 +214,22 @@ struct Fly {
         orbit(m, pos, norm(row(m, 0)), pitch);
         orbit(m, pos, norm(row(m, 2)), roll);
         orthonormal(m);
-        const V3 x = row(m, 0), z = row(m, 2);
+        const V3 z = row(m, 2);
         float up = 0.0f;
         if (in.d2 & kD2R2) up += 1.0f;
         if (in.d2 & kD2L2) up -= 1.0f;
         // (on the level: the stick moves along the ground's plane, L2 / R2 alone change the height)
-        V3 fwd = norm(V3{-z.x, 0.0f, -z.z}), side = norm(V3{x.x, 0.0f, x.z});
-        if (len(V3{z.x, 0.0f, z.z}) < 1e-3f) fwd = norm(V3{row(m, 1).x, 0.0f, row(m, 1).z});   // looking straight down
+        V3 fwd;
+        if (len(V3{z.x, 0.0f, z.z}) < 1e-3f) {
+            // Looking straight down (z.y > 0) or straight up (z.y < 0): project camera up onto ground plane.
+            const V3 cam_up = row(m, 1);
+            const float sign = z.y >= 0.0f ? 1.0f : -1.0f;
+            fwd = norm(V3{cam_up.x * sign, 0.0f, cam_up.z * sign});
+        } else {
+            fwd = norm(V3{-z.x, 0.0f, -z.z});
+        }
+        // Horizontal right is always fwd x world_up so strafing still works cleanly when rolled 90 degrees.
+        const V3 side = norm(cross(fwd, V3{0.0f, 1.0f, 0.0f}));
         V3 move = add(add(mul(side, in.lx), mul(fwd, in.ly)), V3{0, up, 0});
         V3 p = add(pos, mul(move, speed * dt));
         if (radius > 0.0f) {
@@ -212,10 +249,15 @@ struct Fly {
 Fly g_fly;
 constexpr float kPhotoRadius = 2500.0f;   // photo mode stays near where it started (what is far may not be loaded)
 
-// ---- the nudge
+// ---- the nudge & gameplay smoothing state
 struct Nudge {
     float yaw = 0, pitch = 0;   // degrees now
     float tyaw = 0, tpitch = 0; // degrees wanted (from the stick, 0 when let go)
+    float wall_frac = 1.0f;     // smoothed wall-collision fraction (instant pull-in, smooth ease-out)
+    float eff_weight = 1.0f;    // smoothed cutscene / scripted-camera weight (0 = PS3 exact, 1 = full PC options)
+    bool have_last = false;
+    V3 last_pos{};
+    V3 last_fwd{};
     Clock clock;
 } g_nudge;
 constexpr float kNudgeYaw = 14.0f, kNudgePitch = 9.0f;   // degrees at full stick
@@ -326,13 +368,14 @@ enum EdRow { kEdStick = kRemapCount, kEdRage, kEdBack, kEdPause, kEdReset, kEdRo
 std::atomic<bool> g_ed_open{false}, g_ed_capture{false};
 std::atomic<int> g_ed_row{0};
 bool g_ed_guard = false;   // after closing: the screen sees nothing until everything is let go
+ULONGLONG g_ed_guard_ms = 0;
 ULONGLONG g_ed_capture_ms = 0;
 
-void editor_input(const bindings::Ps3Pad& p, uint32_t e1, uint32_t e2, ULONGLONG now_ms) {
+void editor_input(const bindings::Ps3Pad& p, uint32_t e1, uint32_t e2, bool esc, ULONGLONG now_ms) {
     Layout l = layout_of(kCustom);
     if (g_ed_capture) {
         // the next of the seven buttons pressed takes the row's action; the action that was on it goes where the row's
-        // was (a swap: no action is left without a button). Start / Select (or 6 s) give up.
+        // was (a swap: no action is left without a button). Start / Select / Esc (or 6 s) give up.
         for (int b = 0; b < kRemapCount; ++b)
             if (e2 & kRemap[b].bit) {
                 const int f = g_ed_row, g = l.action_on(b);
@@ -341,7 +384,7 @@ void editor_input(const bindings::Ps3Pad& p, uint32_t e1, uint32_t e2, ULONGLONG
                 g_ed_capture = false;
                 return;
             }
-        if ((e1 & (kD1Start | kD1Select)) || now_ms - g_ed_capture_ms > 6000) g_ed_capture = false;
+        if (esc || (e1 & (kD1Start | kD1Select)) || now_ms - g_ed_capture_ms > 6000) g_ed_capture = false;
         return;
     }
     int row = g_ed_row;
@@ -367,9 +410,10 @@ void editor_input(const bindings::Ps3Pad& p, uint32_t e1, uint32_t e2, ULONGLONG
     } else if (row == kEdReset && (e2 & kD2Cross)) {
         store_custom(layout_of(kClassic));
     }
-    if (e2 & (kD2Circle | kD2Triangle)) {   // done
+    if (esc || (e2 & (kD2Circle | kD2Triangle))) {   // done
         g_ed_open = false;
         g_ed_guard = true;
+        g_ed_guard_ms = now_ms;
     }
 }
 
@@ -379,35 +423,50 @@ void editor_input(const bindings::Ps3Pad& p, uint32_t e1, uint32_t e2, ULONGLONG
 // the pad
 
 void filter_pad(bindings::Ps3Pad& p, bool focused) {
-    ++g_reads;
+    const uint64_t reads = g_reads.fetch_add(1, std::memory_order_relaxed) + 1;
     const ULONGLONG now_ms = GetTickCount64();
-    const bool in_play = g_reads - g_play_read <= 3;
+    const bool menu_open = pc_menu::is_open();
+    const bool in_play = g_flow_seen.load(std::memory_order_relaxed)
+                             ? g_in_play.load(std::memory_order_relaxed)
+                             : (reads - g_play_read.load(std::memory_order_relaxed) <= 3);
+    const bool can_photo = g_flow_seen.load(std::memory_order_relaxed)
+                               ? g_can_photo.load(std::memory_order_relaxed)
+                               : in_play;
+    const bool esc = key_edge(VK_ESCAPE, focused && !menu_open, g_esc_was);
     // the games' Controller Display is up (and the game is not in play): d-pad left / right step through the presets,
     // Square switches photo mode, Cross (Custom) opens its editor (the screen itself has only Back). Those buttons are
     // kept from the game while it is up, and all of them while the editor is.
     // (by time: the front end reads the pad more than once a frame)
-    if (now_ms - g_ctl_ms.load() < 150 && !in_play) {
-        static uint32_t was1 = 0, was2 = 0;
-        const uint32_t e1 = p.d1 & ~was1, e2 = p.d2 & ~was2;
-        was1 = p.d1, was2 = p.d2;
+    static bool ctl_was_up = false;
+    static uint32_t ctl_was1 = 0, ctl_was2 = 0;
+    const bool ctl_now = !menu_open && now_ms - g_ctl_ms.load() < 150 && !in_play;
+    if (ctl_now) {
+        if (!ctl_was_up) {
+            // Entering the screen: seed held buttons so the Cross that opened "Controls" never fires an edge.
+            ctl_was1 = p.d1;
+            ctl_was2 = p.d2;
+            ctl_was_up = true;
+        }
+        const uint32_t e1 = p.d1 & ~ctl_was1, e2 = p.d2 & ~ctl_was2;
+        ctl_was1 = p.d1, ctl_was2 = p.d2;
         auto idle = [&p] {
             p = bindings::Ps3Pad{};
             p.lx = p.ly = p.rx = p.ry = 0x80;
         };
         if (g_ed_open) {
-            editor_input(p, e1, e2, now_ms);
+            editor_input(p, e1, e2, esc, now_ms);
             idle();
             return;
         }
         if (g_ed_guard) {
-            if (!p.d1 && !p.d2) g_ed_guard = false;
+            if ((!p.d1 && !p.d2) || now_ms - g_ed_guard_ms >= kGuardMaxMs) g_ed_guard = false;
             idle();
             return;
         }
         if (e1 & kD1Right) set_preset((preset() + 1) % kPresets);
         if (e1 & kD1Left) set_preset((preset() + kPresets - 1) % kPresets);
         if (e2 & kD2Square) st::set(st::kPhotoMode, st::get(st::kPhotoMode) ? 0 : 1);
-        if (e1 & kD1Select) {   // the bindings (keys, controller inputs, icons) over the page
+        if ((e1 & kD1Select) && !(p.d1 & kD1Start)) {   // the bindings (keys, controller inputs, icons) over the page
             pc_menu::open(pc_menu::kBindings);
             idle();
             return;
@@ -429,7 +488,9 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
         }
         return;
     }
+    ctl_was_up = false;
     g_ed_open = false;   // (the screen went away)
+    g_ed_guard = false;
     const Layout lay = layout();
     const bool modern = lay.rage_r3;            // (R3 Rage, L3 + R3 photo mode)
     const bool photo_on = st::get(st::kPhotoMode) != 0;
@@ -460,6 +521,7 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
     bool photo_button = false;
     bool rage_now = false;     // (Classic) L3 + R3 held: the game's Rage, R3 left to it
     bool l3r3_ours = false;    // (Modern) L3 / R3 kept from the game this read
+    const bool want_photo_combo = photo_on || free_var != 0 || g_photo != kOff || g_free != kOff;
     if (!modern) {
         static ULONGLONG down_at = 0;
         static bool r3_was = false, moved = false;
@@ -471,84 +533,106 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
         if (!r3 && r3_was && !moved && now_ms - down_at < 350) photo_button = true;
         r3_was = r3;
     } else {
-        // a lone R3 waits a moment for L3 (the two never land on the same read): L3 joins within kJoin ms (and 2 reads),
-        // photo mode; else Rage, held for the game kRageHold ms and at least 4 reads (the game looks for L3 + R3 with
-        // one of them new; by time and by reads, so it holds at any frame rate and when stepped)
+        // When photo mode / free cam is enabled, a lone R3 waits briefly (kJoin) for L3 to join as the photo toggle;
+        // when neither is enabled, R3 triggers Rage immediately with zero delay. Rage is only sent while in play.
         constexpr ULONGLONG kJoin = 120, kRageHold = 120;
         static ULONGLONG r3_at = 0, rage_until = 0;
         static uint64_t r3_read = 0, rage_read = 0;
         static bool r3_was = false, pending = false, combo = false;
         const bool l3 = (p.d1 & kD1L3) != 0, r3 = (p.d1 & kD1R3) != 0;
-        if (r3 && !r3_was && !combo) pending = !l3, r3_at = now_ms, r3_read = g_reads;
-        if (l3 && r3 && !combo && (pending || !r3_was)) {   // (R3 still waiting, or pressed onto a held L3)
-            combo = true;
-            pending = false;
-            photo_button = true;
-        }
-        if (combo && !l3 && !r3) combo = false;
-        if (pending && ((now_ms - r3_at >= kJoin && g_reads - r3_read >= 2) || !r3)) {
-            pending = false;
-            rage_until = now_ms + kRageHold;
-            rage_read = g_reads;
+        if (!want_photo_combo) {
+            pending = combo = false;
+            if (r3 && !r3_was && in_play) {
+                rage_until = now_ms + kRageHold;
+                rage_read = reads;
+            }
+        } else {
+            if (r3 && !r3_was && !combo) pending = !l3, r3_at = now_ms, r3_read = reads;
+            if (l3 && r3 && !combo && (pending || !r3_was)) {   // (R3 still waiting, or pressed onto a held L3)
+                combo = true;
+                pending = false;
+                photo_button = true;
+            }
+            if (combo && !l3 && !r3) combo = false;
+            if (pending && ((now_ms - r3_at >= kJoin && reads - r3_read >= 2) || !r3)) {
+                pending = false;
+                if (in_play) {
+                    rage_until = now_ms + kRageHold;
+                    rage_read = reads;
+                }
+            }
         }
         r3_was = r3;
         l3r3_ours = true;
         p.d1 &= ~kD1R3;
         if (combo) p.d1 &= ~kD1L3;
-        if (rage_read && (now_ms < rage_until || g_reads - rage_read < 4)) p.d1 |= kD1L3 | kD1R3;
+        if (in_play && rage_read && (now_ms < rage_until || reads - rage_read < 4)) p.d1 |= kD1L3 | kD1R3;
     }
-    const bool f2 = key_edge(VK_F2, focused, g_f2_was);
-    const bool f3 = key_edge(VK_F3, focused, g_f3_was);
+    const bool f2 = key_edge(VK_F2, focused && !menu_open, g_f2_was);
+    const bool f3 = key_edge(VK_F3, focused && !menu_open, g_f3_was);
 
-    // the cameras' input this read
-    Input in;
-    in.lx = stick(p.lx, false), in.ly = stick(p.ly, true);
-    in.rx = stick(p.rx, false), in.ry = stick(p.ry, true);
-    in.e1 = p.d1 & ~g_in.d1;
-    in.e2 = p.d2 & ~g_in.d2;
-    in.d1 = p.d1, in.d2 = p.d2;
+    // the cameras' input this read (edges and mouse drag deltas are accumulated until consumed by photo_frame /
+    // gameplay so multiple pad reads in a single frame never drop a Triangle reset or mouse move)
+    const uint32_t e1 = p.d1 & ~g_in.d1;
+    const uint32_t e2 = p.d2 & ~g_in.d2;
+    g_in.lx = stick(p.lx, false);
+    g_in.ly = stick(p.ly, true);
+    g_in.rx = stick(p.rx, false);
+    g_in.ry = stick(p.ry, true);
+    g_in.d1 = p.d1;
+    g_in.d2 = p.d2;
     {
         static POINT last{};
         static bool dragging = false;
         POINT now{};
-        const bool drag = focused && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && GetCursorPos(&now);
-        if (drag && dragging) in.mouse_dx = float(now.x - last.x), in.mouse_dy = float(now.y - last.y);
+        const bool drag = focused && !menu_open && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && GetCursorPos(&now);
+        if (drag && dragging) g_in.mouse_dx += float(now.x - last.x), g_in.mouse_dy += float(now.y - last.y);
         dragging = drag;
         last = now;
     }
 
-    // photo mode: on with its button / F2 in play; off with the same or Circle
-    if (g_photo == kStarting || g_photo == kFlying) {
-        if (photo_button || f2 || (in.e2 & kD2Circle)) {
-            g_photo = kLanding;
+    // photo mode: on with its button / F2 in play (not during movies, fades, loads, popups or PC Settings);
+    // off with the same or Circle
+    if (!menu_open) {
+        if (g_photo == kStarting || g_photo == kFlying) {
+            if (photo_button || f2 || (!g_guard && (e2 & kD2Circle))) {
+                g_photo = kLanding;
+                g_guard = true;
+                g_guard_ms = now_ms;
+            } else if (!g_guard && (e2 & kD2Square)) {
+                g_help = !g_help;
+            }
+        } else if (photo_on && can_photo && g_free == kOff && g_photo == kOff && (photo_button || f2)) {
+            g_photo = kStarting;
+            g_help = true;
             g_guard = true;
-        } else if (in.e2 & kD2Square) {
-            g_help = !g_help;
+            g_guard_ms = now_ms;
         }
-    } else if (photo_on && in_play && g_free == kOff && g_photo == kOff && (photo_button || f2)) {
-        g_photo = kStarting;
-        g_help = true;
-        g_guard = true;
+        // the debug free camera
+        const bool photo_busy = g_photo != kOff;
+        if (free_var >= 2 && g_free == kOff && !photo_busy) g_free = kStarting;
+        else if (!free_var && g_free != kOff) g_free = kOff;
+        else if (free_var == 1 && !photo_busy && (f3 || (photo_button && !photo_on)) && (g_free != kOff || can_photo))
+            g_free = g_free == kOff ? kStarting : kOff, g_guard = true, g_guard_ms = now_ms;
     }
-    // the debug free camera
-    const bool photo_busy = g_photo != kOff;
-    if (free_var >= 2 && g_free == kOff && !photo_busy) g_free = kStarting;
-    else if (!free_var && g_free != kOff) g_free = kOff;
-    else if (free_var == 1 && !photo_busy && (f3 || (photo_button && !photo_on)) && (g_free != kOff || in_play))
-        g_free = g_free == kOff ? kStarting : kOff, g_guard = true;
 
-    g_in = in;
     const bool flying = g_photo != kOff || g_free != kOff;
     if (g_guard) {
         // the press that toggled is not the game's (nor the camera's)
-        if (!p.d1 && !p.d2) g_guard = false;
+        if ((!p.d1 && !p.d2) || now_ms - g_guard_ms >= kGuardMaxMs) g_guard = false;
+        g_in.e1 = g_in.e2 = 0;
         if (!flying) {
             p = bindings::Ps3Pad{};
             p.lx = p.ly = p.rx = p.ry = 0x80;
             return;
         }
+    } else if (flying && !menu_open) {
+        g_in.e1 |= e1;
+        g_in.e2 |= e2;
     }
+    static bool l1_roll_armed = false;
     if (flying) {
+        l1_roll_armed = false;
         // the game sees an idle pad
         p = bindings::Ps3Pad{};
         p.lx = p.ly = p.rx = p.ry = 0x80;
@@ -563,21 +647,22 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
     if (lay.stick >= 1 && in_play) {
         // the right stick looks around (the nudge); L1 held, then the left stick tilted, rolls: the game gets it as
         // the right stick (L1 stays held, so Kratos rolls out of his block, which both games allow). Left to the game:
-        // L1 + R1 (its own combinations, e.g. GOW2's under water) and a left stick already tilted when L1 went down
-        // (running into a block stays a block).
-        static bool armed = false;
-        const bool l1 = (p.d2 & kD2L1) != 0 && (p.d2 & kD2R1) == 0;
-        const bool ls_centred = in.lx == 0.0f && in.ly == 0.0f;
-        if (!l1) armed = false;
-        else if (ls_centred) armed = true;
-        g_nudge.tyaw = -in.rx * kNudgeYaw;
-        g_nudge.tpitch = in.ry * kNudgePitch;
+        // L1 + R1 (its own combinations, e.g. GOW2's under water), L1 + face attack specials (Square / Triangle /
+        // Circle / Cross), and a left stick already tilted when L1 went down (running into a block stays a block).
+        const bool face_held = (p.d2 & (kD2Square | kD2Triangle | kD2Circle | kD2Cross)) != 0;
+        const bool l1 = (p.d2 & kD2L1) != 0 && (p.d2 & kD2R1) == 0 && !face_held;
+        const bool ls_centred = g_in.lx == 0.0f && g_in.ly == 0.0f;
+        if (!l1) l1_roll_armed = false;
+        else if (ls_centred) l1_roll_armed = true;
+        g_nudge.tyaw = -g_in.rx * kNudgeYaw;
+        g_nudge.tpitch = g_in.ry * kNudgePitch;
         p.rx = p.ry = 0x80;
-        if (armed && !ls_centred) {
+        if (l1_roll_armed && !ls_centred) {
             p.rx = p.lx, p.ry = p.ly;
             p.lx = p.ly = 0x80;
         }
     } else {
+        l1_roll_armed = false;
         g_nudge.tyaw = g_nudge.tpitch = 0.0f;
     }
     // (Classic, Classic+: the R3 taps above are not the game's while photo mode or the free camera is on; L3 + R3 held
@@ -589,24 +674,33 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
 // the games' hooks
 
 void note_play_frame() {
-    g_play_read = g_reads;
-    g_play_ms = GetTickCount64();
+    g_play_read.store(g_reads.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_play_ms.store(GetTickCount64(), std::memory_order_relaxed);
+    g_in_play.store(true, std::memory_order_relaxed);
 }
 
 float hud_opacity() {
     const int o = st::get(st::kHudOpacity);
     if (o >= 100) return 1.0f;
-    return GetTickCount64() - g_play_ms.load() < 150 ? float(o < 0 ? 0 : o) / 100.0f : 1.0f;
+    return GetTickCount64() - g_play_ms.load(std::memory_order_relaxed) < 150 ? float(o < 0 ? 0 : o) / 100.0f : 1.0f;
 }
 
-void note_flow(bool in_game) {
-    g_flow_seen = true;
-    g_game_ms = in_game ? GetTickCount64() : 0;
+void note_flow(bool in_game, bool in_play, bool can_photo) {
+    g_flow_seen.store(true, std::memory_order_relaxed);
+    g_game_ms.store(in_game ? GetTickCount64() : 0, std::memory_order_relaxed);
+    g_in_play.store(in_play, std::memory_order_relaxed);
+    g_can_photo.store(can_photo, std::memory_order_relaxed);
+    // Leaving play (death, pause, load, shell) or starting a movie/fade aborts photo mode so the game can never
+    // soft-lock with the HUD hidden and pad swallowed.
+    if (!can_photo && g_photo.load() != kOff) photo_abort();
 }
 
 int preset() { return std::clamp(st::get(st::kControlPreset), 0, kPresets - 1); }
 
-bool back_is_circle() { return g_flow_seen && layout().circle_back && g_reads - g_play_read > 3; }
+bool back_is_circle() {
+    if (!g_flow_seen.load(std::memory_order_relaxed) || !layout().circle_back) return false;
+    return !g_in_play.load(std::memory_order_relaxed);
+}
 
 const char* diagram_label(Label which, bool compact) {
     const Layout l = layout();
@@ -633,23 +727,41 @@ const char* diagram_label(Label which, bool compact) {
 
 void note_controller_screen(int game) {
     g_game = game;
+    const bool in_play = g_flow_seen.load(std::memory_order_relaxed)
+                             ? g_in_play.load(std::memory_order_relaxed)
+                             : (g_reads.load(std::memory_order_relaxed) - g_play_read.load(std::memory_order_relaxed) <= 3);
+    if (in_play) return;   // (in play: a tutorial showing the same label, not the screen)
     // (just come to the page, the keyboard used last: its bindings at once, over the diagram)
     const ULONGLONG now = GetTickCount64();
-    if (now - g_ctl_ms.load() > 500 && g_reads - g_play_read > 3 && bindings::last_device() == bindings::kDeviceKeyboard)
+    if (now - g_ctl_ms.load() > 500 && !pc_menu::is_open() && bindings::last_device() == bindings::kDeviceKeyboard)
         pc_menu::open(pc_menu::kBindings);
-    if (g_reads - g_play_read <= 3) return;   // (in play: a tutorial showing the same label, not the screen)
-    g_ctl_ms = GetTickCount64();
+    g_ctl_ms = now;
 }
 
 bool photo_active() { return g_photo != kOff; }
 
 bool hud_hidden() { return g_photo != kOff && g_photo != kLanding; }
 
-bool gameplay(float m[16], float* fov, const float* focus, float weight) {
-    if (!finite(m) || !std::isfinite(*fov)) return false;
+bool visibility_eye(float out[3]) {
+    if (!g_vis_eye_valid) return false;
+    out[0] = g_vis_eye[0];
+    out[1] = g_vis_eye[1];
+    out[2] = g_vis_eye[2];
+    return true;
+}
+
+bool gameplay(float m[16], float* fov, const float* focus, float weight, WallRayFn wall_ray) {
+    if (!finite(m) || !std::isfinite(*fov)) {
+        g_vis_eye_valid = false;
+        return false;
+    }
     weight = std::isfinite(weight) ? std::clamp(weight, 0.0f, 1.0f) : 1.0f;
-    float orig[16], orig_fov = *fov;
+    float orig[16];
+    const float orig_fov = *fov;
     std::memcpy(orig, m, sizeof orig);
+    const V3 orig_pos = row(orig, 3);
+    const V3 orig_fwd = norm(mul(row(orig, 2), -1.0f));
+
     // the debug free camera replaces the whole view
     if (g_free == kStarting) {
         g_fly.begin(m, *fov);
@@ -661,46 +773,133 @@ bool gameplay(float m[16], float* fov, const float* focus, float weight) {
         g_in.mouse_dx = g_in.mouse_dy = 0;
         std::memcpy(m, g_fly.m, sizeof g_fly.m);
         *fov = g_fly.fov;
+        g_vis_eye[0] = orig_pos.x, g_vis_eye[1] = orig_pos.y, g_vis_eye[2] = orig_pos.z;
+        g_vis_eye_valid = true;
         return true;
     }
-    bool changed = false;
-    // the distance: along the line from the point looked at
-    const int dist = st::get(st::kCameraDistance);
-    if (focus && dist != 100) {
-        const V3 f{focus[0], focus[1], focus[2]};
-        set_row(m, 3, add(f, mul(sub(row(m, 3), f), float(dist) / 100.0f)));
-        changed = true;
-    }
-    // the nudge: an orbit about the point (about the camera itself when there is none), springing back
+
     const float dt = g_nudge.clock.step();
-    const bool nudge = layout().stick >= 1;   // (the Modern right stick)
-    if (nudge || g_nudge.yaw != 0.0f || g_nudge.pitch != 0.0f) {
-        if (!nudge) g_nudge.tyaw = g_nudge.tpitch = 0.0f;
+    // Detect hard camera cuts (or pause/load gaps): drop stale right-stick nudge and wall smoothing, and snap weight
+    // immediately so cutscenes / new angles never suffer a jarring double-snap.
+    bool cut = !g_nudge.have_last || dt >= 0.095f;
+    if (!cut) {
+        const float jump = len(sub(orig_pos, g_nudge.last_pos));
+        const float align = dot(orig_fwd, g_nudge.last_fwd);
+        if (jump > 120.0f || align < 0.75f) cut = true;
+    }
+    g_nudge.last_pos = orig_pos;
+    g_nudge.last_fwd = orig_fwd;
+    g_nudge.have_last = true;
+    if (cut) {
+        g_nudge.yaw = g_nudge.pitch = 0.0f;
+        g_nudge.wall_frac = 1.0f;
+        g_nudge.eff_weight = weight;
+    } else {
+        const float wk = 1.0f - std::exp(-dt * 8.0f);
+        g_nudge.eff_weight += (weight - g_nudge.eff_weight) * wk;
+        if (std::fabs(g_nudge.eff_weight - weight) < 1e-3f) g_nudge.eff_weight = weight;
+    }
+
+    const float eff_w = g_nudge.eff_weight;
+    const int dist = st::get(st::kCameraDistance);
+    const int fov_pct = st::get(st::kCameraFov);
+    const bool nudge_on = layout().stick >= 1;   // (the Modern / Southpaw right stick)
+
+    // Update spring-back nudge state (frame-rate independent exponential smoothing)
+    if (nudge_on || g_nudge.yaw != 0.0f || g_nudge.pitch != 0.0f) {
+        if (!nudge_on || eff_w <= 0.0f) g_nudge.tyaw = g_nudge.tpitch = 0.0f;
         const float k = 1.0f - std::exp(-dt * 10.0f);
         g_nudge.yaw += (g_nudge.tyaw - g_nudge.yaw) * k;
         g_nudge.pitch += (g_nudge.tpitch - g_nudge.pitch) * k;
         if (std::fabs(g_nudge.yaw) < 0.01f && g_nudge.tyaw == 0.0f) g_nudge.yaw = 0.0f;
         if (std::fabs(g_nudge.pitch) < 0.01f && g_nudge.tpitch == 0.0f) g_nudge.pitch = 0.0f;
-        if (g_nudge.yaw != 0.0f || g_nudge.pitch != 0.0f) {
-            const V3 pivot = focus ? V3{focus[0], focus[1], focus[2]} : row(m, 3);
-            orbit(m, pivot, V3{0, 1, 0}, g_nudge.yaw * kDeg);
-            orbit(m, pivot, norm(row(m, 0)), g_nudge.pitch * kDeg);
-            changed = true;
-        }
     }
-    // the field of view: the half angle's tangent scaled
-    const int fov_pct = st::get(st::kCameraFov);
-    if (fov_pct != 100 && *fov > 0.0f && *fov < kPi) {
-        const float t = std::tan(*fov * 0.5f) * float(fov_pct) / 100.0f;
-        *fov = 2.0f * std::atan(t);
+
+    if (eff_w <= 0.0f || (dist == 100 && fov_pct == 100 && g_nudge.yaw == 0.0f && g_nudge.pitch == 0.0f)) {
+        g_nudge.wall_frac = 1.0f;
+        g_vis_eye_valid = false;
+        return false;
+    }
+
+    bool changed = false;
+    bool moved_pos = false;
+    const bool valid_focus = focus && std::isfinite(focus[0]) && std::isfinite(focus[1]) && std::isfinite(focus[2]) &&
+                             len(sub(orig_pos, V3{focus[0], focus[1], focus[2]})) > 1.0f;
+
+    // 1. Camera distance: along the line from the point looked at, weighted smoothly by eff_w
+    if (valid_focus && dist != 100) {
+        const V3 f{focus[0], focus[1], focus[2]};
+        const float scale = 1.0f + (float(dist) / 100.0f - 1.0f) * eff_w;
+        set_row(m, 3, add(f, mul(sub(orig_pos, f), scale)));
+        changed = true;
+        moved_pos = true;
+    }
+
+    // 2. Right-stick look-around nudge: orbit about the focus (or camera itself when focus is absent/too close),
+    // weighted smoothly by eff_w and pitch-clamped so steep overhead cameras can never flip upside down.
+    const float yaw_rad = g_nudge.yaw * eff_w * kDeg;
+    const float pitch_rad = g_nudge.pitch * eff_w * kDeg;
+    if (yaw_rad != 0.0f || pitch_rad != 0.0f) {
+        const V3 pivot = valid_focus ? V3{focus[0], focus[1], focus[2]} : row(m, 3);
+        orbit(m, pivot, V3{0, 1, 0}, yaw_rad);
+        const float safe_pitch = clamp_pitch_delta(m, pitch_rad, 82.0f * kDeg);
+        orbit(m, pivot, norm(row(m, 0)), safe_pitch);
+        orthonormal(m);
+        changed = true;
+        if (valid_focus) moved_pos = true;
+    }
+
+    // 3. Solid-wall collision clamp (issue #100): probe from the known-safe PS3 eye to the displaced position +
+    // near-plane margin so CameraDistance > 100% or right-stick orbit never pushes the camera behind a wall, floor
+    // or ceiling. Instant pull-in when blocked; smooth ease-out when clear.
+    if (moved_pos && wall_ray) {
+        const V3 desired = row(m, 3);
+        const V3 delta = sub(desired, orig_pos);
+        const float move_len = len(delta);
+        if (move_len > 0.1f) {
+            constexpr float kWallMargin = 18.0f;   // safely beyond the -10.0 near clip plane
+            const V3 dir = mul(delta, 1.0f / move_len);
+            const V3 probe = add(desired, mul(dir, kWallMargin));
+            const float from_arr[3] = {orig_pos.x, orig_pos.y, orig_pos.z};
+            const float to_arr[3] = {probe.x, probe.y, probe.z};
+            float hit_dist = 0.0f;
+            float target_frac = 1.0f;
+            if (wall_ray(from_arr, to_arr, &hit_dist)) {
+                const float safe_len = std::max(0.0f, hit_dist - kWallMargin);
+                target_frac = std::clamp(safe_len / move_len, 0.0f, 1.0f);
+            }
+            if (target_frac < g_nudge.wall_frac) {
+                g_nudge.wall_frac = target_frac;
+            } else {
+                const float ek = 1.0f - std::exp(-dt * 7.0f);
+                g_nudge.wall_frac += (target_frac - g_nudge.wall_frac) * ek;
+                if (std::fabs(g_nudge.wall_frac - target_frac) < 1e-3f) g_nudge.wall_frac = target_frac;
+            }
+            set_row(m, 3, add(orig_pos, mul(delta, g_nudge.wall_frac)));
+        }
+    } else if (!moved_pos) {
+        g_nudge.wall_frac = 1.0f;
+    }
+
+    // 4. Field of view: tangent of half-angle scaled, weighted smoothly by eff_w, clamped to a safe range so
+    // extreme base FOV + 150% never destabilises projection, fog or culling math.
+    if (fov_pct != 100 && orig_fov > 0.0f && orig_fov < kPi) {
+        const float fov_scale = 1.0f + (float(fov_pct) / 100.0f - 1.0f) * eff_w;
+        const float t = std::tan(orig_fov * 0.5f) * fov_scale;
+        const float next_fov = std::clamp(2.0f * std::atan(t), 20.0f * kDeg, 130.0f * kDeg);
+        *fov = next_fov;
         changed = true;
     }
-    if (changed && weight < 1.0f) {   // (part way: back toward the game's own)
-        for (int i = 0; i < 16; ++i) m[i] = orig[i] + (m[i] - orig[i]) * weight;
-        orthonormal(m);
-        *fov = orig_fov + (*fov - orig_fov) * weight;
-        changed = weight > 0.0f;
-        if (!changed) std::memcpy(m, orig, sizeof orig), *fov = orig_fov;
+
+    m[3] = m[7] = m[11] = 0.0f;
+    m[15] = 1.0f;
+
+    // Anchor visibility zones / PVS to the unmodified PS3 eye whenever we displaced the camera position.
+    if (moved_pos && len(sub(row(m, 3), orig_pos)) > 0.1f) {
+        g_vis_eye[0] = orig_pos.x, g_vis_eye[1] = orig_pos.y, g_vis_eye[2] = orig_pos.z;
+        g_vis_eye_valid = true;
+    } else {
+        g_vis_eye_valid = false;
     }
     return changed;
 }
@@ -710,7 +909,13 @@ bool photo_frame(float m[16], float* fov) {
     case kStarting:
         if (!finite(m) || !std::isfinite(*fov)) {
             g_photo = kOff;
+            g_vis_eye_valid = false;
             return false;
+        }
+        // Preserve any prior PS3 visibility eye (if CameraDistance was active) or use the photo start eye.
+        if (!g_vis_eye_valid) {
+            g_vis_eye[0] = m[12], g_vis_eye[1] = m[13], g_vis_eye[2] = m[14];
+            g_vis_eye_valid = true;
         }
         g_fly.begin(m, *fov);
         g_photo = kFlying;
@@ -725,6 +930,9 @@ bool photo_frame(float m[16], float* fov) {
     case kLanding:
         std::memcpy(m, g_fly.saved_m, sizeof g_fly.saved_m);
         *fov = g_fly.saved_fov;
+        g_nudge.yaw = g_nudge.pitch = 0.0f;
+        g_nudge.clock.reset();
+        g_vis_eye_valid = false;
         g_photo = kOff;
         return true;
     default:
@@ -733,7 +941,11 @@ bool photo_frame(float m[16], float* fov) {
 }
 
 void photo_abort() {
-    if (g_photo != kOff) g_photo = kOff;
+    if (g_photo != kOff) {
+        g_photo = kOff;
+        g_guard = false;
+        g_vis_eye_valid = false;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------

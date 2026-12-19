@@ -9,7 +9,7 @@
 #include "platform/linux_sdl3.h"
 using WORD = uint16_t;
 static inline short GetAsyncKeyState(int vk) {
-    return (vk > 0 && vk < 256 && gowc::platform::sdl3::key_state()[vk]) ? short(0x8000) : 0;
+    return gowc::platform::sdl3::key_down(vk) ? short(0x8000) : 0;
 }
 #endif
 

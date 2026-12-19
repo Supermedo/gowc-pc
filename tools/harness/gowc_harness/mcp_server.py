@@ -462,10 +462,13 @@ class HarnessMCPServer:
 
         jobs = _opt_int(args, "jobs", default=None, minimum=1)
         verbose = _opt_bool(args, "verbose", default=False)
+        build_kwargs: dict[str, Any] = {"targets": targets, "jobs": jobs, "verbose": verbose}
+        if _opt_bool(args, "native", default=False):
+            build_kwargs["native"] = True
 
         try:
             with contextlib.redirect_stdout(sys.stderr):
-                rc = int(runner.build(targets=targets, jobs=jobs, verbose=verbose))
+                rc = int(runner.build(**build_kwargs))
         except Exception as exc:
             raise _ToolError(f"Build failed with exception: {exc}") from exc
 
@@ -491,6 +494,8 @@ class HarnessMCPServer:
         # runner.launch validates the "WxH" string.
         if size:
             extra["size"] = size
+        if _opt_bool(args, "native", default=False):
+            extra["native"] = True
         timeout = _opt_number(args, "timeout", default=180.0)
         assert timeout is not None
         if timeout <= 0:
@@ -1924,6 +1929,11 @@ TOOLS: tuple[ToolSpec, ...] = (
                     "default": False,
                     "description": "Enable verbose compiler output (default: false).",
                 },
+                "native": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Linux only: build native ELF binaries via tools/linux/build_linux.py (default: false).",
+                },
             },
             "additionalProperties": False,
         },
@@ -1963,6 +1973,11 @@ TOOLS: tuple[ToolSpec, ...] = (
                     "type": "boolean",
                     "default": False,
                     "description": "Show the game window visibly on screen rather than offscreen. Default: false.",
+                },
+                "native": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Linux only: launch native ELF binary from build/linux/ directly without Wine/Proton (default: false).",
                 },
                 "paused": {
                     "type": "boolean",

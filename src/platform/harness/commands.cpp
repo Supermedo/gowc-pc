@@ -159,9 +159,15 @@ bool read_cstr_safe(uintptr_t addr, std::string& out) {
 bool find_map_region(uintptr_t cur, MemAccess access, uintptr_t& region_end) {
     FILE* f = std::fopen("/proc/self/maps", "r");
     if (!f) return false;
-    char line[512];
+    char line[1024];
     bool ok = false;
     while (std::fgets(line, sizeof line, f)) {
+        // Drain any remaining tail of an overlong line so its path suffix is never parsed as a range.
+        if (std::strchr(line, '\n') == nullptr) {
+            int ch;
+            while ((ch = std::fgetc(f)) != '\n' && ch != EOF) {
+            }
+        }
         unsigned long long s = 0, e = 0;
         char perms[8] = {};
         if (std::sscanf(line, "%llx-%llx %7s", &s, &e, perms) == 3) {

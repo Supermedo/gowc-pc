@@ -4,6 +4,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -36,7 +37,11 @@ bool read_at(int fd, uint64_t off, void* buf, uint32_t n) {
     uint32_t done = 0;
     while (done < n) {
         const ssize_t r = ::pread(fd, p + done, n - done, off_t(off + done));
-        if (r <= 0) return false;
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (r == 0) return false;
         done += uint32_t(r);
     }
     return true;
@@ -256,14 +261,20 @@ int64_t Image::read(void* h, const Entry& e, uint64_t off, void* buf, uint64_t n
 #else
                 const size_t chunk = size_t(std::min<uint64_t>(want, 1u << 30));
                 const uint64_t at = x.offset + in;
-                const ssize_t r = ::pread(int(intptr_t(h)), out + done, chunk, off_t(at));
+                ssize_t r;
+                do {
+                    r = ::pread(int(intptr_t(h)), out + done, chunk, off_t(at));
+                } while (r < 0 && errno == EINTR);
                 if (r < 0) return -1;
+                if (r == 0) return int64_t(done);   // EOF
                 const size_t got = size_t(r);
 #endif
                 done += got;
                 in += got;
                 want -= got;
+#ifdef _WIN32
                 if (got < chunk) return int64_t(done);   // the image ends early (a cut-off file)
+#endif
             }
         }
         base += x.size;

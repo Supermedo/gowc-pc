@@ -19,6 +19,7 @@
 #include <execinfo.h>
 #include <initializer_list>
 #include <pthread.h>
+#include <ucontext.h>
 #include <unistd.h>
 #endif
 
@@ -136,10 +137,15 @@ void print_stack(int skip) {
     void* frames[32];
     const int n = ::backtrace(frames, 32);
     char** syms = ::backtrace_symbols(frames, n);
-    char buf[256];
+    char buf[512];
     for (int i = skip; i < n; ++i) {
-        if (syms && syms[i]) std::snprintf(buf, sizeof buf, "  #%d %s\n", i - skip, syms[i]);
-        else std::snprintf(buf, sizeof buf, "  #%d %p\n", i - skip, frames[i]);
+        int written;
+        if (syms && syms[i]) written = std::snprintf(buf, sizeof buf, "  #%d %s\n", i - skip, syms[i]);
+        else written = std::snprintf(buf, sizeof buf, "  #%d %p\n", i - skip, frames[i]);
+        if (written >= int(sizeof buf)) {
+            buf[sizeof buf - 2] = '\n';
+            buf[sizeof buf - 1] = '\0';
+        }
         line(buf);
     }
     std::free(syms);
@@ -152,12 +158,18 @@ void on_exit() {
     print_stack(1);
 }
 
-void on_signal(int sig, siginfo_t* si, void*) {
+void on_signal(int sig, siginfo_t* si, void* uctx) {
+    const bool reported = crash_report::write_signal(sig, si, uctx);   // PC harness: only with GOWC_HARNESS / GOWC_CRASHDUMP
+    void* rip = nullptr;
+#if defined(__x86_64__)
+    if (uctx) rip = reinterpret_cast<void*>(static_cast<ucontext_t*>(uctx)->uc_mcontext.gregs[REG_RIP]);
+#endif
     char buf[200];
     std::snprintf(buf, sizeof buf, "[exit] crash: signal %d at %p (addr %p) thread %llu\n", sig,
-                  si ? si->si_addr : nullptr, si ? si->si_addr : nullptr, (unsigned long long)::pthread_self());
+                  rip, si ? si->si_addr : nullptr, (unsigned long long)::pthread_self());
     line(buf);
     print_stack(1);
+    if (reported) crash_report::finish_signal(sig);   // PC harness: "[crash] report written to ..."
     std::signal(sig, SIG_DFL);
     std::raise(sig);
 }

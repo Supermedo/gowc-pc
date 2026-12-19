@@ -108,6 +108,7 @@ _LAUNCH_KEYS = frozenset(
         "level",
         "headless",
         "visible",
+        "native",
         "fixed_step",
         "fps",
         "audio",
@@ -1929,7 +1930,7 @@ def validate(scenario: dict[str, Any]) -> list[str]:
                 errors.append("launch.port: must be an integer in 1..65535 or $var")
             if "level" in lc and lc["level"] is not None and not isinstance(lc["level"], str):
                 errors.append("launch.level: must be a string or null")
-            for bk in ("headless", "visible", "fixed_step", "paused", "restart", "wait", "audio"):
+            for bk in ("headless", "visible", "native", "fixed_step", "paused", "restart", "wait", "audio"):
                 if bk in lc and not (isinstance(lc[bk], bool) or _is_var_ref(lc[bk])):
                     errors.append(f"launch.{bk}: must be a boolean or $var")
             if "timeout" in lc and not (
@@ -3465,6 +3466,8 @@ def _handle_launch_or_attach(ctx: _RunContext) -> None:
                 launch_kwargs["audio"] = True
             if launch_cfg.get("size") is not None:
                 launch_kwargs["size"] = launch_cfg["size"].strip()
+            if launch_cfg.get("native"):
+                launch_kwargs["native"] = True
             if launch_cfg.get("env") is not None:
                 launch_kwargs["env"] = {
                     str(k): str(v) for k, v in launch_cfg["env"].items()

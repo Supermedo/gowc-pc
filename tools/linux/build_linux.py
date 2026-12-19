@@ -180,6 +180,8 @@ def run_compile(label: str, tasks: list[tuple[str, list[str], Path, Path]], jobs
                 failed.append((src, err))
                 if len(failed) <= 10:
                     print(f"FAIL {src.relative_to(REPO_ROOT)}:\n{err}", file=sys.stderr)
+            elif err.strip():
+                print(f"WARN {src.relative_to(REPO_ROOT)}:\n{err}", file=sys.stderr)
     dt = time.monotonic() - t0
     if failed:
         print(f"[cc] {label}: {len(failed)}/{len(tasks)} FAILED ({dt:.1f}s)", file=sys.stderr)

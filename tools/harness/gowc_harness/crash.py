@@ -34,6 +34,7 @@ SCHEMA_PREFIX = "gowc-crash/"
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SRC_ROOT = _REPO_ROOT / "src"
 _CMAKE_DIR = _REPO_ROOT / "build" / "harness" / "cmake"
+_LINUX_BUILD_DIR = _REPO_ROOT / "build" / "linux"
 _ADDR2LINE_NAMES = ("addr2line", "llvm-addr2line", "x86_64-w64-mingw32-addr2line")
 
 
@@ -187,13 +188,69 @@ def pe_identity(exe_path: os.PathLike[str] | str) -> Optional[Dict[str, int]]:
     return {"timestamp": timestamp, "size_of_image": size_of_image, "image_base": image_base}
 
 
-def _exe_matches(report: Mapping[str, Any], exe_path: Path) -> Optional[bool]:
-    ident = pe_identity(exe_path)
-    exe = report.get("exe") if isinstance(report.get("exe"), dict) else {}
-    want_ts, want_size = _hex(exe.get("timestamp")), _hex(exe.get("size"))
-    if ident is None or want_ts is None:
+def elf_identity(exe_path: os.PathLike[str] | str) -> Optional[Dict[str, Any]]:
+    """GNU build-id and file size of an ELF64 little-endian binary (what Linux crash reports record)."""
+    try:
+        st = os.stat(exe_path)
+        with open(exe_path, "rb") as fp:
+            ehdr = fp.read(64)
+            if len(ehdr) < 64 or ehdr[:4] != b"\x7fELF" or ehdr[4] != 2 or ehdr[5] != 1:
+                return None
+            e_phoff = struct.unpack_from("<Q", ehdr, 32)[0]
+            e_phentsize, e_phnum = struct.unpack_from("<HH", ehdr, 54)
+            build_id: Optional[str] = None
+            if e_phoff and e_phnum and e_phentsize >= 56:
+                fp.seek(e_phoff)
+                ph_bytes = fp.read(e_phnum * e_phentsize)
+                for i in range(e_phnum):
+                    off = i * e_phentsize
+                    if off + 56 > len(ph_bytes):
+                        break
+                    p_type, _p_flags, p_offset, _p_vaddr, _p_paddr, p_filesz = struct.unpack_from(
+                        "<IIQQQQ", ph_bytes, off
+                    )
+                    if p_type != 4 or p_filesz == 0 or p_filesz > (1 << 20):  # PT_NOTE
+                        continue
+                    fp.seek(p_offset)
+                    note = fp.read(p_filesz)
+                    pos = 0
+                    while pos + 12 <= len(note):
+                        n_namesz, n_descsz, n_type = struct.unpack_from("<III", note, pos)
+                        pos += 12
+                        name_pad = (n_namesz + 3) & ~3
+                        desc_pad = (n_descsz + 3) & ~3
+                        if pos + name_pad + desc_pad > len(note):
+                            break
+                        name = note[pos : pos + n_namesz]
+                        desc = note[pos + name_pad : pos + name_pad + n_descsz]
+                        if n_type == 3 and name == b"GNU\x00" and n_descsz > 0:  # NT_GNU_BUILD_ID
+                            build_id = desc.hex()
+                            break
+                        pos += name_pad + desc_pad
+                    if build_id:
+                        break
+            return {"build_id": build_id, "file_size": int(st.st_size)}
+    except OSError:
         return None
-    return ident["timestamp"] == want_ts and (want_size is None or ident["size_of_image"] == want_size)
+
+
+def _exe_matches(report: Mapping[str, Any], exe_path: Path) -> Optional[bool]:
+    exe = report.get("exe") if isinstance(report.get("exe"), dict) else {}
+    ident = pe_identity(exe_path)
+    if ident is not None:
+        want_ts, want_size = _hex(exe.get("timestamp")), _hex(exe.get("size"))
+        if want_ts is None:
+            return None
+        return ident["timestamp"] == want_ts and (want_size is None or ident["size_of_image"] == want_size)
+    eident = elf_identity(exe_path)
+    if eident is not None:
+        want_bid = exe.get("build_id")
+        if isinstance(want_bid, str) and want_bid and eident.get("build_id"):
+            return str(eident["build_id"]).lower() == want_bid.lower()
+        want_fsize = _hex(exe.get("file_size"))
+        if want_fsize is not None:
+            return eident["file_size"] == want_fsize
+    return None
 
 
 def find_exe(
@@ -201,7 +258,8 @@ def find_exe(
 ) -> Tuple[Optional[Path], Optional[bool]]:
     """The exe to symbolize with, and whether it is the very build that crashed (None: cannot tell).
 
-    Looks beside the report, in the run folder above an archive, then in build/harness/cmake/; prefers a match.
+    Looks beside the report, in the run folder above an archive, in build/harness/cmake/ and build/linux/,
+    and at report["exe"]["path"] when local; prefers a match.
     """
     if override:
         p = Path(override).expanduser()
@@ -214,10 +272,14 @@ def find_exe(
     if not name:
         return None, None
     rp = Path(report_path).resolve()
-    cands = [rp.parent / name]
+    cands: List[Path] = [rp.parent / name]
     if rp.parent.parent.name == ARCHIVE_DIRNAME:
         cands.append(rp.parent.parent.parent / name)
     cands.append(_CMAKE_DIR / name)
+    cands.append(_LINUX_BUILD_DIR / name)
+    raw_path = exe.get("path")
+    if isinstance(raw_path, str) and raw_path.startswith("/"):
+        cands.append(Path(raw_path))
     first: Optional[Tuple[Path, Optional[bool]]] = None
     for c in cands:
         if not c.is_file():
@@ -548,7 +610,8 @@ def summarize(
     commands = [c for c in report.get("commands", []) if isinstance(c, dict)][-max_commands:]
     log_tail = [str(x) for x in report.get("log_tail", [])][-max_log:] if max_log > 0 else []
     dump = report.get("minidump") if isinstance(report.get("minidump"), dict) else {}
-    dmp_path = rpath.parent / str(dump.get("file") or CRASH_DMP)
+    dump_file = dump.get("file")
+    dmp_path = (rpath.parent / str(dump_file)) if isinstance(dump_file, str) and dump_file else None
 
     summary: Dict[str, Any] = {
         "report": str(rpath),
@@ -565,7 +628,7 @@ def summarize(
         "registers": report.get("registers", {}),
         "commands": commands,
         "log_tail": log_tail,
-        "minidump": str(dmp_path) if dmp_path.is_file() else None,
+        "minidump": str(dmp_path) if (dmp_path is not None and dmp_path.is_file()) else None,
         "minidump_state": dump.get("state"),
         "exe": str(exe_path) if exe_path else None,
         "exe_matches_crash": exe_match,

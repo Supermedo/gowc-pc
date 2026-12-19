@@ -873,8 +873,10 @@ void pc_stick_label_drawn(const u8* entry, FlpMovie* flp) {
         PcLabel l;
         l.classic = cur;
         l.classic_len = ru32(e + 0x14);
-        const u32 off = u32(e - flp->p3.get());
-        if (cur && off % 0x24 == 0 && off / 0x24 < u32(flp->n3)) l.kind = label_kind(text_letters(flp, cur, l.classic_len));
+        if (cur && e >= flp->p3.get()) {
+            const u32 off = u32(e - flp->p3.get());
+            if (off % 0x24 == 0 && off / 0x24 < u32(flp->n3)) l.kind = label_kind(text_letters(flp, cur, l.classic_len));
+        }
         it = g_pc_labels.insert_or_assign(entry, l).first;
     }
     PcLabel& l = it->second;

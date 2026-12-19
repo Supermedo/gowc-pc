@@ -1,8 +1,8 @@
 # Agent harness
 
-The agent harness lets a coding agent or a developer build, launch, drive, inspect, and verify God of War Collection PC (`gow1.exe`, `gow2.exe`, `gamesel.exe`) without manual interaction. You can pause and step the game tick by tick, send PS3 controller inputs, capture screenshots, read and write game memory and settings, flip debug variables at run time, and query game-specific state such as hero position, enemies, levels, and script variables.
+The agent harness lets a coding agent or a developer build, launch, drive, inspect, and verify God of War Collection PC (`gow1.exe`, `gow2.exe`, `gamesel.exe`, plus native Linux `gow1`/`gow2` ELF builds via `--native`) without manual interaction. You can pause and step the game tick by tick, send PS3 controller inputs, capture screenshots, read and write game memory and settings, flip debug variables at run time, and query game-specific state such as hero position, enemies, levels, and script variables.
 
-Every feature is exposed over two interfaces: a command-line tool (`tools/harness/gowc-harness`) that prints JSON, and an MCP stdio server (`tools/harness/gowc-harness-mcp`, configured in `.mcp.json`) with 40 `gowc_*` tools. Both speak the same JSON-lines TCP protocol on `127.0.0.1:28771`. The wire protocol and Python module contract are in [AGENT_HARNESS_PROTOCOL.md](AGENT_HARNESS_PROTOCOL.md); the 174 `GOWC_*` environment variables are cataloged in [HARNESS_ENV.md](HARNESS_ENV.md).
+Every feature is exposed over two interfaces: a command-line tool (`tools/harness/gowc-harness`) that prints JSON, and an MCP stdio server (`tools/harness/gowc-harness-mcp`, configured in `.mcp.json`) with 40 `gowc_*` tools. Both speak the same JSON-lines TCP protocol on `127.0.0.1:28771`. The wire protocol and Python module contract are in [AGENT_HARNESS_PROTOCOL.md](AGENT_HARNESS_PROTOCOL.md); the `GOWC_*` environment variables are cataloged in [HARNESS_ENV.md](HARNESS_ENV.md).
 
 ```text
 agent / shell ── MCP (stdio) ──► tools/harness/gowc-harness-mcp (32 gowc_* tools) ─┐
@@ -65,6 +65,22 @@ One-time setup on Linux:
 3. MCP clients that read `.mcp.json` at the repo root pick up the `gowc-harness` server automatically (`tools/harness/gowc-harness-mcp`).
 
 The first `launch` initializes `build/harness/prefix/` and takes roughly a minute longer than subsequent launches.
+
+#### Native Linux ELF builds (`--native` / `GOWC_HARNESS_NATIVE=1`)
+
+On Linux, you can also build and drive the native Linux Vulkan/SDL3 `gow1` and `gow2` binaries directly without Wine, Proton, or `podman`:
+
+```sh
+tools/harness/gowc-harness build --native gow1 gow2
+tools/harness/gowc-harness launch gow1 --native --fixed-step
+# Or set GOWC_HARNESS_NATIVE=1 once in your environment:
+GOWC_HARNESS_NATIVE=1 tools/harness/gowc-harness launch gow2 --headless --fixed-step
+```
+
+- `build --native` invokes `tools/linux/build_linux.py` and writes `build/linux/gow1` and `build/linux/gow2` (`gamesel` is Windows-only and rejected with exit code 2).
+- `launch --native` writes POSIX `disc=` paths in `gowc.ini` and executes the binary directly. `--headless` needs no virtual display at all; default off-screen rendering runs inside `gamescope --backend headless` when installed, or falls back to `GOWC_VK_OFFSCREEN=1` (off-screen Vulkan, still zero desktop windows).
+- Symbol resolution (`sym`, `peek`, `poke`, `call`, `crash`) parses both PE/COFF (`.exe`) and ELF64 (`.symtab`/`.dynsym`) binaries automatically. Raw `key` and `xpad` input injection, snapshots, and `gowc_crash.json` crash reporting all work on native Linux builds too.
+- Over MCP, pass `native: true` to `gowc_build` / `gowc_launch`, or set `"launch": {"native": true}` in a scenario file.
 
 ### Windows host
 
@@ -256,7 +272,7 @@ Syntax: semicolon-separated steps `N+M:input[,input...]` (hold inputs for `M` ti
 
 ### Raw PC device input (`key` and `xpad`)
 
-Unlike `pad` / `press` (which feed PS3 buttons after the PC binding layer), `key` and `xpad` inject raw Windows keyboard keys and XInput controller state **before** `src/platform/input_bindings.cpp`, `src/platform/pc_menu.cpp`, and `src/gamesel/main_pc.cpp`:
+Unlike `pad` / `press` (which feed PS3 buttons after the PC binding layer), `key` and `xpad` inject raw keyboard keys and XInput-style controller state **before** `src/platform/input_bindings.cpp`, `src/platform/pc_menu.cpp`, and `src/gamesel/main_pc.cpp` (supported on Windows, Wine/Proton, and native Linux builds):
 
 - **Flows through the full PC input stack**: player rebindings (`Bind.*` in `settings.ini`), the F1 Controls screen (navigation, key/pad capture, reset to defaults), button-icon auto-switching (`last_device()`), and `gamesel`'s menus (including Esc).
 - **Works unfocused and in `script_only` mode**: physical devices remain gated by `!script_only` (and window focus for the real keyboard), while harness-injected `key` and `xpad` inputs are always delivered — including in off-screen `gamescope`. When the harness is off (`GOWC_HARNESS` unset), every hook is a no-op.
@@ -270,7 +286,7 @@ Decompiled PS3 game structs keep their big-endian layout (`be<T>`, `bep<T>`). `p
 
 ### Stable addresses per build
 
-All three executables link at a fixed image base (`0x10000000`) with ASLR disabled (`-Wl,--image-base,0x10000000 -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va`). Every global and function address stays the same across runs of the same build. `gowc-harness sym` resolves names and addresses from the exe's COFF symbol table.
+All three Windows executables link at a fixed image base (`0x10000000`) with ASLR disabled (`-Wl,--image-base,0x10000000 -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va`). Every global and function address stays the same across runs of the same build. `gowc-harness sym` resolves names and addresses from both Windows PE/COFF symbol tables and native Linux ELF64 `.symtab` tables.
 
 ### `fixed_step` for determinism
 
@@ -650,12 +666,12 @@ tools/harness/gowc-harness stop
 
 ### Debugging a crash
 
-With the harness on (every `launch`), or with `GOWC_CRASHDUMP=1` in any run, a crash of `gow1.exe`, `gow2.exe` or `gamesel.exe` writes a report beside the exe, in the port's run folder (`src/platform/crash_report.cpp`, PC harness):
+With the harness on (every `launch`), or with `GOWC_CRASHDUMP=1` in any run, a crash of `gow1.exe`, `gow2.exe`, `gamesel.exe`, or native Linux `gow1`/`gow2` writes a report beside the binary, in the port's run folder (`src/platform/crash_report.cpp`, PC harness):
 
-- `gowc_crash.json`: the exception (code, name, faulting address as module+offset; for an access violation `read`/`write`/`execute` and the target address), the crashing thread (id, name, whether it is the main thread), its registers, its stack unwound from the exception context as module+offset, other return addresses found on the stack (useful when the unwind is cut short), the harness tick and frame, the last 50 log lines and the last 30 harness commands (`running` marks a command that never answered: often the one that crashed), plus the exe's base, timestamp and size;
-- `gowc_crash.dmp`: a minidump (thread stacks and the memory they point to; `GOWC_CRASHDUMP=full` for all memory) for a debugger, when the JSON is not enough.
+- `gowc_crash.json`: the exception/signal (code, name, faulting address as module+offset; for an access violation or `SIGSEGV`, `read`/`write`/`execute` and the target address), the crashing thread (id, name, whether it is the main thread), its registers, its stack unwound from the exception/signal context as module+offset, other return addresses found on the stack (useful when the unwind is cut short), the harness tick and frame, the last 50 log lines and the last 30 harness commands (`running` marks a command that never answered: often the one that crashed), plus the binary's identity (PE base/timestamp/size on Windows; ELF base, GNU build-id, and file size on Linux);
+- `gowc_crash.dmp` (Windows/Proton): a minidump (thread stacks and the memory they point to; `GOWC_CRASHDUMP=full` for all memory) for a debugger, when the JSON is not enough.
 
-The game then ends itself with the exception code as its exit code (no crash dialog or debugger left hanging), and `gowc.log` gets `[crash] report written to <path>` after the usual `[exit]` trace. The report is written from fixed buffers without heap allocation or game code, so it works in a corrupted process. Without the harness and without `GOWC_CRASHDUMP`, nothing is written and the crash path is unchanged.
+The game then ends itself with the exception code (Windows) or `128 + signal` (Linux) as its exit code (no crash dialog or debugger left hanging), and `gowc.log` gets `[crash] report written to <path>` after the usual `[exit]` trace. The report is written from fixed buffers without heap allocation or game code, so it works in a corrupted process. Without the harness and without `GOWC_CRASHDUMP`, nothing is written and the crash path is unchanged.
 
 `running`, `status` (and any CLI or MCP command that finds the game gone) report the crash: `"crashed": true`, `"crash": "EXCEPTION_ACCESS_VIOLATION (0xc0000005) reading 0x10 (null pointer (+offset)) at gow1.exe+0x34fff4"`, `"crash_report": "<path>"`. They keep doing so until the next `stop` or `launch`. `crash` (MCP `gowc_crash`) reads the latest report of the port's run folder and names every frame. It gives the function and offset from the exe's COFF symbols, the function's PS3 address tag (`@gow1 0016670c`, from the `// @gow1` source comments) and, when binutils `addr2line` (or `llvm-addr2line`, or `$GOWC_ADDR2LINE`) is installed, the source line and the inlined calls from the exe's DWARF:
 
@@ -791,8 +807,8 @@ Exit codes: `0` success, `1` runtime or protocol failure, `2` usage or missing-m
 | `snapshot` | `(save NAME \| load NAME \| list \| delete NAME \| rebuild) [--game gow1\|gow2] [--only NAME ...] [--notes TEXT] [--settle FRAMES=3] [--shot PNG] [--shots-dir DIR] [--headless] [--wait-timeout S=120] [--launch-timeout S=180]` | Save, restore, list, delete, or rebuild full saved-game snapshots under `build/harness/snapshots/<game>/` (`list` and `delete` work offline; `rebuild` launches, builds from `tools/harness/snapshots/library.json`, verifies from fresh title, and stops) |
 | `window` | `[--width W] [--height H] [--fullscreen 0\|1]` | Query or change window size and fullscreen state |
 | `quit` | `[--code N]` | Ask the game to exit cleanly (default `0`) |
-| `build` | `[TARGET ...] [-j JOBS] [-v]` | Build CMake targets via `runner.build` (default `gow1`) |
-| `launch` | `[gow1\|gow2\|gamesel] [--level L] [--env K=V] [--headless] [--visible] [--paused] [--fixed-step] [--fps N=30] [--audio] [--size WxH] [--no-wait] [--launch-timeout S]` | Deploy and launch a game via `runner.launch` (`--fps 0`: the game's own 60 FPS; headless runs are never limited; `--size 3440x1440` sets the off-screen output and the game window, default 1280x720, so shots come out at that size) |
+| `build` | `[TARGET ...] [--native] [-j JOBS] [-v]` | Build CMake targets (default `gow1`), or native Linux ELF binaries via `tools/linux/build_linux.py` when `--native` / `GOWC_HARNESS_NATIVE=1` is set |
+| `launch` | `[gow1\|gow2\|gamesel] [--native] [--level L] [--env K=V] [--headless] [--visible] [--paused] [--fixed-step] [--fps N=30] [--audio] [--size WxH] [--no-wait] [--launch-timeout S]` | Deploy and launch a game via `runner.launch` (`--native` runs `build/linux/<game>` directly without Wine/Proton; `--fps 0`: the game's own 60 FPS; headless runs are never limited; `--size 3440x1440` sets the off-screen output and the game window, default 1280x720) |
 | `stop` | `[--force]` | Stop the instance tracked on `--port` via `runner.stop` |
 | `running` | | Show runner state (`alive`, `responding`, paths) for `--port`; a crashed instance: `crashed`, `crash`, `crash_report` |
 | `crash` | `[REPORT.json] [--game G] [--exe PATH] [--text] [--log-lines N] [--no-lines]` | Symbolized summary of the latest crash report of `--port` (see [Debugging a crash](#debugging-a-crash)) |
@@ -810,8 +826,8 @@ The MCP server connects to `--host` (default `127.0.0.1`) and `--port` (default 
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `gowc_build` | `targets?` (`["gow1"]`), `jobs?`, `verbose?` | Build target(s) (`gow1`, `gow2`, `gamesel`) |
-| `gowc_launch` | `game?` (`"gow1"`), `level?`, `env?`, `headless?`, `visible?`, `paused?`, `fixed_step?`, `fps?` (`30`; `0`: 60 FPS), `audio?` (`false`: muted), `size?` (`"WxH"`, default `1280x720`), `timeout?` (`180`) | Deploy, launch, and wait for harness ready |
+| `gowc_build` | `targets?` (`["gow1"]`), `native?` (`false`), `jobs?`, `verbose?` | Build target(s) (`gow1`, `gow2`, `gamesel`; `native: true` builds Linux ELF `gow1`/`gow2`) |
+| `gowc_launch` | `game?` (`"gow1"`), `native?` (`false`), `level?`, `env?`, `headless?`, `visible?`, `paused?`, `fixed_step?`, `fps?` (`30`; `0`: 60 FPS), `audio?` (`false`: muted), `size?` (`"WxH"`, default `1280x720`), `timeout?` (`180`) | Deploy, launch, and wait for harness ready |
 | `gowc_stop` | `force?` (`false`) | Stop the launched instance on this port |
 | `gowc_running` | | Query runner state for this port (a crashed instance: `crashed`, `crash`, `crash_report`) |
 | `gowc_crash` | `report?`, `game?`, `exe?`, `log_lines?` (`20`), `text_only?` | Symbolized latest crash report of this port (frames with function, PS3 tag, source line; commands; log tail; `text` summary) |

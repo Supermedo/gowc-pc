@@ -85,6 +85,9 @@ jobs:
           ./launcher/build-test/gowc-launcher --version
           ./launcher/build-test/gowc-launcher --status
           xvfb-run -a ./launcher/build-test/gowc-launcher --smoke-test-gui
+          xvfb-run -a ./launcher/build-test/gowc-launcher --smoke-test-gui --screen options
+          xvfb-run -a ./launcher/build-test/gowc-launcher --smoke-test-gui --screen settings
+          xvfb-run -a ./launcher/build-test/gowc-launcher --smoke-test-gui --screen controls
 
       - name: Lint packaging script with shellcheck
         run: |
@@ -140,7 +143,7 @@ jobs:
 
           cmake_text = Path("CMakeLists.txt").read_text(encoding="utf-8")
           m = re.search(r'set\s*\(\s*GOWC_VERSION\s+"([^"]+)"\s*\)', cmake_text)
-          cmake_version = m.group(1).strip() if m else "0.1.4"
+          cmake_version = m.group(1).strip() if m else "0.1.15"
 
           event_name = os.environ["EVENT_NAME"]
           repo = os.environ["REPO"]
@@ -341,7 +344,7 @@ jobs:
   build-native-linux:
     name: Build Native Linux Vulkan Binaries (Ubuntu 22.04)
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -351,9 +354,73 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             binutils \
+            ca-certificates \
+            cmake \
+            curl \
             g++ \
+            git \
+            libasound2-dev \
+            libpipewire-0.3-dev \
+            libpulse-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxext-dev \
+            libxfixes-dev \
+            libxi-dev \
+            libxkbcommon-dev \
+            libxrandr-dev \
+            ninja-build \
+            pkg-config \
             python3 \
+            wayland-protocols \
             zlib1g-dev
+
+      - name: Build bundled libSDL3.so.0 for Native Linux runtime
+        run: |
+          SDL3_VER="3.2.10"
+          SDL3_WORK="${RUNNER_TEMP}/sdl3-shared"
+          mkdir -p "${SDL3_WORK}" native-stage/lib native-stage/licenses
+          curl -fsSL \
+            "https://github.com/libsdl-org/SDL/releases/download/release-${SDL3_VER}/SDL3-${SDL3_VER}.tar.gz" \
+            -o "${SDL3_WORK}/SDL3.tar.gz"
+          tar -xzf "${SDL3_WORK}/SDL3.tar.gz" -C "${SDL3_WORK}"
+          cmake -S "${SDL3_WORK}/SDL3-${SDL3_VER}" -B "${SDL3_WORK}/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_SHARED=ON -DSDL_STATIC=OFF \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_TEST_LIBRARY=OFF \
+            -DSDL_VULKAN=ON \
+            -DSDL_X11_SHARED=ON -DSDL_WAYLAND_SHARED=ON \
+            -DSDL_ALSA_SHARED=ON -DSDL_PULSEAUDIO_SHARED=ON -DSDL_PIPEWIRE_SHARED=ON \
+            -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_LIBUDEV=OFF
+          cmake --build "${SDL3_WORK}/build" --parallel
+          cp -L "${SDL3_WORK}/build/libSDL3.so.0" native-stage/lib/libSDL3.so.0
+          strip --strip-unneeded native-stage/lib/libSDL3.so.0
+          chmod 0755 native-stage/lib/libSDL3.so.0
+          cp "${SDL3_WORK}/SDL3-${SDL3_VER}/LICENSE.txt" native-stage/licenses/SDL3-LICENSE.txt
+          ldd native-stage/lib/libSDL3.so.0
+
+      - name: Build bundled libshaderc_shared.so.1 for Native Linux runtime
+        run: |
+          SHADERC_TAG="v2025.1"
+          SHADERC_WORK="${RUNNER_TEMP}/shaderc-build"
+          mkdir -p "${SHADERC_WORK}" native-stage/lib native-stage/licenses
+          git clone --depth 1 --branch "${SHADERC_TAG}" https://github.com/google/shaderc.git "${SHADERC_WORK}/src"
+          (cd "${SHADERC_WORK}/src" && python3 utils/git-sync-deps)
+          cmake -S "${SHADERC_WORK}/src" -B "${SHADERC_WORK}/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSHADERC_SKIP_TESTS=ON \
+            -DSHADERC_SKIP_EXAMPLES=ON \
+            -DSHADERC_SKIP_COPYRIGHT_CHECK=ON \
+            -DSPIRV_SKIP_TESTS=ON \
+            -DSPIRV_SKIP_EXECUTABLES=ON \
+            -DENABLE_GLSLANG_BINARIES=OFF
+          cmake --build "${SHADERC_WORK}/build" --target shaderc_shared --parallel
+          cp -L "${SHADERC_WORK}/build/libshaderc/libshaderc_shared.so.1" native-stage/lib/libshaderc_shared.so.1
+          strip --strip-unneeded native-stage/lib/libshaderc_shared.so.1
+          chmod 0755 native-stage/lib/libshaderc_shared.so.1
+          cp "${SHADERC_WORK}/src/LICENSE" native-stage/licenses/shaderc-LICENSE.txt
+          ldd native-stage/lib/libshaderc_shared.so.1
 
       - name: Build native Linux gow1 and gow2
         run: |
@@ -361,6 +428,7 @@ jobs:
           mkdir -p native-stage/lib
           cp build/linux/gow1 build/linux/gow2 native-stage/
           strip --strip-unneeded native-stage/gow1 native-stage/gow2
+          chmod 0755 native-stage/gow1 native-stage/gow2
 
       - name: Upload native Linux binaries artifact
         uses: actions/upload-artifact@v4
@@ -546,6 +614,21 @@ jobs:
               exit 1
             fi
 
+            echo "Checking bundled Native Linux binaries & runtime libraries with ldd..."
+            for nfile in \
+              "${SQ}/usr/share/gowc/native/gow1" \
+              "${SQ}/usr/share/gowc/native/gow2" \
+              "${SQ}/usr/share/gowc/native/lib/libSDL3.so.0" \
+              "${SQ}/usr/share/gowc/native/lib/libshaderc_shared.so.1"; do
+              test -f "${nfile}"
+              nmiss="$(LD_LIBRARY_PATH="${SQ}/usr/share/gowc/native/lib" ldd "${nfile}" 2>&1 | grep "not found" || true)"
+              if [ -n "${nmiss}" ]; then
+                echo "ERROR: Unresolved shared library dependencies in ${nfile}:" >&2
+                echo "${nmiss}" >&2
+                exit 1
+              fi
+            done
+
             echo "Running AppImage CLI inside clean debian:bookworm-slim container..."
             "${APPIMAGE}" --appimage-extract-and-run --version
             "${APPIMAGE}" --appimage-extract-and-run --status
@@ -625,6 +708,12 @@ jobs:
           for req in gow1.exe gow2.exe gamesel.exe; do
             if [ ! -f "${CHK_DIR}/squashfs-root/usr/share/gowc/win/${req}" ]; then
               echo "ERROR: Refusing to publish AppImage missing bundled ${req}" >&2
+              exit 1
+            fi
+          done
+          for nreq in gow1 gow2 lib/libSDL3.so.0 lib/libshaderc_shared.so.1; do
+            if [ ! -f "${CHK_DIR}/squashfs-root/usr/share/gowc/native/${nreq}" ]; then
+              echo "ERROR: Refusing to publish AppImage missing bundled native/${nreq}" >&2
               exit 1
             fi
           done

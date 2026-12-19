@@ -1178,6 +1178,137 @@ class TestHeadlessWarningAndCompatMounts(_IsolatedHarnessTestCase):
         self.assertIn(self.build_root.resolve().as_posix(), mounts)
 
 
+class TestNativeLinuxMode(_IsolatedHarnessTestCase):
+    """Verify native Linux (--native / GOWC_HARNESS_NATIVE=1) build, deploy, launch, CLI, MCP, and scenario wiring."""
+
+    def test_native_build_invokes_build_linux_and_rejects_gamesel(self) -> None:
+        import io
+        from contextlib import redirect_stderr
+
+        with redirect_stderr(io.StringIO()):
+            rc_bad = runner.build(["gamesel"], native=True)
+        self.assertEqual(rc_bad, 2)
+
+        fake_repo = self.tmp / "repo"
+        fake_script = fake_repo / "tools" / "linux" / "build_linux.py"
+        fake_script.parent.mkdir(parents=True, exist_ok=True)
+        fake_script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+            calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout="ok\n", stderr="")
+
+        with mock.patch.object(runner, "REPO_ROOT", fake_repo), \
+             mock.patch.object(runner, "LINUX_BUILD_DIR", fake_repo / "build" / "linux"), \
+             mock.patch.object(runner, "LINUX_BUILD_SCRIPT_PATH", fake_script), \
+             mock.patch.object(runner, "_is_windows", return_value=False), \
+             mock.patch.object(runner.subprocess, "run", side_effect=fake_run):
+            rc = runner.build(["gow1"], native=True)
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("build_linux.py", calls[0][1])
+        self.assertIn("gow1", calls[0])
+
+    def test_native_deploy_uses_posix_disc_path_and_no_exe_suffix(self) -> None:
+        fake_native_dir = self.tmp / "build" / "linux"
+        fake_native_dir.mkdir(parents=True, exist_ok=True)
+        (fake_native_dir / "gow1").write_bytes(b"\x7fELF_test")
+        disc_dir = self.tmp / "disc_dir"
+        disc_dir.mkdir()
+
+        with mock.patch.object(runner, "LINUX_BUILD_DIR", fake_native_dir):
+            rdir, run_exe = runner._prepare_run_dir("gow1", str(disc_dir), 28901, native=True)
+
+        self.assertEqual(run_exe.name, "gow1")
+        self.assertTrue(run_exe.is_file())
+        ini_text = (rdir / "gowc.ini").read_text(encoding="utf-8")
+        self.assertIn(f"disc={disc_dir}", ini_text)
+        self.assertNotIn("Z:\\", ini_text)
+
+    def test_native_launch_cmd_modes(self) -> None:
+        run_exe = self.build_root / "run-28901" / "gow1"
+        run_exe.parent.mkdir(parents=True, exist_ok=True)
+        run_exe.write_bytes(b"\x7fELF")
+
+        # Headless: direct execution, no wrapper
+        cmd, env, meta = runner._build_native_linux_launch_cmd(
+            run_exe=run_exe, headless=True, visible=False, game_env={"GOWC_HEADLESS": "1"}
+        )
+        self.assertEqual(cmd, [str(run_exe)])
+        self.assertEqual(meta["display"], "none")
+        self.assertTrue(meta["native"])
+
+        # Rendered offscreen with gamescope present
+        with mock.patch.object(runner.shutil, "which", return_value="/usr/bin/gamescope"):
+            cmd, env, meta = runner._build_native_linux_launch_cmd(
+                run_exe=run_exe, headless=False, visible=False, game_env={}, size=(1280, 720)
+            )
+        self.assertEqual(cmd[0], "/usr/bin/gamescope")
+        self.assertIn("--backend", cmd)
+        self.assertEqual(meta["display"], "headless-gamescope")
+
+        # Rendered offscreen without gamescope -> sets GOWC_VK_OFFSCREEN=1 (still zero desktop windows)
+        with mock.patch.object(runner.shutil, "which", return_value=None):
+            cmd, env, meta = runner._build_native_linux_launch_cmd(
+                run_exe=run_exe, headless=False, visible=False, game_env={}
+            )
+        self.assertEqual(cmd, [str(run_exe)])
+        self.assertEqual(env.get("GOWC_VK_OFFSCREEN"), "1")
+        self.assertEqual(meta["display"], "vk-offscreen")
+
+        # Explicit GOWC_VK_OFFSCREEN=1 skips gamescope even if present
+        with mock.patch.object(runner.shutil, "which", return_value="/usr/bin/gamescope"):
+            cmd, env, meta = runner._build_native_linux_launch_cmd(
+                run_exe=run_exe, headless=False, visible=False, game_env={"GOWC_VK_OFFSCREEN": "1"}
+            )
+        self.assertEqual(cmd, [str(run_exe)])
+        self.assertEqual(meta["display"], "vk-offscreen")
+
+    def test_cli_mcp_and_scenario_native_wiring(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from gowc_harness import cli, scenario
+        from gowc_harness.mcp_server import HarnessMCPServer
+
+        with mock.patch.object(runner, "build", return_value=0) as m_build:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main(["build", "--native", "gow1"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(m_build.call_args.kwargs["native"])
+
+            srv = HarnessMCPServer(port=28999, runner_module=runner)
+            try:
+                srv._tool_build({"targets": ["gow1"], "native": True})
+                self.assertTrue(m_build.call_args.kwargs["native"])
+            finally:
+                srv.close()
+
+        with mock.patch.object(runner, "launch", return_value={"ok": True, "native": True, "port": 28999}) as m_launch:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main(["launch", "gow1", "--native", "--headless", "--port", "28999"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(m_launch.call_args.kwargs["native"])
+
+            srv = HarnessMCPServer(port=28999, runner_module=runner)
+            try:
+                srv._tool_launch({"game": "gow1", "native": True, "headless": True})
+                self.assertTrue(m_launch.call_args.kwargs["native"])
+            finally:
+                srv.close()
+
+        # Scenario validation accepts boolean launch.native and rejects non-boolean
+        doc_ok = {"name": "nat_ok", "game": "gow1", "launch": {"native": True}, "steps": [{"wait": {"ticks": 1}}]}
+        self.assertEqual(scenario.validate(doc_ok), [])
+        doc_bad = {"name": "nat_bad", "game": "gow1", "launch": {"native": "yes"}, "steps": [{"wait": {"ticks": 1}}]}
+        errs = scenario.validate(doc_bad)
+        self.assertTrue(any("native" in e for e in errs))
+
+
 class TestRunnerCliEntry(_IsolatedHarnessTestCase):
     """Verify runner.py works when executed directly as a script."""
 

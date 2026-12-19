@@ -14,6 +14,9 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <xinput.h>
+#else
+#include "platform/linux_compat.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -1178,17 +1181,3 @@ void register_input_inject_commands() {
 
 }  // namespace detail
 }  // namespace gowc::harness
-#else
-// (Linux, PR #67 with #70: raw keyboard / XInput injection is Windows only; the harness's pad scripts still drive
-// the game there)
-#include "platform/harness/harness.h"
-#include "platform/harness/internal.h"
-namespace gowc::harness {
-void raw_input_step(uint32_t, uint32_t, uint32_t) {}
-bool injected_key_down(uint16_t) { return false; }
-bool sample_injected_xpad(uint16_t&, uint8_t&, uint8_t&, int16_t&, int16_t&, int16_t&, int16_t&) { return false; }
-namespace detail {
-void register_input_inject_commands() {}
-}  // namespace detail
-}  // namespace gowc::harness
-#endif

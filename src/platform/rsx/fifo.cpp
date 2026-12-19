@@ -31,6 +31,10 @@
 #include "platform/window.h"
 #include "platform/time.h"
 
+#ifndef _WIN32
+extern "C" void gowc_run_on_arena_stack(void (*fn)(void*), void* arg, gowc::u32 stack_bytes);
+#endif
+
 namespace gowc::rsx {
 
 uint32_t regs[0x4000];
@@ -778,7 +782,14 @@ void start() {
     if (headless() || std::getenv("GOWC_NULL_GPU")) g_backend = create_null_backend();
     else g_backend = create_d3d12_backend();   // falls back to the null backend when there is no window / device
     init_regs();
+#ifdef _WIN32
     std::thread(callback_thread).detach();
+#else
+    // Linux: run GCM callbacks (flip/vblank/user handlers) on a low-4GB arena stack
+    std::thread([] {
+        gowc_run_on_arena_stack([](void*) { callback_thread(); }, nullptr, 1u << 20);
+    }).detach();
+#endif
     std::thread(vblank_thread).detach();
     std::thread(fifo_thread).detach();
     gowc::log("[rsx] started (backend: %s)\n", g_backend ? g_backend->name() : "none");
