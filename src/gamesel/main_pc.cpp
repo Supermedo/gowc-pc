@@ -31,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -259,6 +260,20 @@ void erase_hint(Image& img) {
     }
 }
 
+// (PC feature) whether NVIDIA's DLSS runtime ships beside this exe (the release zip): its SDK terms want DLSS
+// credited on the first screen
+bool dlss_shipped() {
+    static const bool has = [] {
+        wchar_t exe[MAX_PATH];
+        const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring dir(exe, n);
+        dir = dir.substr(0, dir.find_last_of(L"\\/") + 1);
+        std::error_code ec;
+        return std::filesystem::exists(std::filesystem::path(dir + L"nvngx_dlss.dll"), ec);
+    }();
+    return has;
+}
+
 // the hints over the shown picture (overlay boxes in 0..1 of the 1280x720 picture), faded with it; `bonus` the
 // bonus overlay's opacity: its own baked "(circle) = Return to Main Menu" gets the PC icon over it
 void add_hints(float alpha, float bonus) {
@@ -278,6 +293,10 @@ void add_hints(float alpha, float bonus) {
     const float vcap = 11.0f;
     ov::add_text(ver.c_str(), (1240.0f - gowc::platform::ui::text_width(ver.c_str(), vcap)) / kW, 690.0f / kH,
                  vcap / kH, alpha * 0.6f);
+    if (dlss_shipped()) {   // (PC feature) the NVIDIA DLSS credit, small in the other corner (overlay text: 47 chars)
+        ov::add_text("Uses NVIDIA DLSS. NVIDIA, NVIDIA RTX and DLSS", 40.0f / kW, 674.0f / kH, vcap / kH, alpha * 0.6f);
+        ov::add_text("are trademarks of NVIDIA Corporation.", 40.0f / kW, 690.0f / kH, vcap / kH, alpha * 0.6f);
+    }
     const std::string newer = gowc::updater::newer_version();
     const std::string update = newer.empty() ? std::string() : "= Update to " + newer;
     if (set == 3) {   // the PlayStation set: the pictures' own line stays; only the CONTROLS hint is added

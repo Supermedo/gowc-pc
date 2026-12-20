@@ -651,7 +651,10 @@ void next_frame(uint64_t frame, uint32_t win_w, uint32_t win_h, uint32_t disp_w,
     S.sharp = std::clamp(st::get(st::kSharpness), 0, 10);
     if (disp_w && disp_h) { S.disp_w = disp_w; S.disp_h = disp_h; }
     float P = S.P, r = S.r;
-    if (which && win_w && win_h) {
+    // a minimized window (client area 0, given as 1 x 1) keeps the last sizes: DLSS cannot be made that small and
+    // would be turned off for the rest of the run, FSR would be remade for nothing
+    const bool minimized = win_w < 32 || win_h < 32;
+    if (which && win_w && win_h && !minimized) {
         // the output: the letterboxed picture in the window (as presented)
         const float wa = float(win_w) / float(win_h), sa = aspect > 0 ? aspect : 16.0f / 9.0f;
         const float lh = wa > sa ? float(win_h) : float(win_w) / sa;

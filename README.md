@@ -86,8 +86,10 @@ the F1 screen (upscaler, sharpness). They're saved to `settings.ini` next to the
 between the menu's 720p / 1440p / 4K, put `RenderHeight=1080` (or any height) in `settings.ini`; `RenderHeight=0` goes
 back to the menu's choice.
 
-The release has AMD FSR. DLSS is supported too, but only if you build it yourself with NVIDIA's SDK, see
-[third_party/README.md](third_party/README.md).
+The release has NVIDIA DLSS (GeForce RTX cards) and AMD FSR (any card). Pick one on the F1 screen, under
+Upscaler. Building it yourself? See [third_party/README.md](third_party/README.md).
+
+This game uses NVIDIA DLSS. NVIDIA, NVIDIA RTX and DLSS are trademarks of NVIDIA Corporation.
 
 ## How far it goes
 
