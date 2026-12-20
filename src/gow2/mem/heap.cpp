@@ -331,6 +331,17 @@ void* pool_alloc(Pool* p) {
     if (!e) {
         u32 grow = p->grow;
         if (!grow) return nullptr;
+        // (PC guard) a pool whose header is not a pool's any more (its memory written over) gets nothing, where the
+        // PS3 grows it from whatever its heap word says: a null heap here crashed GOW2 when an arrow hit
+        if ((u32(p->magic) & ~1u) != kPoolMagic || !p->heap) {
+            static int reported = 0;
+            if (reported < 8) {
+                ++reported;
+                std::fprintf(stderr, "[heap] pool %08x is broken (magic %08x, heap %08x, grow %u): nothing allocated\n", A(p),
+                             u32(p->magic), A(p->heap.get()), u32(p->grow));
+            }
+            return nullptr;
+        }
         u32 elem = p->elem_size;
         W* c = static_cast<W*>(heap_alloc(p->heap, p->align + grow * elem, 8));
         if (!c) return nullptr;

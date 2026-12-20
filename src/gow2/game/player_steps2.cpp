@@ -36,7 +36,7 @@ extern gowc::be<gowc::f32> g_0056baec;      // the frame's step in seconds
 namespace gowc::game { gowc::u32 held_target_in_reach_b177(gowc::u32 o); }   // 0x85308 (screen_hold_b177.cpp)
 namespace gowc::game { void player_combo_reward2(gowc::u8* p, gowc::u8* reward); }   // 0x8fc8c (hero_stats2.cpp)
 extern "C" {
-extern gowc::u8 g_005775b8[0x3b4];          // the hero state (hero_stats2.cpp): +0x3b0 the player; +0xa4.. the auto-aim handles
+extern gowc::u8 g_005775b8[0x3b4];          // the hero state (hero_stats2.cpp)
 extern gowc::u8 g_00577a24[0x98];           // +4 the auto-aim target count (0x577a28), +8 the nearest, +0xc its distance, +0x10.. the hero point
 extern gowc::be<gowc::u32> g_00576784;      // set: the hit counter's timeout scaled by GBL +0xd0
 extern gowc::be<gowc::u32> g_005761f4;      // the game object (game_init.cpp)
@@ -911,7 +911,7 @@ void player_targets2(u8* p) {
 
 extern "C" {
 extern gowc::be<gowc::s32> g_00577de8;     // the game flow's state (GOW1 0x53b080)
-extern gowc::u8 g_005775b8[0x3b4];         // the hero state (hero_stats2.cpp)
+extern gowc::u8 g_005775b8[0x3b4];          // the hero state (hero_stats2.cpp)
 extern gowc::be<gowc::u32> g_00576730;     // a tweak block (+4: hint 2 off)
 extern gowc::be<gowc::u32> g_005761f4;     // the game object (+0x1f9c the prompt shown)
 extern gowc::be<gowc::u32> g_00576768;
@@ -1374,15 +1374,15 @@ u8* near_search2(u8* c, u32 mask, engine::Vec4 centre, f32 radius, u32 need, u32
 // pair move (0x16; 5 for an object with flag 0x2000, on pad bit 0x40). The prompt shows "PB_R1BtnStatic" (or
 // "PB_R1BtnHold" in state 0x8000) while something is held and a move allows it
 void player_context2(u8* p) {
-    u8* H = g_005775b8;
+    u8* H = g_005775b8;   // (+0x4d8 lies in 0x577a24: hs8(), a fix)
     w(H, 0x3ac) = 0u;
     u8* c = p8(u32(w(p, 4)));
-    if ((u32(w(c, 0x16c)) & 4) || !(u32(w(p8(u32(g_00576658[0])), 0x1c)) & 8)) w(H, 0x4d8) = 2u;
+    if ((u32(w(c, 0x16c)) & 4) || !(u32(w(p8(u32(g_00576658[0])), 0x1c)) & 8)) w(hs8(), 0x4d8) = 2u;
     bool used = false;
     u32 icon = 0;
     const char* name = "PB_R1BtnStatic";
     auto tail = [&] {
-        if (s32(w(H, 0x4d8)) > 0) w(H, 0x4d8) = u32(s32(w(H, 0x4d8)) - 1);
+        if (s32(w(hs8(), 0x4d8)) > 0) w(hs8(), 0x4d8) = u32(s32(w(hs8(), 0x4d8)) - 1);
         w(p, 0x58) = 0u;
         f(p, 0x5c) = *reinterpret_cast<const be<f32>*>(g_0056bc90 + 0x28);
         w(p, 0x60) = 0u;
@@ -1393,7 +1393,7 @@ void player_context2(u8* p) {
         const u32 h = engine::name_hash(name, 0);
         hud_slot_set2(0, s32((icon | u32(w(H, 0x3ac))) != 0 ? h : 0u));
     };
-    if (u32(g_00576758) != 0 || (u32(w(H, 0xa0)) & 8) || u32(w(H, 0x4d8)) != 0) {
+    if (u32(g_00576758) != 0 || (u32(w(H, 0xa0)) & 8) || u32(w(hs8(), 0x4d8)) != 0) {
         tail();
         return;
     }

@@ -56,7 +56,7 @@ extern gowc::u8 g_0058d778[0x54];         // the lightning magic's state: +8..+0
 extern gowc::u8 g_0058da44[0x3c];         // +0 / +4 cleared by the reset
 extern gowc::u8 g_0054ed0c[0x20];         // the time bar's scale block (fates_bar2.cpp): +0 / +4 set to 1 by the reset
 extern gowc::u8 g_0058d5e8[0x188];        // the electric magic's state: +0x180 its command object, +0x184 kept
-extern gowc::u8 g_0058cfc8[0x604];        // the earth magic's state: +0x5f8 its command object, +0x600 kept
+extern gowc::u8 g_0058cfc8[0x620];        // the earth magic's state: +0x5f8 its command object, +0x600 kept
 extern gowc::u8 g_0058dad8[0xa0];         // (+0x74 kept) the lightning bolts: +4 five records of 0x10 (+0 instance, +4 handle),
                                           // +0x54 six instances, +0, +0x6c, +0x70 instances
 extern gowc::u8 g_0058de30[0x438];        // the wind magic's state: +0 an instance, +4 / +8 two objects; +0x434 kept
@@ -67,7 +67,7 @@ extern gowc::u8 g_007f3fa0[0x48];         // a matrix reset to identity, +0x40 a
 extern gowc::be<gowc::u32> g_00578694;    // the effect handle sets by level (a skip map)
 extern gowc::u8 g_0058db78[8];            // the Medusa magic's state: +4 kept
 extern gowc::u8 g_0058cd20[8];            // the Bone sub-weapon (0xe): +0 kept, +4 its object
-extern gowc::u8 g_0058d7f4[0x24c];        // the Hammer sub-weapon (0xf): +0x244 its object, +0x248 kept
+extern gowc::u8 g_0058d7f4[0x250];        // the Hammer sub-weapon (0xf): +0x244 its object, +0x248 kept
 extern gowc::u8 g_0058dc1c[0xc];          // the Olympus sub-weapon (0x11): +4 its instance, +8 kept
 extern gowc::be<gowc::s32> g_00577a24;    // frames the blades' level waits after the aura was put away
 extern gowc::be<gowc::u32> g_00577df0;    // (game flow +0x1c0) set: the blades' level is not asked for

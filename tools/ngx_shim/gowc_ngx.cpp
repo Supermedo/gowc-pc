@@ -24,6 +24,7 @@ NVSDK_NGX_Parameter* g_caps = nullptr;     // capability parameters (from NVSDK_
 NVSDK_NGX_Parameter* g_params = nullptr;   // parameters for create / evaluate
 NVSDK_NGX_Handle* g_feature = nullptr;
 bool g_inited = false;
+unsigned g_preset = 0;   // (PC test feature) NVSDK_NGX_DLSS_Hint_Render_Preset for every mode (0: the DLL's default)
 std::wstring g_exe_dir;
 
 void logf(const char* fmt, ...) {
@@ -123,6 +124,8 @@ __declspec(dllexport) void gowc_ngx_release(void) {
     g_feature = nullptr;
 }
 
+__declspec(dllexport) void gowc_ngx_set_preset(int preset) { g_preset = preset > 0 ? unsigned(preset) : 0u; }
+
 __declspec(dllexport) int gowc_ngx_create(ID3D12GraphicsCommandList* cl, uint32_t render_w, uint32_t render_h, uint32_t out_w,
                                           uint32_t out_h, int quality, uint32_t flags) {
     if (!g_caps || !g_params) return 0;
@@ -141,12 +144,20 @@ __declspec(dllexport) int gowc_ngx_create(ID3D12GraphicsCommandList* cl, uint32_
     p.InFeatureCreateFlags = f;
     p.InEnableOutputSubrects = false;
     NVSDK_NGX_Parameter_SetUI(g_params, NVSDK_NGX_Parameter_FreeMemOnReleaseFeature, 1);
+    // (PC test feature) the model: the same preset hint for every quality mode (0 lets the DLL choose)
+    for (const char* key : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
+                            NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
+                            NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance,
+                            NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality})
+        NVSDK_NGX_Parameter_SetUI(g_params, key, g_preset);
     NVSDK_NGX_Result r = NGX_D3D12_CREATE_DLSS_EXT(cl, 1, 1, &g_feature, g_params, &p);
     if (NVSDK_NGX_FAILED(r) || !g_feature) {
-        logf("[ngx] DLSS create failed: 0x%08x (%ux%u -> %ux%u)", unsigned(r), render_w, render_h, out_w, out_h);
+        logf("[ngx] DLSS create failed: 0x%08x (%ux%u -> %ux%u, preset %u)", unsigned(r), render_w, render_h, out_w, out_h, g_preset);
         g_feature = nullptr;
         return 0;
     }
+    logf("[ngx] DLSS made: %ux%u -> %ux%u, mode %d, preset %u (0: the DLL's own, 11 K, 12 L, 13 M)", render_w, render_h, out_w,
+         out_h, quality, g_preset);
     return 1;
 }
 

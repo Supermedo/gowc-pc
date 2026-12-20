@@ -41,6 +41,9 @@ enum Key {
     // (PC feature) how hard the motors run while Vibration is on (sdk/pad.cpp cellPadSetActDirect): 0 Light, 1 Original
     // (the games' own levels), 2 Strong, 3 Max (default). In the file by name: VibrationStrength=Light|Original|Strong|Max
     kVibrationStrength,
+    // (PC test feature) the DLSS model (NGX render preset for every mode): 0 Auto (the DLSS DLL's own pick), 1 preset K
+    // (DLSS 4 transformer), 2 preset M (DLSS 4.5), 3 preset L (DLSS 4.5). In the file by name: DLSSModel=Auto|K|M|L
+    kDlssModel,
     kKeyCount
 };
 

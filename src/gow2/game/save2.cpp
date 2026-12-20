@@ -18,7 +18,7 @@
 #include "sdk/savedata.h"
 
 extern "C" {
-extern gowc::u8 g_00577ea8[0x7c8];      // the save manager (GOW1 g_save_manager 0x53b188)
+extern gowc::u8 g_00577ea8[0x7d8];      // the save manager (GOW1 g_save_manager 0x53b188)
 extern gowc::u8 g_00543718[0x18];       // the save status
 extern gowc::u8 g_005436a0[0x78];       // +0x48 set until the boot state's first frame ran
 extern gowc::be<gowc::f32> g_00577e0c[3];   // the game flow's colour (flow block 0x577c30 +0x1dc)

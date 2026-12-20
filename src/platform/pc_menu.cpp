@@ -35,10 +35,10 @@ constexpr auto kGuardMax = std::chrono::seconds(1);   // (issue #80) the close g
 // stick's layout and photo mode are on the games' own Controller Display screen), 6..15 the display and game
 // settings (PC feature, k20: what the other launcher's Game Settings page offered, here instead), the PS3
 // inputs, then the controls key, reset, close
-constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kFovRow = 4, kDistRow = 5,
-              kDispRow = 6, kWinRow = 7, kResRow = 8, kVsyncRow = 9, kFpsRow = 10, kMaxFpsRow = 11, kAaRow = 12,
-              kTexRow = 13, kVibRow = 14, kAudioRow = 15,
-              kFirstAction = 16, kKeyRow = kFirstAction + bd::kActionCount,
+constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kDlssRow = 3, kSharpRow = 4, kFovRow = 5, kDistRow = 6,
+              kDispRow = 7, kWinRow = 8, kResRow = 9, kVsyncRow = 10, kFpsRow = 11, kMaxFpsRow = 12, kAaRow = 13,
+              kTexRow = 14, kVibRow = 15, kAudioRow = 16,
+              kFirstAction = 17, kKeyRow = kFirstAction + bd::kActionCount,
               kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kExtraRow = kCloseRow + 1, kExtraMax = 4,
               kTrophyRow = kExtraRow + kExtraMax, kRows = kTrophyRow + 1;
 constexpr int kVisible = 11;   // list lines shown at once
@@ -61,6 +61,8 @@ void ups_step(int row, int dir) {
         st::set(st::kUpscaler, u);
     } else if (row == kUpsModeRow) {
         if (ups_shown()) st::set(st::kUpscaleMode, (st::get(st::kUpscaleMode) + dir + 5) % 5);
+    } else if (row == kDlssRow) {   // (PC test feature) the DLSS model: only while DLSS is the upscaler
+        if (ups_shown() == ups::kDLSS) st::set(st::kDlssModel, (st::get(st::kDlssModel) + dir + 4) % 4);
     } else if (row == kSharpRow) {
         st::set(st::kSharpness, (st::get(st::kSharpness) + dir + 11) % 11);
     }
@@ -151,7 +153,7 @@ std::vector<int> rows_of(int mode) {
     std::vector<int> r;
     if (mode == kModeSettings) {
         // (k20) display first, then the picture, the frame rate, the camera, the rest
-        for (int i : {kDispRow, kWinRow, kResRow, kUpsRow, kUpsModeRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
+        for (int i : {kDispRow, kWinRow, kResRow, kUpsRow, kUpsModeRow, kDlssRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
                       kMaxFpsRow, kFovRow, kDistRow, kVibRow, kAudioRow})
             r.push_back(i);
         if (trophies::loaded()) r.push_back(kTrophyRow);   // (PC feature: the game's trophies, once its set is read)
@@ -418,7 +420,7 @@ void run(const bd::RawPad* p, bool focused) {
                 } else {
                     for (int r = kFovRow; r <= kDistRow; ++r) st::set(cam_key(r), 100);   // (PC feature)
                     // (k20) every other row of the screen too, the window size and fullscreen last
-                    for (st::Key key : {st::kUpscaler, st::kUpscaleMode, st::kSharpness, st::kRenderHeight,
+                    for (st::Key key : {st::kUpscaler, st::kUpscaleMode, st::kDlssModel, st::kSharpness, st::kRenderHeight,
                                         st::kRenderScale, st::kVSync, st::kUnlockedFps, st::kMaxFps,
                                         st::kAntiAliasing, st::kTextureFilter, st::kVibration, st::kVibrationStrength, st::kBackgroundAudio,
                                         st::kFullscreen})
@@ -646,15 +648,19 @@ void draw(ui::Canvas& c) {
             static const char* const kModes[5] = {"", "Quality", "Balanced", "Performance", "Ultra Performance"};
             const int u = ups_shown(), m = st::get(st::kUpscaleMode);
             const bool none = !ups::available(ups::kDLSS) && !ups::available(ups::kFSR);
-            const float wn = text(c, c_name, y, row == kUpsRow ? "Upscaler" : row == kUpsModeRow ? "Upscaler mode" : "Sharpness",
-                                  22 * k, row == kUpsRow || u ? ts : kDim, 0);
+            // (PC test feature) the DLSS model row: the NGX preset (Auto: the DLSS DLL's own); "-" unless DLSS is on
+            static const char* const kModels[4] = {"Auto", "DLSS 4 (K)", "DLSS 4.5 (M)", "DLSS 4.5 (L)"};
+            const bool off = row == kDlssRow ? u != ups::kDLSS : !u;
+            const float wn = text(c, c_name, y, row == kUpsRow ? "Upscaler" : row == kUpsModeRow ? "Upscaler mode" : row == kDlssRow ? "DLSS model" : "Sharpness",
+                                  22 * k, row == kUpsRow || !off ? ts : kDim, 0);
             char v[48];
             if (row == kUpsRow && none) std::snprintf(v, sizeof v, "Not available");
             else if (row == kUpsRow) std::snprintf(v, sizeof v, "<  %s  >", kUps[u]);
-            else if (!u) std::snprintf(v, sizeof v, "-");
+            else if (off) std::snprintf(v, sizeof v, "-");
             else if (row == kUpsModeRow) std::snprintf(v, sizeof v, "<  %s  >", m ? kModes[m] : u == ups::kDLSS ? "DLAA" : "Native AA");
+            else if (row == kDlssRow) std::snprintf(v, sizeof v, "<  %s  >", kModels[std::clamp(st::get(st::kDlssModel), 0, 3)]);
             else std::snprintf(v, sizeof v, "<  %d  >", st::get(st::kSharpness));
-            text(c, c_k2, y, v, 22 * k, (!u && row != kUpsRow) || none ? kDim : selr ? kSelected : kGold, 1);
+            text(c, c_k2, y, v, 22 * k, (off && row != kUpsRow) || none ? kDim : selr ? kSelected : kGold, 1);
             // (the note after the row's name: under Controller it ran into "<  NVIDIA DLSS  >")
             if (row == kUpsRow && !none) text(c, c_name + wn + 14 * k, y, "applies at once", 14 * k, kDim, 0);
         } else if (game_row(row)) {   // (PC feature, k20) the display and game rows

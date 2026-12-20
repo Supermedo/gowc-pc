@@ -98,7 +98,7 @@ u8* handle_obj(u32 h) {
 // a self-relative link (the word plus its own address; 0: none)
 u8* rel(u8* at_) {
     const u32 v = w(at_, 0);
-    return v ? at_ + v : nullptr;
+    return v ? ptr<u8>(addr_of(at_) + v) : nullptr;   // (32-bit wrap: offsets may be negative)
 }
 // a half float as the PS3 widens it
 f32 half(u16 h) {

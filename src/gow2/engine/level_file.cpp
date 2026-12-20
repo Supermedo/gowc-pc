@@ -131,8 +131,8 @@ LevelHeap* level_heap_create2(s32 size, u32, const char* name) {
         // (PC log) a level that did not fit where the PS3 put it; GOWC_HEAPLOG=1 prints every level heap made
         static const bool hlog = std::getenv("GOWC_HEAPLOG") != nullptr;
         if (largest < asked || hlog)
-            std::fprintf(stderr, "[heap] level heap '%s': %u of %u bytes (%s %s: %u free, %u in one piece)\n", name ? name : "",
-                         bytes, asked, reserve ? "PC reserve; did not fit in" : bytes < asked ? "CUT," : "from", from->name,
+            std::fprintf(stderr, "[heap] level heap '%s' at %08x: %u of %u bytes (%s %s: %u free, %u in one piece)\n",
+                         name ? name : "", addr_of(lh->heap.get()), bytes, asked, reserve ? "PC reserve; did not fit in" : bytes < asked ? "CUT," : "from", from->name,
                          mem::heap_free_bytes(from, nullptr), mem::heap_largest_free(from, 8));
     }
     auto* snd = static_cast<u8*>(mem::alloc(8));

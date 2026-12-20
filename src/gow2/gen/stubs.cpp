@@ -180,7 +180,7 @@ alignas(16) unsigned char g_00577b84[0x30];
 alignas(16) unsigned char g_00577bb4[0x10];
 alignas(16) unsigned char g_00577bb8[0x78];
 alignas(16) unsigned char g_00577c30[0x278];
-alignas(16) unsigned char g_00577ea8[0x7c8];
+alignas(16) unsigned char g_00577ea8[0x7d8];   // (fix: 0x577ea8 to 0x578680 on the PS3; the save screen writes +0x7c8..+0x7d7)
 alignas(16) unsigned char g_00578680[0x14];
 alignas(16) unsigned char g_00578694[0x10];
 alignas(16) unsigned char g_00578698[0x18];
@@ -228,14 +228,14 @@ alignas(16) unsigned char g_0058cd94[0x10];
 alignas(16) unsigned char g_0058cd98[0x10];
 alignas(16) unsigned char g_0058cd9c[0x14];
 alignas(16) unsigned char g_0058cdb0[0x204];
-alignas(16) unsigned char g_0058cfb4[0x10];
-alignas(16) unsigned char g_0058cfc8[0x604];
+alignas(16) unsigned char g_0058cfb4[0x14];
+alignas(16) unsigned char g_0058cfc8[0x620];   // (fix: SCR_EarthRain 0x109dd8 uses +0x604..+0x61b; the next PS3 global is 0x58d5e8)
 alignas(16) unsigned char g_0058d5e8[0x188];
 alignas(16) unsigned char g_0058d770[0x10];
 alignas(16) unsigned char g_0058d778[0x54];
 alignas(16) unsigned char g_0058d7cc[0x18];
 alignas(16) unsigned char g_0058d7ec[0x10];
-alignas(16) unsigned char g_0058d7f4[0x24c];
+alignas(16) unsigned char g_0058d7f4[0x250];   // (fix: the Hammer uses +0x24c; the next PS3 global is 0x58da44)
 alignas(16) unsigned char g_0058da44[0x3c];
 alignas(16) unsigned char g_0058da88[0x50];
 alignas(16) unsigned char g_0058dad8[0xa0];

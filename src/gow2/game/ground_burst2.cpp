@@ -44,7 +44,7 @@ u32 w(const void* base, u32 off) { return *reinterpret_cast<const be<u32>*>(stat
 u8* p8(u32 a) { return ptr<u8>(a); }
 u8* rel(u8* at_) {
     const u32 v = w(at_, 0);
-    return v ? at_ + v : nullptr;
+    return v ? ptr<u8>(addr_of(at_) + v) : nullptr;   // (32-bit wrap: offsets may be negative)
 }
 f32 half(u16 h) {
     const u32 bits = (u32(h & 0x8000) << 16) | (u32(h & 0x7fff) << 13);

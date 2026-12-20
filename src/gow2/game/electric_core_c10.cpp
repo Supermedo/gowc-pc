@@ -42,7 +42,7 @@ u8* p8(u32 a) { return ptr<u8>(a); }
 // a self-relative link (the word plus its own address; 0: none)
 u8* rel(u8* at) {
     const u32 v = w(at, 0);
-    return v ? at + v : nullptr;
+    return v ? ptr<u8>(addr_of(at) + v) : nullptr;   // (32-bit wrap: offsets may be negative)
 }
 // a packed table link: the top 20 bits (signed) an offset from the word itself
 u8* rel12(u8* at) {

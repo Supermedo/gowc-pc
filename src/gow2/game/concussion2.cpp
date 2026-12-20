@@ -21,6 +21,8 @@
 // them every frame, so the report can sweep from the last frame's shape to this one.
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "gow1/core/trig.h"
@@ -37,7 +39,7 @@
 
 extern "C" {
 extern gowc::be<gowc::u32> g_00577518;   // the object handle table (12-byte entries from +8: handle, instance, object)
-extern gowc::u8 g_0058cfb4[];             // the "ConcussionInstanceData" dyna descriptor (unit_inits.cpp)
+extern gowc::u8 g_0058cfb4[0x14];         // the "ConcussionInstanceData" dyna descriptor (unit_inits.cpp)
 extern gowc::be<gowc::u32> g_0057683c;   // the material's flags word offset (bit 0: can be hit)
 extern gowc::be<gowc::u32> g_00577968;   // the player
 extern gowc::be<gowc::u32> g_006b9ce8;   // the default level
@@ -281,6 +283,13 @@ void hit_add(u8* s, u32 inst) {
 // @gow2 001046d0  a state from the level's heap (+0x9c; no pool: null)
 u8* conc_state_alloc(u8* level) {
     mem::Pool* pool = engine::dyna_pool_find(g_0058cfb4, ptr<mem::Heap>(u32(w(level, 0x9c))));
+    static const bool hlog = std::getenv("GOWC_HEAPLOG") != nullptr;   // (PC test aid) every shockwave state asked for
+    static int logged = 0;
+    if (hlog && logged < 64) {
+        ++logged;
+        std::fprintf(stderr, "[conc] level %08x '%.16s' heap %08x: pool %08x\n", addr_of(level), ptr<const char>(u32(w(level, 0x9c)) + 0x1c),
+                     u32(w(level, 0x9c)), addr_of(pool));
+    }
     return pool ? static_cast<u8*>(mem::pool_alloc(pool)) : nullptr;
 }
 // @gow2 00104670  back to the pool of the heap it came from

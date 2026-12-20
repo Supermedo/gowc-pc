@@ -49,7 +49,7 @@ u8* p8(u32 a) { return ptr<u8>(a); }
 // a self-relative word: the address it holds an offset from, or null
 u8* self_rel(u8* p) {
     const u32 v = w(p, 0);
-    return v ? p + v : nullptr;
+    return v ? ptr<u8>(addr_of(p) + v) : nullptr;   // (32-bit wrap: offsets may be negative)
 }
 
 u8* current_level() {

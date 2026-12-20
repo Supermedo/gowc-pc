@@ -676,7 +676,8 @@ extern gowc::u8 g_0058ccf0[];
 extern gowc::u8 g_0058cd08[];
 extern gowc::u8 g_0058cd7c[];
 extern gowc::u8 g_0058cd9c[];
-extern gowc::u8 g_0058cfb4[];
+extern gowc::u8 g_0058cfb4[0x14];   // 5 words (hash, size, align, pools, reservations): the port's stub had 4, so the
+                                    // reservations tree shared its word with the earth magic's trigger count (0x58cfc8)
 extern gowc::u8 g_0058db84[];
 extern gowc::u8 g_0058dc08[];
 extern gowc::u8 g_0058dde4[];

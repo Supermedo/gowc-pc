@@ -13,7 +13,7 @@ extern gowc::u8 g_0058d778[0x54];          // the lightning magic's state (+0x4c
 extern gowc::be<gowc::u32> g_00577968;   // the player
 extern gowc::be<gowc::u32> g_00577518;   // the object handle table (entries of 12 bytes from +8: handle, -, object)
 extern gowc::be<gowc::u32> g_007eec6c;   // the script object being run (c4_level2.cpp)
-extern gowc::u8 g_0058d7f4[0x24c];       // the Hammer sub-weapon (hero_stats2.cpp): +0x24 eight 0x48-byte slots, +0x244 its object
+extern gowc::u8 g_0058d7f4[0x250];       // the Hammer sub-weapon (hero_stats2.cpp): +0x24 eight 0x48-byte slots, +0x244 its object
 extern gowc::u8 g_0058db78[8];            // the Medusa magic's state (hero_stats2.cpp): +0 a count the 0x119f60 code raises
 }
 

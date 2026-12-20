@@ -58,9 +58,11 @@ struct Ngx {
     gowc_ngx_evaluate_fn evaluate = nullptr;
     gowc_ngx_release_fn release = nullptr;
     gowc_ngx_shutdown_fn shutdown = nullptr;
+    gowc_ngx_set_preset_fn set_preset = nullptr;   // (PC test feature; null with an older gowc_ngx.dll)
     bool ready = false, feature = false;
     uint32_t rw = 0, rh = 0, ow = 0, oh = 0;
     int q = -1;
+    int model = -1;   // (PC test feature) settings DLSSModel the feature was made with
 };
 
 struct Ffx {
@@ -397,6 +399,7 @@ void release_features() {
     if (S.ngx.feature && S.ngx.release) S.ngx.release();
     S.ngx.feature = false;
     S.ngx.q = -1;
+    S.ngx.model = -1;
     if (S.ffx.ctx && S.ffx.destroy) S.ffx.destroy(&S.ffx.ctx, nullptr);
     S.ffx.ctx = nullptr;
 }
@@ -423,6 +426,8 @@ void load_ngx() {
     S.ngx.evaluate = reinterpret_cast<gowc_ngx_evaluate_fn>(GetProcAddress(S.ngx.dll, "gowc_ngx_evaluate"));
     S.ngx.release = reinterpret_cast<gowc_ngx_release_fn>(GetProcAddress(S.ngx.dll, "gowc_ngx_release"));
     S.ngx.shutdown = reinterpret_cast<gowc_ngx_shutdown_fn>(GetProcAddress(S.ngx.dll, "gowc_ngx_shutdown"));
+    S.ngx.set_preset = reinterpret_cast<gowc_ngx_set_preset_fn>(GetProcAddress(S.ngx.dll, "gowc_ngx_set_preset"));
+    if (!S.ngx.set_preset) gowc::log("[ups] DLSS: this gowc_ngx.dll cannot pick the DLSS model (Auto only)\n");
     if (!ver || ver() != GOWC_NGX_API_VERSION || !S.ngx.init || !S.ngx.render_size || !S.ngx.create || !S.ngx.evaluate || !S.ngx.release) {
         gowc::log("[ups] DLSS: gowc_ngx.dll is not the expected version\n");
         return;
@@ -454,13 +459,19 @@ void load_ffx() {
 
 bool ensure_dlss(ID3D12GraphicsCommandList* cl, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh) {
     Ngx& n = S.ngx;
-    if (n.feature && n.rw == rw && n.rh == rh && n.ow == ow && n.oh == oh && n.q == S.mode) return true;
+    // (PC test feature) the model (settings DLSSModel: Auto, K, M, L) as NGX render presets 0, 11, 13, 12; a change
+    // makes the feature again, as a mode change does
+    static const unsigned kPreset[4] = {0, 11, 13, 12};
+    static const char* const kModelNames[4] = {"Auto", "DLSS 4 (preset K)", "DLSS 4.5 (preset M)", "DLSS 4.5 (preset L)"};
+    const int model = n.set_preset ? std::clamp(st::get(st::kDlssModel), 0, 3) : 0;
+    if (n.feature && n.rw == rw && n.rh == rh && n.ow == ow && n.oh == oh && n.q == S.mode && n.model == model) return true;
     release_features();
+    if (n.set_preset) n.set_preset(int(kPreset[model]));
     // (DLSS: display-referred colors, depth 0 near .. 1 far, vectors at the render size without the jitter)
     if (!n.create(cl, rw, rh, ow, oh, S.mode, GOWC_NGX_AUTO_EXPOSURE)) { fail(kDLSS, "the DLSS feature could not be made"); return false; }
-    n.feature = true; n.rw = rw; n.rh = rh; n.ow = ow; n.oh = oh; n.q = S.mode;
+    n.feature = true; n.rw = rw; n.rh = rh; n.ow = ow; n.oh = oh; n.q = S.mode; n.model = model;
     S.reset_next = true;
-    gowc::log("[ups] DLSS %s: %ux%u -> %ux%u\n", kModes[S.mode], rw, rh, ow, oh);
+    gowc::log("[ups] DLSS %s, model %s: %ux%u -> %ux%u\n", kModes[S.mode], kModelNames[model], rw, rh, ow, oh);
     return false;   // (the feature's own setup work is in this command list: evaluated from the next frame on)
 }
 
