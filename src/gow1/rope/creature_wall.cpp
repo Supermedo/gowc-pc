@@ -12,6 +12,7 @@
 #include "gow1/core/trig.h"
 #include "gow1/game/combat_ctl.h"
 #include "gow1/engine/coll_query.h"
+#include "gow1/engine/pc_frames.h"
 #include "engine/game/frame_rows.h"
 
 extern "C" {
@@ -35,6 +36,43 @@ using engine::Vec4;
 namespace {
 template <class T>
 T& fld(void* base, u32 off) { return *reinterpret_cast<T*>(static_cast<u8*>(base) + off); }
+
+// PC (issue #110): at an unlocked frame rate a landing's wall tests wait one 60 Hz frame of game time. Flags bit 7
+// (set by the landing, 0x48d90 / 0x8fbd0) lets the next call test for a wall, a flat wall too; on the PS3 that call
+// comes 1/60 s after the landing. Unlocked it came a fraction of that later, so stepping off a flat wall at its end
+// (Pand01B, the ledge on the Cliffs of Atlas) the flat-wall test still met the wall's end and put Kratos back on it,
+// again and again: stuck there. Measured at the ledge's end: 60 FPS test r 0x18 (off), 234 FPS r 1 (back on).
+struct LandWait {
+    const Creature* c;
+    f32 frames;   // game time since the landing, in 60 Hz frames
+};
+LandWait g_land_wait[4] = {};
+
+// true while the landing's tests wait (bit 7 kept meanwhile); false at 60 FPS, once the 60 Hz frame has passed or
+// with no free slot (the PS3 order then)
+bool pc_landing_wait(const Creature* c) {
+    LandWait* e = nullptr;
+    LandWait* spare = nullptr;
+    for (LandWait& w : g_land_wait) {
+        if (w.c == c) e = &w;
+        else if (!w.c && !spare) spare = &w;
+    }
+    if (engine::g_pc_frames == 1.0f) {
+        if (e) e->c = nullptr;
+        return false;
+    }
+    if (!e) {
+        if (!spare) return false;
+        e = spare;
+        *e = LandWait{c, 0.0f};
+    }
+    e->frames += engine::g_pc_frames;
+    if (e->frames + 1e-3f >= 1.0f) {
+        e->c = nullptr;
+        return false;
+    }
+    return true;
+}
 
 f32 tfloat(const Creature* c, u32 off) {
     const u8* d = ptr<u8>(u32(*reinterpret_cast<const be<u32>*>(reinterpret_cast<const u8*>(c->tmpl.get()) + 8)));
@@ -498,6 +536,9 @@ void frame_from_forward(Creature* c) { engine::frame_from_forward(c->xf.m); }
 // @gow1 00095ec8
 Vec4* creature_wall_catch(Vec4* out, Creature* c, Vec4 p, Vec4 d) {
     const f32 dx = d.x, dy = d.y, dz = d.z;
+    if (!(u32(c->flags) & 0x80))   // (PC, #110: no landing pending, its wait forgotten)
+        for (LandWait& w : g_land_wait)
+            if (w.c == c) w.c = nullptr;
     u32 st = c->state;
     const u32 ladder0 = (st & 0x20) ? (st >> 22) & 1 : 0;   // already on a ladder at the start
     if ((st & 1) || (st & 2) || (st & 0x80) || (st & 0x20)) {
@@ -559,6 +600,13 @@ Vec4* creature_wall_catch(Vec4* out, Creature* c, Vec4 p, Vec4 d) {
             }
         } else if (((st & 1) || (st & 0x80)) && clip() == 0) {
             const u32 fl = c->flags;
+            // (PC, #110: unlocked, a landing's tests wait a 60 Hz frame, pc_landing_wait; meanwhile what the common end
+            // does when no wall is found, with bit 7 kept)
+            if ((fl & 0x80) && !(fl & 0x300) && pc_landing_wait(c)) {
+                c->flags = fl & ~0x1800u;
+                *out = p;
+                return out;
+            }
             if (!(fl & 0x20) && ((fl & 0x80) || !(f32(c->_248.z) <= 0.0f))) {
                 r = creature_side_test(c, &p, c->_108, 0, 0, 0);
                 if (r & 1) {

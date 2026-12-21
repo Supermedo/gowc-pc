@@ -241,7 +241,7 @@ s32 dec_open_nop();                                  // 0x3f4d60 → -1
 s32 dec_open_nop2();                                 // 0x3f4d68 → -1
 s32 dec_open_mem(u32 base, s32* out);                // 0x3f4d70 slot in g_9491e0 (handle: its 32-bit address)
 s32 dec_read_nop();                                  // 0x3f4df0 → -1
-s32 dec_seek_mem(u32 h, s64 off, s32 whence);        // 0x3f4df8
+s64 dec_seek_mem(u32 h, s64 off, s32 whence);        // 0x3f4df8 (64-bit result, as slot 4 is called)
 s32 dec_tell_nop();                                  // 0x3f4ea0 → -1
 s32 dec_close_mem(u32 h);                            // 0x3f4ea8
 s32 dec_ok();                                        // 0x3f4ed0 → 0

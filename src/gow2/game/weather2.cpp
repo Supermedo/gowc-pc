@@ -230,14 +230,16 @@ void weather_state2(u32 state, engine::C4Obj* co, u32 words) {
     if (engine::ObjHdr* own = child_of_class(in, 15); own && hdr_active(own)) part_off(own);
     const u32 kind = w(def, 0);
     u8* k = g_0056c4f0 + kind * 0x18;
-    const u32 name = w(k, 0xc);
-    // (the PC: a kind with no name has nothing to find)
-    if (!name || !engine::find_named(ptr<const char>(name))) {
+    // the kind's particle system by name: the table (+0xc) holds the name's PS3 address; GOW2's only named kind is
+    // 2 (0x4c4030 "goplankton"), which the PC takes from here (#117: entering bog85 read 0x4c4030). A kind with no
+    // name has nothing to find.
+    const char* name = w(k, 0xc) == 0x4c4030u ? "goplankton" : nullptr;
+    if (!name || !engine::find_named(name)) {
         *reinterpret_cast<be<s16>*>(o + 0x2a) = -1;
         return;
     }
     u8* sys = nullptr;
-    if (auto* d = static_cast<engine::ObjHdr*>(engine::find_named(ptr<const char>(name)))) {
+    if (auto* d = static_cast<engine::ObjHdr*>(engine::find_named(name))) {
         engine::ObjClass* c = engine::obj_class_of(d);
         engine::ObjHdr* made = c->vt->create(c, reinterpret_cast<const engine::ObjDef*>(d));
         engine::ObjClass* c2 = engine::obj_class_of(made);
