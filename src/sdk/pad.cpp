@@ -3,6 +3,7 @@
 #include "sdk/ps3_api.h"
 #include "platform/rsx/gcm_state.h"
 #include "platform/input_bindings.h"
+#include "platform/pc_assist.h"
 #include "platform/pc_camera.h"
 #include "platform/pc_menu.h"
 #include "platform/ps_pad.h"
@@ -493,6 +494,7 @@ s32 cellPadGetData(u32 port, CellPadData* data) {
     for (int i = 0; i < 12; ++i) all.press[i] = mp.press[i] > sp.press[i] ? mp.press[i] : sp.press[i];
     // PC feature: the camera options take their controls out of the read (platform/pc_camera.h; nothing when off)
     gowc::platform::pc_camera::filter_pad(all, focused);
+    gowc::platform::pc_assist::filter_pad(all);   // PC feature: Auto QTE (platform/pc_assist.h; nothing when off)
     data->button[2] = u16(all.d1);
     data->button[3] = u16(all.d2);
     data->button[4] = all.rx;

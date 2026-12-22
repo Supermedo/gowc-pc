@@ -31,6 +31,7 @@
 #include "gowc/arena.h"
 #include "platform/linux_compat.h"
 #include "platform/pc_overlay.h"
+#include "platform/pc_wide.h"
 #include "platform/rsx/gcm_state.h"
 #include "platform/rsx/rsx.h"
 #include "platform/rsx/shaders.h"
@@ -193,6 +194,7 @@ static VkFormat dxgi_to_vk(DXGI_FORMAT f) {
     case DXGI_FORMAT_BC1_UNORM: return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
     case DXGI_FORMAT_BC2_UNORM: return VK_FORMAT_BC2_UNORM_BLOCK;
     case DXGI_FORMAT_BC3_UNORM: return VK_FORMAT_BC3_UNORM_BLOCK;
+    case DXGI_FORMAT(98): return VK_FORMAT_BC7_UNORM_BLOCK;   // (BC7_UNORM: a texture pack's file, tex_pack.h)
     case DXGI_FORMAT_B5G6R5_UNORM: return VK_FORMAT_R5G6B5_UNORM_PACK16;
     case DXGI_FORMAT_B5G5R5A1_UNORM: return VK_FORMAT_A1R5G5B5_UNORM_PACK16;
     default: return VK_FORMAT_R8G8B8A8_UNORM;
@@ -1938,7 +1940,8 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         st_tex++;
         if (!decode_texture(t, dt)) return null_for(dim_out);
         VkFormat vf = dxgi_to_vk(dt.fmt);
-        const bool is_bc = (vf == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || vf == VK_FORMAT_BC2_UNORM_BLOCK || vf == VK_FORMAT_BC3_UNORM_BLOCK);
+        const bool is_bc = (vf == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || vf == VK_FORMAT_BC2_UNORM_BLOCK || vf == VK_FORMAT_BC3_UNORM_BLOCK ||
+                            vf == VK_FORMAT_BC7_UNORM_BLOCK);
         uint32_t img_w = is_bc ? ((dt.w + 3) & ~3u) : dt.w;
         uint32_t img_h = is_bc ? ((dt.h + 3) & ~3u) : dt.h;
 
@@ -2775,19 +2778,26 @@ void VulkanBackend::flip(uint32_t id) {
 
     if (can_present) {
         // Letterboxed present blit clipped to exact letterbox rect (issue #53: clean ultrawide bars)
-        float sa = g.display_aspect.load(), wa = float(win_w) / float(std::max(1u, win_h));
-        float w = 2.0f, h = 2.0f;
-        if (wa > sa) w = 2.0f * sa / wa; else h = 2.0f * wa / sa;
+        // (PC feature, wide screens: platform/pc_wide.h) the picture holds a wider view, stretched sideways; the
+        // overlay stays in the 16:9 rectangle
+        const float wa = float(win_w) / float(std::max(1u, win_h));
+        auto letterbox = [&](float sa, float& w, float& h) -> VkRect2D {
+            w = 2.0f; h = 2.0f;
+            if (wa > sa) w = 2.0f * sa / wa; else h = 2.0f * wa / sa;
+            const int32_t sx0 = std::clamp(int32_t((1.0f - w * 0.5f) * 0.5f * float(win_w)), 0, int32_t(win_w));
+            const int32_t sy0 = std::clamp(int32_t((1.0f - h * 0.5f) * 0.5f * float(win_h)), 0, int32_t(win_h));
+            const int32_t sx1 = std::clamp(int32_t((1.0f + w * 0.5f) * 0.5f * float(win_w)), sx0, int32_t(win_w));
+            const int32_t sy1 = std::clamp(int32_t((1.0f + h * 0.5f) * 0.5f * float(win_h)), sy0, int32_t(win_h));
+            return VkRect2D{{sx0, sy0}, {uint32_t(sx1 - sx0), uint32_t(sy1 - sy0)}};
+        };
+        float w, h, ow, oh;
+        const VkRect2D present_sc = letterbox(g.display_aspect.load() * platform::wide::factor(), w, h);
+        const VkRect2D overlay_sc = letterbox(g.display_aspect.load(), ow, oh);
         float rect[4] = {-w * 0.5f, h * 0.5f, w, h};
-        const int32_t sx0 = std::clamp(int32_t((1.0f - w * 0.5f) * 0.5f * float(win_w)), 0, int32_t(win_w));
-        const int32_t sy0 = std::clamp(int32_t((1.0f - h * 0.5f) * 0.5f * float(win_h)), 0, int32_t(win_h));
-        const int32_t sx1 = std::clamp(int32_t((1.0f + w * 0.5f) * 0.5f * float(win_w)), sx0, int32_t(win_w));
-        const int32_t sy1 = std::clamp(int32_t((1.0f + h * 0.5f) * 0.5f * float(win_h)), sy0, int32_t(win_h));
-        const VkRect2D present_sc{{sx0, sy0}, {uint32_t(sx1 - sx0), uint32_t(sy1 - sy0)}};
         const bool fxaa = platform::settings::get(platform::settings::kAntiAliasing) != 0;
         run_util_pass(dst_wrap, srv ? (fxaa ? fxaa_pso : blit_pso) : 0, rect, srv, 0, linear_sampler, win_w, win_h, true, &present_sc, false, edge);
         const uint64_t ov_t0 = platform::timebase();
-        draw_overlay(dst_wrap, win_w, win_h, w, h, present_sc);
+        draw_overlay(dst_wrap, win_w, win_h, ow, oh, overlay_sc);
         platform::overlay::frame_timing(double(platform::timebase() - ov_t0) * 1000.0 / double(platform::timebase_freq()));
         *dst_layout = dst_wrap.layout;
     }

@@ -17,6 +17,7 @@
 #include "gow1/engine/c4_object.h"
 #include "gow1/engine/object.h"
 #include "gow1/engine/script_vm.h"
+#include "platform/pc_assist.h"
 #include "gow1/engine/name_hash.h"
 #include "gow2/game/level_system2.h"
 #include "gow2/game/c4_handle2.h"
@@ -2047,9 +2048,21 @@ void magic_spend2(u8* p, f32 v) {
     H().magic = m;
 }
 
+// PC feature (request #13, platform/pc_assist.h): the cheats' meters kept full each frame of the hero (player2.cpp
+// player_frame2, before its HUD): health (the creature's +0x170 to its +0x174), magic (to its level's top) and rage
+// (rage_add2 forced, so also while the rage is on; nothing before the game gives it)
+void pc_cheats_frame2(u8* p) {
+    namespace pa = platform::pc_assist;
+    if (pa::cheat(pa::kCheatHealth))
+        if (u8* c = creature_of(p)) engine::actor_set_164(reinterpret_cast<engine::Actor*>(c), f32(f(c, 0x174)));
+    if (pa::cheat(pa::kCheatMagic)) H().magic = f32(level_value(4, H().magic_level));
+    if (pa::cheat(pa::kCheatRage)) rage_add2(p, 100.0f, 1);
+}
+
 // @gow2 0009002c  what an orb paid (orb2.cpp): health (to the top), magic (to its level's top), rage and red orbs,
 // each counted in its statistic with its tutorial hint; the HUD levels marked changed
 void hero_orbs_gain2(u8* p, f32 health, f32 magic, f32 rage, f32 red) {
+    red *= platform::pc_assist::orb_multiplier();   // PC feature (request #13; 1 unless set)
     if (health > 0.0f) {
         u8* c = creature_of(p);
         engine::actor_set_164(reinterpret_cast<engine::Actor*>(c), health + f32(f(c, 0x170)));

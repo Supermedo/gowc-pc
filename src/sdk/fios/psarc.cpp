@@ -16,7 +16,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -24,6 +26,11 @@
 #include <vector>
 
 #include "sdk/fios/fios_internal.h"
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include "platform/linux_compat.h"
+#endif
 
 namespace gowc::fios {
 
@@ -110,6 +117,8 @@ struct Archive {
     std::unordered_map<std::string, u32> by_md5;
     bool manifest_loaded = false;
     std::vector<std::string> names;   // manifest, as the names are hashed
+    std::string stem;           // the archive file's name without ".psarc" ("gow1"): its mods folder (below)
+    FILE* loose = nullptr;      // (PC mods) a loose file standing in for a member: its one entry is the file
     u32 cached = ~0u;           // block held in cache
     std::vector<u8> cache, zbuf;
     z_stream zs{};
@@ -247,6 +256,9 @@ s32 mount(dearchiver* d, const char* path, s32 owner_fd) {
 
     const char* slash = std::strrchr(path, '/');
     a->dir.assign(path, slash ? size_t(slash - path) : 0);
+    a->stem = slash ? slash + 1 : path;
+    if (const size_t dot = a->stem.rfind('.'); dot != std::string::npos) a->stem.erase(dot);
+    for (char& c : a->stem) c = char(std::tolower(u8(c)));
     a->owner_fd = owner_fd;
     DearchiverImpl& im = *impl_of(d);
     a->id = im.next_id++;
@@ -256,7 +268,8 @@ s32 mount(dearchiver* d, const char* path, s32 owner_fd) {
 
 void unmount(dearchiver* d, size_t index) {
     DearchiverImpl& im = *impl_of(d);
-    lower_close(d->lower, im.archives[index]->fd);
+    if (im.archives[index]->loose) std::fclose(im.archives[index]->loose);
+    else lower_close(d->lower, im.archives[index]->fd);
     im.archives.erase(im.archives.begin() + index);
 }
 
@@ -321,6 +334,23 @@ s32 load_block(dearchiver* d, Archive& a, const Entry& e, u32 i, u8* dst_whole =
 
 void member_read(dearchiver* d, Archive& a, u32 index, MediaRequest* r) {
     const Entry& e = a.entries[index];
+    if (a.loose) {   // (PC mods) a loose file
+        const u64 off = u64(r->offset);
+        const u64 n = off < e.size ? std::min<u64>(e.size - off, u64(r->size)) : 0;
+        r->transferred = 0;
+#ifdef _WIN32
+        const bool at = _fseeki64(a.loose, s64(off), SEEK_SET) == 0;
+#else
+        const bool at = fseeko(a.loose, off_t(off), SEEK_SET) == 0;
+#endif
+        if (!at || std::fread(r->buf, 1, size_t(n), a.loose) != size_t(n)) {
+            r->err = kErrMedia;
+            return;
+        }
+        r->transferred = s64(n);
+        r->err = kErrOk;
+        return;
+    }
     u8* out = static_cast<u8*>(r->buf);
     u64 off = u64(r->offset);
     u64 end = std::min<u64>(e.size, off + u64(r->size));
@@ -379,9 +409,73 @@ struct Found {
     bool dir = false;
 };
 
+// ---- PC feature (requests #18 #19, our own code): the mods folder
+// A file in mods/<archive>/ next to the exe (mods/gow1/wad/r_shell.wad_ps3 for "/wad/r_shell.wad_ps3" of
+// gow1.psarc; the same path as the archive's member, any case) is read in its place: fan translations and texture
+// packs ship such files. It is opened once and stays open as an archive of one entry (index 1, as 0 is a
+// manifest); a member the folder does not hold is read from the archive as always.
+
+std::filesystem::path mods_root() {
+    static const std::filesystem::path root = [] {
+#ifdef _WIN32
+        wchar_t buf[MAX_PATH * 2];
+        const DWORD n = GetModuleFileNameW(nullptr, buf, DWORD(std::size(buf)));
+        std::filesystem::path exe = n ? std::filesystem::path(std::wstring(buf, n)) : std::filesystem::current_path() / "x";
+        return exe.parent_path() / "mods";
+#else
+        return gowc::linux_compat::exe_dir() / "mods";
+#endif
+    }();
+    return root;
+}
+
+Found find_loose(dearchiver* d, const char* path) {
+    DearchiverImpl& im = *impl_of(d);
+    std::error_code ec;
+    static const bool any = std::filesystem::is_directory(mods_root(), ec);
+    if (!any) return {};
+    for (auto it = im.archives.rbegin(); it != im.archives.rend(); ++it) {
+        Archive& a = **it;
+        if (a.loose || a.stem.empty()) continue;
+        const size_t n = a.dir.size();
+        if (n && (std::strncmp(path, a.dir.c_str(), n) != 0 || path[n] != '/')) continue;
+        const std::string rel = path + n + 1;   // "wad/r_shell.wad_ps3"
+        if (rel.empty()) continue;
+        std::string key = a.stem + '/' + rel;
+        for (char& c : key) c = char(std::tolower(u8(c)));
+        for (auto& l : im.archives)
+            if (l->loose && l->dir == key) return {l.get(), 1, false};
+#ifdef _WIN32
+        const std::filesystem::path file = mods_root() / a.stem / std::filesystem::path(rel).make_preferred();
+#else
+        const std::filesystem::path file = gowc::linux_compat::resolve_case_insensitive(mods_root() / a.stem, rel);
+#endif
+        if (!std::filesystem::is_regular_file(file, ec)) return {};
+        const u64 size = u64(std::filesystem::file_size(file, ec));
+        if (ec) return {};
+#ifdef _WIN32
+        FILE* f = _wfopen(file.c_str(), L"rb");
+#else
+        FILE* f = std::fopen(file.c_str(), "rb");
+#endif
+        if (!f) return {};
+        debug_print("fios mods: %s read from mods/%s\n", path, key.c_str());
+        auto l = std::make_unique<Archive>();
+        l->loose = f;
+        l->dir = key;   // (never a path's prefix: no leading '/')
+        l->entries.resize(2);
+        l->entries[1].size = size;
+        l->id = im.next_id++;
+        im.archives.insert(im.archives.begin(), std::move(l));   // before the archives: not searched for members
+        return {im.archives.front().get(), 1, false};
+    }
+    return {};
+}
+
 // Looks a canonical path up in the mounted archives, newest first: a member file, else a directory
-// that holds members.
+// that holds members. (PC) The mods folder first.
 Found find(dearchiver* d, const char* path) {
+    if (Found l = find_loose(d, path); l.archive) return l;
     auto& list = impl_of(d)->archives;
     for (auto it = list.rbegin(); it != list.rend(); ++it) {
         Archive& a = **it;

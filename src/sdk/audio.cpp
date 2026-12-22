@@ -36,6 +36,7 @@
 #include "gowc/arena.h"
 #include "sdk/ps3_api.h"
 #include "platform/harness/harness.h"
+#include "platform/pc_sound.h"
 #include "platform/settings.h"
 #include "platform/window.h"
 
@@ -270,6 +271,7 @@ void mix_block(f32* mix) {
         last_v = v;
         mix[i] = v != v ? 0.0f : v;   // (a NaN would mute the device)
     }
+    platform::pc_sound::mix(mix, kFrames);   // PC feature: the port's own sounds (the trophy chime), before the limiter
     g_limiter.run(mix, kFrames);
     // PC setting (Options > Background Audio Off): silent while the window is in the background (faded
     // over one block, 5 ms, not cut: a cut mid-wave is a click)

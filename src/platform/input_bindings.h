@@ -27,6 +27,10 @@ enum PadInput : uint8_t {
     kPadInputCount
 };
 
+// (PC feature, requests #8 #76) the mouse wheel's notches as keys: two codes Windows leaves unassigned
+// (window::wheel_pulse). The mouse buttons are their Windows keys, VK_LBUTTON .. VK_XBUTTON2 (Mouse1 .. Mouse5).
+constexpr uint16_t kVkWheelUp = 0x0e, kVkWheelDown = 0x0f;
+
 struct Binding {
     uint16_t key[2];   // Windows virtual-key codes (0: none)
     uint8_t pad;       // PadInput

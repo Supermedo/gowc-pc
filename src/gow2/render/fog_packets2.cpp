@@ -181,15 +181,20 @@ void fog_params_faded2(const FogParams* src, FogParams* out, f32 f) {
 }
 
 // @gow2 0042c958  out = a + t (b - a) for the three colours and the split floats; layered (+0x80) is set when either is
-// (as 0 / 1). When only one is layered the floats are taken from the layered one as they are.
+// (as 0 / 1). When only one is layered the floats are taken from the layered one as they are, and the other one's
+// first colour stands for all three of its bands (0x42c9c8 / 0x42ca64 read it at +0x10 for every band: a fog that is
+// not layered has one colour; its other two are unused, often 0, and lerping toward those made the haze drop out
+// the moment a layered fog's key came in)
 void fog_params_lerp_colors2(const FogParams* a, const FogParams* b, FogParams* out, f32 t) {
     const u32 la = s32(a->layered) != 0 ? 1 : 0;
     const u32 lb = s32(b->layered) != 0 ? 1 : 0;
     out->layered = la == lb ? s32(lb) : 1;
     for (int i = 0; i < 3; ++i) {
+        const int ia = la == lb || la != 0 ? i : 0;
+        const int ib = la == lb || lb != 0 ? i : 0;
         for (int j = 0; j < 4; ++j) {
-            const f32 x = a->color[i][j];
-            out->color[i][j] = fmadd(t, f32(b->color[i][j]) - x, x);
+            const f32 x = a->color[ia][j];
+            out->color[i][j] = fmadd(t, f32(b->color[ib][j]) - x, x);
         }
         if (la == lb) {
             const f32 x = a->split[i];

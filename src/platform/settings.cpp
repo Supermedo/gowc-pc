@@ -49,6 +49,18 @@ constexpr Def kDefs[kKeyCount] = {
     {"CustomFlags", 0, 0, 0xff},
     {"VibrationStrength", 3, 0, 3},   // (PC feature) Max: the games' hits are short pulses, only felt on today's pads at Max
     {"DLSSModel", 0, 0, 3},           // (PC test feature) Auto: the DLSS DLL's own preset
+    {"FPSCounterSize", 2, 0, 2},      // (issue #79) Large: the size it has always had
+    {"HideCursor", 1, 0, 1},          // (issue #106)
+    {"HUDOpacity", 100, 0, 100},      // (issue #111)
+    {"TrophySound", 1, 0, 1},         // (issue #97)
+    {"AutoQTE", 0, 0, 1},             // (request #11)
+    {"CheatHealth", 0, 0, 1},         // (request #13)
+    {"CheatMagic", 0, 0, 1},
+    {"CheatRage", 0, 0, 1},
+    {"OrbMultiplier", 0, 0, 3},
+    {"WideScreen", 0, 0, 1},          // (requests #31, #48, #116)
+    {"TextureDump", 0, 0, 1},         // (request #19)
+    {"Costume", 0, 0, 7},             // (request #87; GOW1 has 5)
 };
 
 // values written by name
@@ -57,7 +69,9 @@ const char* const kUpscaleModeNames[] = {"Native", "Quality", "Balanced", "Perfo
 const char* const kControlPresetNames[] = {"Classic", "ClassicPlus", "Modern", "Southpaw", "Custom"};
 const char* const kVibrationStrengthNames[] = {"Light", "Original", "Strong", "Max"};
 const char* const kDlssModelNames[] = {"Auto", "K", "M", "L"};
+const char* const kFpsCounterSizeNames[] = {"Small", "Medium", "Large"};
 int value_count(Key k, const char* const** names) {
+    if (k == kFpsCounterSize) { *names = kFpsCounterSizeNames; return 3; }
     if (k == kUpscaler) { *names = kUpscalerNames; return 3; }
     if (k == kUpscaleMode) { *names = kUpscaleModeNames; return 5; }
     if (k == kControlPreset) { *names = kControlPresetNames; return 5; }

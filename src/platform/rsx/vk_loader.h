@@ -156,6 +156,7 @@ enum VkFormat : uint32_t {
     VK_FORMAT_BC1_RGBA_UNORM_BLOCK = 133,
     VK_FORMAT_BC2_UNORM_BLOCK = 135,
     VK_FORMAT_BC3_UNORM_BLOCK = 137,
+    VK_FORMAT_BC7_UNORM_BLOCK = 145,
 };
 
 enum VkColorSpaceKHR : uint32_t {

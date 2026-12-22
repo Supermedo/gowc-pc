@@ -8,6 +8,7 @@
 #include <initializer_list>
 
 #include "gowc/arena.h"
+#include "platform/pc_assist.h"
 #include "sdk/cxxrt.h"
 #include "gow1/engine/touch_slots.h"
 #include "gow1/core/behavior_types.h"
@@ -1303,6 +1304,20 @@ void player_rage_add(PlayerCtl* p, f32 v) {
     st<be<f32>>(0x3f4) = m;
 }
 
+// PC feature (request #13, platform/pc_assist.h): the cheats' meters kept full each frame of the hero, before its
+// HUD is drawn: health (the creature's +0x164 to its +0x168), magic (+0x3f0 to its level's top, +0x14 + 4 * +0x40b)
+// and rage (+0x3f4: filled through player_rage_add, so the game's own checks hold, and kept full while it is on)
+void pc_cheats_frame(PlayerCtl* p) {
+    namespace pa = platform::pc_assist;
+    if (pa::cheat(pa::kCheatHealth))
+        if (rope::Creature* c = p->creature.get()) engine::actor_set_164(reinterpret_cast<engine::Actor*>(c), f32(c->_168));
+    if (pa::cheat(pa::kCheatMagic)) st<be<f32>>(0x3f0) = f32(st<be<f32>>(0x14 + u32(st<u8>(0x40b)) * 4));
+    if (pa::cheat(pa::kCheatRage)) {
+        if (u32(p->_0c) & 2) st<be<f32>>(0x3f4) = 100.0f;
+        else player_rage_add(p, 100.0f);
+    }
+}
+
 // rage_counters_clear (0x399ac) moved to src/engine/game/level_helpers.cpp (GOW2 shares it)
 void rage_counters_clear();
 
@@ -1856,6 +1871,7 @@ void player_frame(PlayerCtl* p, u32 arg) {
     player_hit_counter(p);
     player_berserk_blade(p);
     player_low_health(p);
+    pc_cheats_frame(p);   // PC feature (request #13)
     player_hud(p);
     player_rage_frame(p);
     player_context_prompt(p);

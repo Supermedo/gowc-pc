@@ -21,6 +21,7 @@ static inline short GetAsyncKeyState(int vk) {
 
 #include "platform/harness/harness.h"
 #include "platform/settings.h"
+#include "platform/window.h"
 
 namespace gowc::platform::bindings {
 namespace {
@@ -129,7 +130,8 @@ const char* key_name(uint16_t vk) {
         {VK_NEXT, "PgDn"}, {VK_OEM_1, ";"}, {VK_OEM_2, "/"}, {VK_OEM_3, "`"}, {VK_OEM_4, "["}, {VK_OEM_5, "\\"},
         {VK_OEM_6, "]"}, {VK_OEM_7, "'"}, {VK_OEM_COMMA, ","}, {VK_OEM_PERIOD, "."}, {VK_OEM_MINUS, "-"},
         {VK_OEM_PLUS, "="}, {VK_LBUTTON, "Mouse1"}, {VK_RBUTTON, "Mouse2"}, {VK_MBUTTON, "Mouse3"},
-        {VK_XBUTTON1, "Mouse4"}, {VK_XBUTTON2, "Mouse5"}, {VK_NUMPAD0, "Num0"}, {VK_NUMPAD1, "Num1"},
+        {VK_XBUTTON1, "Mouse4"}, {VK_XBUTTON2, "Mouse5"}, {kVkWheelUp, "WheelUp"}, {kVkWheelDown, "WheelDn"},
+        {VK_NUMPAD0, "Num0"}, {VK_NUMPAD1, "Num1"},
         {VK_NUMPAD2, "Num2"}, {VK_NUMPAD3, "Num3"}, {VK_NUMPAD4, "Num4"}, {VK_NUMPAD5, "Num5"},
         {VK_NUMPAD6, "Num6"}, {VK_NUMPAD7, "Num7"}, {VK_NUMPAD8, "Num8"}, {VK_NUMPAD9, "Num9"},
         {VK_ADD, "Num+"}, {VK_SUBTRACT, "Num-"}, {VK_MULTIPLY, "Num*"}, {VK_DIVIDE, "Num/"}, {VK_DECIMAL, "Num."},
@@ -200,6 +202,7 @@ float pad_value(const RawPad& p, uint8_t input) {
 namespace {
 std::atomic<bool> g_seen_up[256];
 bool async_down(uint16_t vk) {
+    if (vk == kVkWheelUp || vk == kVkWheelDown) return window::wheel_pulse(vk == kVkWheelUp ? 1 : -1);
     const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
     if (vk >= 256) return down;
     if (!down) {

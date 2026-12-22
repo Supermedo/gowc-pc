@@ -37,6 +37,7 @@ namespace gowc::snd { void sound_groups_fade2(s32 in, u32 mask); }   // 0x2a7b90
 #include "sdk/libc.h"
 #include "sdk/ps3_api.h"
 #include "engine/platform/movie.h"
+#include "platform/pc_wide.h"
 
 extern "C" {
 extern gowc::u8 g_006cfe0c[0x194];   // the sound settings (level_sets.cpp): +0x34 the class 24 manager
@@ -351,6 +352,9 @@ void movie_draw_pictures() {
         if (m.narrow) {
             for (int i = 0; i < 8; i += 2) quad[i] = f32(quad[i]) * 0.75f;
         }
+        // PC feature (wide screens, platform/pc_wide.h): the picture is stretched sideways; the movie keeps its shape
+        if (const f32 k = platform::wide::factor(); k != 1.0f)
+            for (int i = 0; i < 8; i += 2) quad[i] = f32(quad[i]) / k;
         render::draw_quad(&shader, quad, kQuadUv, m.color);
         if (tex) tex->vt->destroy(tex);   // 0x21f620
         render::draw_context_end_frame(render::g_draw_context.get());

@@ -75,7 +75,7 @@ Controllers just work. Keyboard defaults:
 | D-pad | Arrow keys |
 | Start / Select | Enter / Backspace |
 
-Press **F1** in game (or Triangle in the launcher) to remap anything. The button icons follow whatever you used
+Press **F1** in game (or Triangle in the launcher) to remap anything; mouse buttons and the wheel can be bound too. The button icons follow whatever you used
 last, Xbox, PlayStation or keyboard, or you can pin one in the same screen. **Alt+Enter** or **F11** switches
 fullscreen. **F3** shows or hides a frame rate counter.
 
@@ -85,6 +85,17 @@ Most things are in each game's own Options menu (V-Sync, anti-aliasing, unlocked
 the F1 screen (upscaler, sharpness). They're saved to `settings.ini` next to the exes if you'd rather edit by hand. For a render resolution
 between the menu's 720p / 1440p / 4K, put `RenderHeight=1080` (or any height) in `settings.ini`; `RenderHeight=0` goes
 back to the menu's choice.
+
+**Wide screens.** On the F1 screen set **Aspect ratio** to *Fill the screen*: a 21:9 or 32:9 screen shows a wider
+view instead of black bars, while the HUD, menus and movies stay 16:9 in the middle. The picture is drawn at the
+render resolution's width, so for a sharp image pick one at least as wide as your screen (for 3440x1440, 2160p or
+`RenderHeight=1935`).
+
+**Mods and texture packs.** Both games read a `mods` folder next to the exes: a file there takes the place of the
+same file in the game's archive, for example `mods/gow2/wad/r_shell.wad_ps3`. Fan translations and other edited
+game files go there. Texture packs go in `textures/gow1/` or `textures/gow2/` (subfolders are fine) as DDS or PNG
+files whose names end with the texture's 16-digit code. To get the textures and their codes, put `TextureDump=1`
+in `settings.ini`: every texture the game shows is written to `textures/dump/gow1/` or `textures/dump/gow2/`.
 
 The release has NVIDIA DLSS (GeForce RTX cards) and AMD FSR (any card). Pick one on the F1 screen, under
 Upscaler. Building it yourself? See [third_party/README.md](third_party/README.md).

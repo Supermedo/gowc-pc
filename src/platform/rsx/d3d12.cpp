@@ -38,6 +38,7 @@
 #include "platform/rsx/tex.h"
 #include "platform/rsx/upscale.h"   // PC: DLSS / FSR
 #include "platform/pc_overlay.h"
+#include "platform/pc_wide.h"
 #include "platform/settings.h"
 #include "platform/window.h"
 
@@ -1577,6 +1578,9 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         if (tx.res) {
             D3D12_RESOURCE_DESC od = tx.res->GetDesc();
             recreate = od.Format != dt.fmt;   // (the component mapping follows the format code, part of the key)
+            // (PC, texture packs: tex_pack.h) a pack's file has its own size and mips
+            const bool bc = dt.fmt >= DXGI_FORMAT_BC1_TYPELESS && (dt.fmt <= DXGI_FORMAT_BC3_UNORM_SRGB || (dt.fmt >= DXGI_FORMAT_BC7_TYPELESS && dt.fmt <= DXGI_FORMAT_BC7_UNORM_SRGB));
+            if (od.Width != (bc ? (dt.w + 3) & ~3u : dt.w) || od.Height != (bc ? (dt.h + 3) & ~3u : dt.h) || od.MipLevels != dt.mips) recreate = true;
         }
         if (recreate) {
             if (tx.res) wait_gpu_lazy(tx.res);
@@ -1584,7 +1588,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             d.Dimension = t.dim == 3 ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : t.dim == 1 ? D3D12_RESOURCE_DIMENSION_TEXTURE1D : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
             d.Width = dt.w; d.Height = dt.h; d.DepthOrArraySize = UINT16(t.dim == 3 ? dt.d : dt.layers); d.MipLevels = UINT16(dt.mips);
             d.Format = dt.fmt; d.SampleDesc.Count = 1;
-            if (dt.fmt >= DXGI_FORMAT_BC1_TYPELESS && dt.fmt <= DXGI_FORMAT_BC3_UNORM_SRGB) { d.Width = (dt.w + 3) & ~3u; d.Height = (dt.h + 3) & ~3u; }
+            if ((dt.fmt >= DXGI_FORMAT_BC1_TYPELESS && dt.fmt <= DXGI_FORMAT_BC3_UNORM_SRGB) || (dt.fmt >= DXGI_FORMAT_BC7_TYPELESS && dt.fmt <= DXGI_FORMAT_BC7_UNORM_SRGB)) { d.Width = (dt.w + 3) & ~3u; d.Height = (dt.h + 3) & ~3u; }
             D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
             HR(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&tx.res)));
             if (tx.srv == ~0u) tx.srv = srv_cpu.alloc();
@@ -2481,8 +2485,9 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         if (srv != ~0u) {
             // letterbox to the video output's aspect ratio: the PS3 scaled display buffers to the output mode
             // (GOW1 renders 960x1080 for 1080p), so the buffer's own size does not give the shape
+            // (PC feature, wide screens: platform/pc_wide.h, the picture holds a wider view, stretched sideways)
             (void)sw; (void)sh_;
-            float sa = g.display_aspect.load(), wa = float(ww) / float(wh);
+            float sa = g.display_aspect.load() * platform::wide::factor(), wa = float(ww) / float(wh);
             float w = 2, h = 2;
             if (wa > sa) w = 2 * sa / wa; else h = 2 * wa / sa;
             float rect[8] = {-w / 2, h / 2, w, h, present_ex, present_ey, 0, 0};   // uv 0..1 spans the letterboxed rectangle
@@ -3175,7 +3180,7 @@ void D3D12Backend::flip(uint32_t id) {
     if (FAILED(hr)) { gowc::log("[d3d12] Present failed %08lx\n", (unsigned long)hr); die(); }
     mv_bound = false;
     next_frame();
-    ups::next_frame(frame_serial, win_w, win_h, db.width, db.height, g.display_aspect.load(), g.flip_count.load() + 1);   // PC: DLSS / FSR (k6: + the frame's number)
+    ups::next_frame(frame_serial, win_w, win_h, db.width, db.height, g.display_aspect.load() * platform::wide::factor(), g.flip_count.load() + 1);   // PC: DLSS / FSR (k6: + the frame's number)
     frame_start = draw_serial;
     collect_graveyard();
 }

@@ -8,6 +8,7 @@
 #include "gow1/core/trig.h"
 #include "gow1/particle/particle_writer.h"
 #include "gow1/render/gfx.h"
+#include "platform/pc_wide.h"
 
 extern "C" {
 }
@@ -66,7 +67,7 @@ void gs_draw_projection(const u8* cam, u32 use_4_3, Mat4* out) {
     const f32 denom = near_n - z;
     out->m[14] = (near_n * z) / denom;
     out->m[10] = z / denom;
-    out->m[0] = n2 / (s + s);
+    out->m[0] = n2 / (s + s) / platform::wide::factor();   // PC feature (requests #31 #48 #116, platform/pc_wide.h)
     s = s / aspect;
     out->m[5] = n2 / (s + s);
 }
@@ -105,6 +106,7 @@ void view_set_projection(View* v) {
     f32 d = gfx_aspect(g_gfx) * (f32(v->vp_x1) - f32(v->vp_x0));
     ty = ty / d;
     v->tan_y = ty;
+    v->tan_x = f32(v->tan_x) * platform::wide::factor();   // PC feature (wide screens, platform/pc_wide.h): Hor+
 
     f32 n = v->near_plane, f = v->far_plane;
     f32 tx = v->tan_x;

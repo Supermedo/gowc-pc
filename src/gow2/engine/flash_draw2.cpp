@@ -134,6 +134,7 @@ void flash_slot_draw2(u8* entry, s32 list) {
     std::memset(&layer, 0, sizeof(layer));   // the PS3 leaves _00 of an untextured part from the stack
     render::DrawList& dl = opaque_list2();
     const f32 k = 0.00390625f;
+    const f32 hud_a = platform::pc_camera::hud_opacity();
     for (s32 i = 0;; ++i) {
         const u32 tex = w32(parts + u32(i) * 8 + 4);
         f32 r, g, b, a;
@@ -151,6 +152,7 @@ void flash_slot_draw2(u8* entry, s32 list) {
             a = (f32(col >> 24) / 255.0f) * c3;
             b = (f32(col & 0xff) / 255.0f) * c2;
         }
+        a *= hud_a;   // PC feature (issue #111): the HUD's opacity in play
         layer.axis_x[0] = 1.0f;
         layer.axis_y[1] = 1.0f;
         layer._54 = -1;
