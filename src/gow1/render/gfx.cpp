@@ -1105,7 +1105,7 @@ f32 gfx_refresh_rate(const Gfx* g) { return g->refresh_rate; }
 bool gfx_is_low_resolution(const Gfx* g) { return s32(u32(g->layout.width)) <= 0x4ff; }
 
 // @gow1 001f01a4 @gow2 001497e4  the current layout's aspect ratio is below 1.77 (not 16:9)
-bool gfx_is_narrow(const Gfx* g) { return f32(g->layout.aspect) < 1.77f; }
+bool gfx_is_narrow(const Gfx* g) { return gfx_aspect(g) < 1.77f; }
 
 // @gow1 001f0038 @gow2 00149678
 u8 gfx_flag_048(const Gfx* g) { return g->_048; }

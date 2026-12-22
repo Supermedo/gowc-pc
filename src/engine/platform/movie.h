@@ -93,7 +93,7 @@ struct MoviePlayer {
     u8 color_set;                  // 0x768
     u8 _769[7];
     be<f32> color[4];              // 0x770 the frame's colour (white)
-    u8 narrow;                     // 0x780 a bonus movie: the picture at 3/4 width
+    u8 narrow;                     // 0x780 legacy flag; movie presentation now follows the MPEG display aspect
     u8 _781[3];
     be<u32> open_flags;            // 0x784 kFileMovie (| 0x80 for widescreen)
     ps3::CellVdecMpeg2SpecificInfo mpeg2;   // 0x788 640 x 480 at most
@@ -102,7 +102,7 @@ struct MoviePlayer {
     char next_name[0x10];          // 0x730 a movie started when this one ends (nothing in GOW2 sets it)
     be<u32> open_flags;            // 0x740 kFileMovie (| 0x80 for widescreen)
     u8 no_video;                   // 0x744 (never set)
-    u8 narrow;                     // 0x745 "bonuscredits": the picture at 3/4 width
+    u8 narrow;                     // 0x745 legacy flag; movie presentation now follows the MPEG display aspect
     u8 no_sound;                   // 0x746 (never set)
     u8 _747;
     ps3::CellVdecTypeEx type;      // 0x748
@@ -151,4 +151,7 @@ void movie_frame2();   // 0x2bfeec the frame end hook while a movie is on
 namespace gowc::render { struct Texture; }
 namespace gowc::media {
 render::Texture* movie_texture_create(s32 width, s32 height);   // 0x21f8f8 / 0x1812f0
+void movie_fit_quad(be<f32>* corners, u16 width, u16 height, u8 aspect_ratio_information);
+bool movie_cross_skip_hold(u32 held, u32 previous, u32 stale, u64 now, u64& hold_started, u64& prompt_expires);
+void movie_draw_skip_hint(u64 prompt_expires);
 }

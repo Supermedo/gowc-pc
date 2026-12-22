@@ -13,6 +13,7 @@
 #include "gow1/engine/flash_player.h"
 #include "gow1/engine/view_packet.h"
 #include "gow1/mem/heap.h"
+#include "gow1/render/gfx.h"
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
 
@@ -253,7 +254,7 @@ void player_frame_input(FlashPlayer* p) {
         Camera* cam = l != head ? l->camera.get() : nullptr;
         if (u32(v->dirty) != 0 || (cam && (u32(cam->dirty) | u32(cam->attached)) != 0)) render::view_update(v);
         const f32 w = f32(u32(mv->c));
-        const f32 r = (w / f32(h)) / f32(render::g_video.aspect);
+        const f32 r = (w / f32(h)) / render::gfx_aspect(render::g_gfx.get());
         put_row(&p->m1, 0, 0.1f, 0.0f, 0.0f, 0.0f);
         put_row(&p->m1, 1, 0.0f, r * -0.1f, 0.0f, 0.0f);
         put_row(&p->m1, 2, 0.0f, 0.0f, 0.1f, 0.0f);

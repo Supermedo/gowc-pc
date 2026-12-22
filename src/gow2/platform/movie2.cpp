@@ -3,7 +3,7 @@
 // same code as GOW1's: src/engine/platform/movie.cpp, the state's layout in movie.h.
 //
 // What GOW2 does differently from GOW1's movie_start / movie_frame (src/engine/platform/movie.cpp, GOWC_GAME == 1):
-// - the sound is "/_movies/<name>.vpk" at volume 0x2d3; no movie goes without sound; only "bonuscredits" is narrow;
+// - the sound is "/_movies/<name>.vpk" at volume 0x2d3; no movie goes without sound; "bonuscredits" sets a legacy narrow flag;
 //   the decoder is asked for 640 x 448 pictures and the whole picture is drawn (no 448-of-480 crop);
 // - the global object's movie list (hash of the name) says how the subtitles show (+0x704, +0x708, +0x6f4);
 // - the movie's sound groups are not faded back separately when it ends (stop does that at stage 11);
@@ -135,7 +135,7 @@ void movie_clock2() {
 }
 
 // the pictures the clock has reached drawn, each in its own frame (a 640 x 448 texture)
-void movie_draw_pictures2() {
+void movie_draw_pictures2(u64 prompt_expires) {
     MoviePlayer& m = M();
     const u32 wanted = m.wanted;
     bep<const ps3::CellVdecPicItem> item = nullptr;   // (the PS3 keeps the last one on its stack)
@@ -185,14 +185,15 @@ void movie_draw_pictures2() {
         }
         be<f32> quad[8];
         for (int i = 0; i < 8; ++i) quad[i] = f32(kQuadCorners2[i]);
-        if (m.narrow) {
-            for (int i = 0; i < 8; i += 2) quad[i] = f32(quad[i]) * 0.75f;
-        }
+        movie_fit_quad(quad, item ? u16(item->picInfo->horizontal_size) : 0,
+                       item ? u16(item->picInfo->vertical_size) : 0,
+                       item ? u8(item->picInfo->aspect_ratio_information) : 0);
         render::draw_quad2(&shader, quad, kQuadUv2, m.color);
         if (g_mt_on) mt_add(3, mt);
         if (tex) tex->vt->destroy(tex);   // 0x181018
         if (g_mt_on) mt_add(5, mt);
         render::draw_context_end_frame(render::g_draw_context.get());
+        movie_draw_skip_hint(prompt_expires);
         if (g_mt_on) mt_add(3, mt);
         render::draw_context_flip(render::g_draw_context.get());
         if (g_mt_on) mt_add(4, mt);
@@ -211,6 +212,8 @@ void movie_run2() {
     if (!m.no_sound) snd::continue_sound(m.sound);
     m.start_time = ps2clock::timebase();
     s32 skip_wait = 15;   // frames before a button may end it
+    u64 skip_prompt_expires = 0;
+    u64 skip_hold_started = 0;
     // PC: a button held since before the movie began does not end it when it is let go. The PS3 took a while to
     // start a movie, so the press that asked for it (Treasures: "press X to play") was over by then; a PC starts
     // at once, the button is still down, and its release ended the movie as soon as the 15 frames were over
@@ -233,7 +236,7 @@ void movie_run2() {
         }
         const f32 before = m.time;
         movie_clock2();
-        movie_draw_pictures2();
+        movie_draw_pictures2(skip_prompt_expires);
         if (g_mt_on) mt = mt_now();
         // PC harness (no PS3 counterpart): also honour runtime var movie_skip (off by default, no PS3 change when 0).
         if ((m.skippable || bool(gowc::harness::g_var_movie_skip)) && --skip_wait < 0) {
@@ -244,7 +247,7 @@ void movie_run2() {
                 if (released & 0x10) m.skip_requested = 1;
                 return movie_end2();
             }
-            if (released & 0x10) {   // triangle
+            if (skip_wait < 0 && (released & 0x10)) {   // triangle
                 m.skip_requested = 1;
                 return movie_end2();
             }

@@ -16,6 +16,9 @@ void add_icon(int action, float x0, float y0, float x1, float y1, float alpha, b
 // a line of text in the games' look (pc_ui.h text, the pale menu style) starting at (x, y) (0..1, y the middle of the
 // capitals), capitals `cap` high (0..1 of the image height) (the launcher's CONTROLS hint)
 void add_text(const char* s, float x, float y, float cap, float alpha);
+// text with a mapped action icon between its two parts, laid out on the game image
+void add_action_text(const char* before, int action, const char* after, float x, float y, float cap, float alpha,
+                    bool centered = false);
 // the game's frame is complete (its flip was queued): the icons added since the last call are the ones shown
 void frame_done();
 // the number of frame_done calls so far (an icon added once per shown frame)
