@@ -14,6 +14,7 @@
 #include "gow1/render/draw_list.h"
 #include "gow1/render/gfx.h"
 #include "gow1/render/view.h"
+#include "platform/pc_wide.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_007f0790;   // shadow camera switch (0 in the data: not decoded where it is set)
@@ -96,7 +97,7 @@ void gs_draw_projection(const u8* cam, u32, engine::Mat4* out) {
     const f32 z = -far_v * 1.25f;
     const f32 n2 = near_n + near_n;
     const f32 denom = near_n - z;
-    out->m[0] = n2 / (s + s);
+    out->m[0] = n2 / (s + s) / platform::wide::factor();   // PC feature (requests #31 #48 #116, platform/pc_wide.h)
     const f32 sa = s / aspect;
     out->m[10] = z / denom;
     out->m[5] = n2 / (sa + sa);

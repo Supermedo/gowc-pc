@@ -131,6 +131,7 @@ void group_link_set2(u8* l, u8* g);   // 0xe194c (creature2.cpp)
 void player_trail2(u8* p);   // 0x94694 (player_trail2.cpp)
 void rage_frame2(u8* p);   // 0x8bcdc (rage_titans2.cpp)
 void player_hud2(u8* p);   // 0x908cc (player_hud2.cpp)
+void pc_cheats_frame2(u8* p);   // PC feature (request #13; hero_stats2.cpp)
 void hit_volumes_set2(f32 t, void* hv, u8* set, u32 now);   // 0xec2e0 (reactive2.cpp)
 void hit_volumes_set_named2(u8* hv, u32 hash, s32 now);   // 0xec450 (reactive2.cpp)
 
@@ -940,6 +941,7 @@ void player_frame2(PlayerCtl2* pc, s32 how) {
     player_weapon_step2(p);
     player_low_health2(p);
     player_step_1136d8_2(p);
+    pc_cheats_frame2(p);   // PC feature (request #13)
     player_hud2(p);
     rage_frame2(p);
     player_context2(p);

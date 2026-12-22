@@ -26,7 +26,7 @@
 extern "C" {
 extern gowc::be<gowc::u32> g_00576790;   // the "GBL_Global" block
 extern gowc::be<gowc::u32> g_00577968;   // the player
-extern gowc::u8 g_0058cfc8[0x604];        // the earth magic's state: +0 how many SCR_EarthTrigger objects run,
+extern gowc::u8 g_0058cfc8[0x620];        // the earth magic's state: +0 how many SCR_EarthTrigger objects run,
                                           // +4 20 thrown rocks (0x4c each), +0x5f8 the rocks' command object,
                                           // +0x5fc how many rocks were thrown; SCR_EarthRain: +0x5f4 how many
                                           // run, +0x600 set: kept (no rain), +0x604 the charge, +0x608 the time,
@@ -80,7 +80,7 @@ u8* p8(u32 a) { return ptr<u8>(a); }
 // a self-relative link (the word plus its own address; 0: none)
 u8* rel(u8* at_) {
     const u32 v = w(at_, 0);
-    return v ? at_ + v : nullptr;
+    return v ? ptr<u8>(addr_of(at_) + v) : nullptr;   // (32-bit wrap: offsets may be negative)
 }
 // a packed table link: the top 20 bits (signed) an offset from the word itself
 u8* rel12(u8* at_) {

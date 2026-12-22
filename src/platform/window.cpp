@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cwchar>
 #include <mutex>
@@ -31,6 +32,24 @@ LONG_PTR g_saved_style = 0;
 std::atomic<MessageHook> g_hooks[8];
 std::atomic<void (*)()> g_close{nullptr};
 bool g_offscreen = false;   // PC harness: set once by window_thread before the window exists (see offscreen())
+
+// (issue #106) the mouse pointer over the picture is hidden once the mouse has been still for kCursorIdleMs
+// (settings HideCursor); any move shows it again. Window thread only.
+constexpr UINT_PTR kCursorTimer = 0x676f;
+constexpr ULONGLONG kCursorIdleMs = 2000;
+ULONGLONG g_cursor_moved = 0;   // GetTickCount64 of the last real move over the picture
+LPARAM g_cursor_at = -1;        // its client position (WM_MOUSEMOVE's lparam)
+bool g_cursor_hidden = false;
+bool cursor_idle() { return settings::get(settings::kHideCursor) && GetTickCount64() - g_cursor_moved >= kCursorIdleMs; }
+// the pointer is over the picture (the client area, not covered by another window)
+bool cursor_over(HWND h) {
+    POINT pt{};
+    if (!GetCursorPos(&pt) || WindowFromPoint(pt) != h) return false;
+    RECT rc{};
+    GetClientRect(h, &rc);
+    ScreenToClient(h, &pt);
+    return PtInRect(&rc, pt) != 0;
+}
 
 // PC harness (no PS3 counterpart): where an off-screen window goes, just right of every monitor, so no part of it
 // is ever on a screen. Asked again on every move, in case monitors came or went.
@@ -170,6 +189,36 @@ LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         break;
+    case WM_MOUSEMOVE:   // (issue #106) a real move (Windows also sends one when windows change under a still pointer)
+        if (l != g_cursor_at) {
+            g_cursor_at = l;
+            g_cursor_moved = GetTickCount64();
+            if (g_cursor_hidden) {
+                g_cursor_hidden = false;
+                SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW)));
+            }
+        }
+        break;
+    case WM_MOUSEWHEEL:   // (requests #8 #76) a notch: a press of WheelUp / WheelDn
+        if (const short d = GET_WHEEL_DELTA_WPARAM(w)) note_wheel(d > 0 ? 1 : -1);
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT && cursor_idle()) {
+            SetCursor(nullptr);
+            g_cursor_hidden = true;
+            return TRUE;
+        }
+        g_cursor_hidden = false;
+        break;
+    case WM_TIMER:
+        if (w == kCursorTimer) {
+            if (!g_cursor_hidden && cursor_idle() && cursor_over(h)) {
+                SetCursor(nullptr);
+                g_cursor_hidden = true;
+            }
+            return 0;
+        }
+        break;
     case WM_SETFOCUS:
         g_focus = true;
         break;
@@ -247,6 +296,8 @@ void window_thread(uint32_t width, uint32_t height) {
     if (no_activate || g_offscreen) ShowWindow(h, SW_SHOWNOACTIVATE);
     if (settings::get(settings::kFullscreen)) apply_fullscreen(h, true);   // the PC setting (settings.ini)
     g_focus = GetForegroundWindow() == h;
+    g_cursor_moved = GetTickCount64();
+    SetTimer(h, kCursorTimer, 250, nullptr);   // (issue #106)
     g_hwnd = h;
     gowc::log("[window] created %ux%u%s\n", width, height, g_offscreen ? " off-screen (GOWC_OFFSCREEN)" : "");
     MSG msg;
@@ -483,6 +534,8 @@ void window_thread(uint32_t width, uint32_t height) {
 
     sdl3::SDL_Gamepad* gp = nullptr;
     bool prev_f11 = false, prev_alt_enter = false;
+    auto cursor_moved = std::chrono::steady_clock::now();   // (issue #106)
+    bool cursor_hidden = false;
     for (;;) {
         sdl3::SDL_Event ev{};
         while (s.PollEvent(&ev)) {
@@ -514,11 +567,36 @@ void window_thread(uint32_t width, uint32_t height) {
                 g_focus = false;
             } else if (ev.type == sdl3::kEventGamepadRemoved) {
                 if (gp) { s.CloseGamepad(gp); gp = nullptr; }
+            } else if (ev.type == sdl3::kEventMouseWheel) {   // (requests #8 #76) SDL_MouseWheelEvent y, direction
+                float y = 0.0f;
+                uint32_t flipped = 0;
+                std::memcpy(&y, ev.padding + 28, sizeof y);
+                std::memcpy(&flipped, ev.padding + 32, sizeof flipped);
+                if (flipped == 1) y = -y;
+                if (y != 0.0f) note_wheel(y > 0.0f ? 1 : -1);
+            } else if (ev.type == sdl3::kEventMouseMotion) {   // (issue #106)
+                cursor_moved = std::chrono::steady_clock::now();
+                if (cursor_hidden && s.ShowCursor) s.ShowCursor(), cursor_hidden = false;
             }
         }
         int num_keys = 0;
         const bool* ks = s.GetKeyboardState(&num_keys);
         sdl3::update_key_state_from_sdl(ks, num_keys);
+        if (s.GetMouseState) {   // (requests #8 #76) the mouse buttons as their Windows keys (Mouse1..Mouse5)
+            const uint32_t m = s.GetMouseState(nullptr, nullptr);
+            sdl3::key_state()[0x01] = (m & 0x01) != 0;   // left
+            sdl3::key_state()[0x02] = (m & 0x04) != 0;   // right
+            sdl3::key_state()[0x04] = (m & 0x02) != 0;   // middle
+            sdl3::key_state()[0x05] = (m & 0x08) != 0;   // X1
+            sdl3::key_state()[0x06] = (m & 0x10) != 0;   // X2
+        }
+        // (issue #106) the pointer hidden over the window once the mouse has been still 2 s (settings HideCursor)
+        if (s.HideCursor && s.ShowCursor) {
+            const bool idle = settings::get(settings::kHideCursor) && g_focus.load() &&
+                              std::chrono::steady_clock::now() - cursor_moved >= std::chrono::seconds(2);
+            if (idle && !cursor_hidden) s.HideCursor(), cursor_hidden = true;
+            else if (!idle && cursor_hidden) s.ShowCursor(), cursor_hidden = false;
+        }
         // Fullscreen toggle on F11 or Alt+Enter
         const bool f11 = sdl3::key_state()[VK_F11];
         const bool alt_enter = sdl3::key_state()[VK_MENU] && sdl3::key_state()[VK_RETURN];
@@ -671,5 +749,35 @@ void set_gamepad_rumble(uint16_t left, uint16_t right) {
     g_rumble_dirty.store(true);
 }
 #endif
+
+// (PC feature, requests #8 #76) the wheel's presses (window.h): per direction the first press's start and how many
+namespace {
+std::atomic<int64_t> g_wheel_t0[2];
+std::atomic<int> g_wheel_n[2];
+constexpr int64_t kWheelEvery = 130, kWheelHeld = 80;
+int64_t wheel_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+}  // namespace
+
+void note_wheel(int dir) {
+    const int i = dir > 0 ? 0 : 1;
+    const int64_t now = wheel_ms(), t0 = g_wheel_t0[i].load();
+    const int n = g_wheel_n[i].load();
+    if (n == 0 || now >= t0 + n * kWheelEvery) {   // (the last queued press is over: a new run)
+        g_wheel_t0[i] = now;
+        g_wheel_n[i] = 1;
+    } else if (n < 8) {
+        g_wheel_n[i] = n + 1;
+    }
+}
+
+bool wheel_pulse(int dir) {
+    const int i = dir > 0 ? 0 : 1;
+    const int n = g_wheel_n[i].load();
+    if (n == 0) return false;
+    const int64_t e = wheel_ms() - g_wheel_t0[i].load();
+    return e >= 0 && e / kWheelEvery < n && e % kWheelEvery < kWheelHeld;
+}
 
 }  // namespace gowc::platform::window

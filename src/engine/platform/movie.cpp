@@ -40,6 +40,7 @@ namespace gowc::snd { void sound_groups_fade2(s32 in, u32 mask); }   // 0x2a7b90
 #include "sdk/libc.h"
 #include "sdk/ps3_api.h"
 #include "engine/platform/movie.h"
+#include "platform/pc_wide.h"
 
 extern "C" {
 extern gowc::u8 g_006cfe0c[0x194];   // the sound settings (level_sets.cpp): +0x34 the class 24 manager

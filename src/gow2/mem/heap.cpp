@@ -5,6 +5,7 @@
 // bare size; heaps are framed by marker words 0x80000001. No handle tables: the free block list starts right
 // after the heap's 0x30-byte header. Pools keep their free list at +4 and can count the elements of their
 // extra chunks (pool_alloc_counted), so empty chunks can be given back (pool_trim).
+#include <cstdio>
 #include <cstring>
 
 #include "engine/mem/heap.h"
@@ -139,6 +140,13 @@ void* heap_alloc(Heap* h, u32 size, u32 align) {
             reinterpret_cast<W*>(r)[-1] = hdr;
         }
         return w + pad_words + 1;
+    }
+    // (PC log) the first failures, so a crash report names the heap that ran out (issue #89)
+    static int reported = 0;
+    if (reported < 16) {
+        ++reported;
+        std::fprintf(stderr, "[heap] '%s' out of memory: %u bytes asked, %u free, %u in one piece\n", h->name, size,
+                     heap_free_bytes(h, nullptr), heap_largest_free(h, 4));
     }
     return nullptr;
 }
@@ -323,6 +331,17 @@ void* pool_alloc(Pool* p) {
     if (!e) {
         u32 grow = p->grow;
         if (!grow) return nullptr;
+        // (PC guard) a pool whose header is not a pool's any more (its memory written over) gets nothing, where the
+        // PS3 grows it from whatever its heap word says: a null heap here crashed GOW2 when an arrow hit
+        if ((u32(p->magic) & ~1u) != kPoolMagic || !p->heap) {
+            static int reported = 0;
+            if (reported < 8) {
+                ++reported;
+                std::fprintf(stderr, "[heap] pool %08x is broken (magic %08x, heap %08x, grow %u): nothing allocated\n", A(p),
+                             u32(p->magic), A(p->heap.get()), u32(p->grow));
+            }
+            return nullptr;
+        }
         u32 elem = p->elem_size;
         W* c = static_cast<W*>(heap_alloc(p->heap, p->align + grow * elem, 8));
         if (!c) return nullptr;

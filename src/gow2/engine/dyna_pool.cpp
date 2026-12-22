@@ -3,6 +3,8 @@
 // (key: the heap, value: the pool). GOW2's frame registries take their 8-byte entries from the
 // "stdDynaStringNode" descriptor (0x821e90) instead of the heap (GOW1 mem::alloc(8)).
 #include "gow2/engine/dyna_desc.h"
+#include <cstdio>
+#include <cstdlib>
 #include "gow1/mem/heap.h"
 
 extern "C" {
@@ -14,19 +16,49 @@ namespace gowc::engine {
 
 namespace {
 u8* string_node_desc() { return g_00821e80 + 0x10; }
+
+// (PC guard) a pool node whose value is not a live pool made for that heap (pool_create writes the heap and the
+// magic; pool_destroy writes the dead magic). The PS3 uses whatever the node gives: a record written over (a
+// heap reused while its pool was still listed, or the record's memory written by something else) crashed GOW2
+// in pool_alloc on an arrow hit (Typhon's lair, v0.1.11).
+bool pool_ok(u32 pool, u32 heap) {
+    if (!pool || (pool & 3)) return false;
+    const mem::Pool* p = ptr<mem::Pool>(pool);
+    return (u32(p->magic) & ~1u) == mem::kPoolMagic && addr_of(p->heap.get()) == heap;
+}
+void pool_report(const char* what, u8* desc, u32 heap, u32 pool) {
+    static int reported = 0;
+    if (reported >= 16) return;
+    ++reported;
+    const mem::Heap* h = ptr<mem::Heap>(heap);
+    std::fprintf(stderr, "[dyna] %s: descriptor %08x (hash %08x) heap %08x '%.16s' pool %08x (magic %08x, heap %08x)\n",
+                 what, addr_of(desc), u32(gow2::word(desc, 0)), heap, heap ? h->name : "",
+                 pool, pool ? u32(ptr<mem::Pool>(pool)->magic) : 0u, pool ? addr_of(ptr<mem::Pool>(pool)->heap.get()) : 0u);
+}
 }  // namespace
 
 // @gow2 002abbb8  the descriptor's pool for the heap (null: none yet)
 mem::Pool* dyna_pool_find(u8* desc, mem::Heap* heap) {
     RbNode* n = rb_find(reinterpret_cast<bep<RbNode>*>(desc + 0xc), addr_of(heap));
     if (!n || n == rb_nil()) return nullptr;
-    return ptr<mem::Pool>(u32(n->value) & 0x7fffffff);
+    const u32 pool = u32(n->value) & 0x7fffffff;
+    if (!pool_ok(pool, addr_of(heap))) {   // (PC guard) no pool rather than a broken one
+        pool_report("broken pool found", desc, addr_of(heap), pool);
+        return nullptr;
+    }
+    return ptr<mem::Pool>(pool);
 }
 
 // @gow2 002aaf98  a pool of `count` elements made for the heap (growing by `grow`), unless it has one
 void dyna_desc_add_pool(u8* desc, mem::Heap* heap, u32 count, u16 grow) {
     auto* root = reinterpret_cast<bep<RbNode>*>(desc + 0xc);
-    if (rb_find(root, addr_of(heap))) return;
+    if (RbNode* n = rb_find(root, addr_of(heap))) {
+        const u32 pool = u32(n->value) & 0x7fffffff;
+        if (pool_ok(pool, addr_of(heap))) return;
+        // (PC guard) the heap's node is left from a pool that is gone: forgotten, and a new pool made
+        pool_report("broken pool replaced", desc, addr_of(heap), pool);
+        rb_erase(root, n);
+    }
     mem::Pool* p = mem::pool_create(heap, gow2::word(desc, 4), count, grow, gow2::word(desc, 8));
     rb_node_create(root, addr_of(p), addr_of(heap));
 }
@@ -122,6 +154,16 @@ void dyna_walk_pool_drop(RbNode* n, u32 heap) { dyna_walk(n, heap, dyna_pool_dro
 // @gow2 002abb9c  every descriptor's pool for the heap destroyed (a level's heap going away)
 void dyna_pools_drop(u32 heap) {
     if (RbNode* root = reinterpret_cast<bep<RbNode>*>(g_00821ea4 + 0x104)->get()) dyna_walk_pool_drop(root, heap);
+    // (PC test aid GOWC_HEAPLOG) every descriptor checked: none may still list a pool for the heap
+    static const bool check = std::getenv("GOWC_HEAPLOG") != nullptr;
+    if (check) {
+        if (RbNode* root = reinterpret_cast<bep<RbNode>*>(g_00821ea4 + 0x104)->get())
+            dyna_walk(root, heap, [](u8* desc, u32 h) {
+                if (RbNode* n = rb_find(reinterpret_cast<bep<RbNode>*>(desc + 0xc), h))
+                    pool_report("pool left after its heap's drop", desc, h, u32(n->value) & 0x7fffffff);
+            });
+        std::fprintf(stderr, "[heap] level heap %08x '%.16s' dropped\n", heap, ptr<mem::Heap>(heap)->name);
+    }
 }
 
 }  // namespace gowc::engine

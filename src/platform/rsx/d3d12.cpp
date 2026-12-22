@@ -38,6 +38,7 @@
 #include "platform/rsx/tex.h"
 #include "platform/rsx/upscale.h"   // PC: DLSS / FSR
 #include "platform/pc_overlay.h"
+#include "platform/pc_wide.h"
 #include "platform/settings.h"
 #include "platform/window.h"
 
@@ -633,11 +634,12 @@ private:
     void make_blit() {
         static const char* src = R"(
 Texture2D t0 : register(t0); SamplerState s0 : register(s0);
-cbuffer C : register(b0) { float4 rect; };   // dest x, y, w, h in NDC
+// edge.xy: the present's smallest uv, the centre of the first column and row the game's last pass drew (0: none; see flip)
+cbuffer C : register(b0) { float4 rect; float4 edge; };   // rect: dest x, y, w, h in NDC
 struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) { V v; float2 u = float2((id << 1) & 2, id & 2); v.uv = u;
     v.p = float4(rect.x + u.x * rect.z, rect.y - u.y * rect.w, 0, 1); return v; }
-float4 ps(V v) : SV_Target { return float4(t0.Sample(s0, v.uv).rgb, 1); }
+float4 ps(V v) : SV_Target { return float4(t0.Sample(s0, max(v.uv, edge.xy)).rgb, 1); }
 float4 ps_ov(V v) : SV_Target { return t0.Sample(s0, v.uv); }   // PC overlay (premultiplied alpha)
 // PC anti-aliasing: an FXAA pass over the display buffer as it is scaled to the window. The edges are found in
 // the buffer's own pixels: where the luma's contrast around a pixel is high, it is blended along the edge.
@@ -646,7 +648,7 @@ float3 at(float2 uv) { return t0.SampleLevel(s0, uv, 0).rgb; }
 float4 ps_fxaa(V v) : SV_Target {
     float2 size; t0.GetDimensions(size.x, size.y);
     const float2 px = 1.0 / size;
-    const float2 uv = v.uv;
+    const float2 uv = max(v.uv, edge.xy);
     const float3 m = at(uv);
     const float lm = luma(m);
     const float lnw = luma(at(uv + float2(-0.5, -0.5) * px)), lne = luma(at(uv + float2(0.5, -0.5) * px));
@@ -671,7 +673,7 @@ float4 ps_fxaa(V v) : SV_Target {
         HR(D3DCompile(src, strlen(src), "blit", nullptr, nullptr, "ps_ov", "ps_5_0", 0, 0, &ovb, &err));
         D3D12_DESCRIPTOR_RANGE r{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0};
         D3D12_ROOT_PARAMETER p[2]{};
-        p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; p[0].Constants = {0, 0, 4};
+        p[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS; p[0].Constants = {0, 0, 8};
         p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE; p[1].DescriptorTable = {1, &r};
         D3D12_STATIC_SAMPLER_DESC ss{};
         ss.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
@@ -1170,8 +1172,8 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         cl->SetPipelineState(blit_pso.Get());
         const float fx = float(from.w) / from.content / (float(to.w) / to.scale);
         const float fy = float(from.h) / from.content / (float(to.h) / to.scale);
-        float rect[4] = {-1, 1, 2 * fx, 2 * fy};
-        cl->SetGraphicsRoot32BitConstants(0, 4, rect, 0);
+        float rect[8] = {-1, 1, 2 * fx, 2 * fy, 0, 0, 0, 0};
+        cl->SetGraphicsRoot32BitConstants(0, 8, rect, 0);
         cl->SetGraphicsRootDescriptorTable(1, srv_gpu_gpu(t));
         D3D12_VIEWPORT vp{0, 0, float(to.w), float(to.h), 0, 1};
         D3D12_RECT sc{0, 0, LONG(to.w), LONG(to.h)};
@@ -1577,6 +1579,9 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         if (tx.res) {
             D3D12_RESOURCE_DESC od = tx.res->GetDesc();
             recreate = od.Format != dt.fmt;   // (the component mapping follows the format code, part of the key)
+            // (PC, texture packs: tex_pack.h) a pack's file has its own size and mips
+            const bool bc = dt.fmt >= DXGI_FORMAT_BC1_TYPELESS && (dt.fmt <= DXGI_FORMAT_BC3_UNORM_SRGB || (dt.fmt >= DXGI_FORMAT_BC7_TYPELESS && dt.fmt <= DXGI_FORMAT_BC7_UNORM_SRGB));
+            if (od.Width != (bc ? (dt.w + 3) & ~3u : dt.w) || od.Height != (bc ? (dt.h + 3) & ~3u : dt.h) || od.MipLevels != dt.mips) recreate = true;
         }
         if (recreate) {
             if (tx.res) wait_gpu_lazy(tx.res);
@@ -1584,7 +1589,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             d.Dimension = t.dim == 3 ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : t.dim == 1 ? D3D12_RESOURCE_DIMENSION_TEXTURE1D : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
             d.Width = dt.w; d.Height = dt.h; d.DepthOrArraySize = UINT16(t.dim == 3 ? dt.d : dt.layers); d.MipLevels = UINT16(dt.mips);
             d.Format = dt.fmt; d.SampleDesc.Count = 1;
-            if (dt.fmt >= DXGI_FORMAT_BC1_TYPELESS && dt.fmt <= DXGI_FORMAT_BC3_UNORM_SRGB) { d.Width = (dt.w + 3) & ~3u; d.Height = (dt.h + 3) & ~3u; }
+            if ((dt.fmt >= DXGI_FORMAT_BC1_TYPELESS && dt.fmt <= DXGI_FORMAT_BC3_UNORM_SRGB) || (dt.fmt >= DXGI_FORMAT_BC7_TYPELESS && dt.fmt <= DXGI_FORMAT_BC7_UNORM_SRGB)) { d.Width = (dt.w + 3) & ~3u; d.Height = (dt.h + 3) & ~3u; }
             D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
             HR(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&tx.res)));
             if (tx.srv == ~0u) tx.srv = srv_cpu.alloc();
@@ -2492,7 +2497,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             rec_valid = false; cl->SetGraphicsRootSignature(blit_root.Get());
             const bool fxaa = platform::settings::get(platform::settings::kAntiAliasing) != 0 && !ups::active();   // PC (not with DLSS / FSR)
             cl->SetPipelineState(fxaa ? fxaa_pso.Get() : blit_pso.Get());
-            cl->SetGraphicsRoot32BitConstants(0, 4, rect, 0);
+            cl->SetGraphicsRoot32BitConstants(0, 8, rect, 0);
             cl->SetGraphicsRootDescriptorTable(1, srv_gpu_gpu(t));
             D3D12_VIEWPORT vp{0, 0, float(ww), float(wh), 0, 1};
             // PC (issue #53): the scissor is always the letterboxed rectangle. The blit is one triangle twice the
@@ -2506,6 +2511,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         }
     }
     float present_ux = 1, present_uy = 1;
+    float present_ex = 0, present_ey = 0;   // (issue #104) the present's smallest uv (see flip)
 
     // sub: the subresource (1: a depth target's stencil plane, one byte a pixel, saved as gray; PC diagnostics)
     bool save_shot_path(ID3D12Resource* bb, const char* path_utf8, UINT sub = 0, uint32_t* out_w = nullptr, uint32_t* out_h = nullptr) {
@@ -2935,12 +2941,12 @@ float4 ps(V v) : SV_Target {
             br.Transition = {ov_tex.Get(), 0, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE};
             cl->ResourceBarrier(1, &br);
         }
-        float rect[4] = {-w / 2, h / 2, w, h};
+        float rect[8] = {-w / 2, h / 2, w, h, 0, 0, 0, 0};
         uint32_t t = srv_table_alloc(1);
         dev->CopyDescriptorsSimple(1, srv_gpu_cpu(t), srv_cpu.at(ov_srv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
         rec_valid = false; cl->SetGraphicsRootSignature(blit_root.Get());
         cl->SetPipelineState(ov_pso.Get());
-        cl->SetGraphicsRoot32BitConstants(0, 4, rect, 0);
+        cl->SetGraphicsRoot32BitConstants(0, 8, rect, 0);
         cl->SetGraphicsRootDescriptorTable(1, srv_gpu_gpu(t));
         D3D12_VIEWPORT vp{0, 0, float(ww), float(wh), 0, 1};
         // (issue #53: the overlay's triangle clipped to its rectangle too, as present_surface)
@@ -3048,6 +3054,17 @@ void D3D12Backend::flip(uint32_t id) {
     if (from_gpu && std::fabs(it->second.content - it->second.scale) > 1e-4f) {
         present_ux = it->second.content * float(it->second.gw) / float(it->second.w);
         present_uy = it->second.content * float(it->second.gh) / float(it->second.h);
+    }
+    // PC (issue #104): the game's last pass draws its full-screen quad from game pixel 0.5 (viewport offset 640.5,
+    // 360.5): at the PS3's size the first column and row have their centres on that edge and are drawn, but in a
+    // target made rs times larger the edge is at 0.5 * rs and the first ceil(rs / 2 - 0.5) columns and rows are never
+    // drawn: they kept the purple 0xff800080 the legal screen clears to (a purple line on the left and top at 1080p,
+    // 1440p and 4K). The present starts at the first column and row the pass drew (uv clamped to its centre).
+    present_ex = present_ey = 0;
+    if (from_gpu && it->second.content > 1.001f) {
+        const float n = std::ceil(0.5f * it->second.content) + 0.5f;
+        present_ex = n / float(it->second.w);
+        present_ey = n / float(it->second.h);
     }
     if (!from_gpu && db.width && db.height) {
         // nothing rendered there: show the guest memory (ARGB8, linear)
@@ -3159,7 +3176,7 @@ void D3D12Backend::flip(uint32_t id) {
     if (FAILED(hr)) { gowc::log("[d3d12] Present failed %08lx\n", (unsigned long)hr); die(); }
     mv_bound = false;
     next_frame();
-    ups::next_frame(frame_serial, win_w, win_h, db.width, db.height, g.window_aspect.load(), g.flip_count.load() + 1);   // PC: DLSS / FSR (k6: + the frame's number)
+    ups::next_frame(frame_serial, win_w, win_h, db.width, db.height, g.display_aspect.load() * platform::wide::factor(), g.flip_count.load() + 1);   // PC: DLSS / FSR (k6: + the frame's number)
     frame_start = draw_serial;
     collect_graveyard();
 }

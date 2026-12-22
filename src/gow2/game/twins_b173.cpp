@@ -14,7 +14,7 @@ extern "C" {
 extern gowc::game::FollowVols2 g_follow_vols2;   // 0x576c6c (follow_cam2.cpp): +0 the follow camera's state
 extern gowc::be<gowc::u32> g_00576c68;           // a pool (GOW1 bar soldiers' 0x53xxxx; breakable2.cpp: the falling pieces)
 extern gowc::u8 g_00576868[0x28c];               // the hero statics: 32 slots of 0x14 (+0 the id)
-extern gowc::u8 g_00577ea8[0x7c8];               // the save manager: +0 the save files' list (0x18 each, +0x10 the time)
+extern gowc::u8 g_00577ea8[0x7d8];               // the save manager: +0 the save files' list (0x18 each, +0x10 the time)
 extern gowc::be<gowc::s32> g_008226c8;           // the vertical-blank count
 }
 

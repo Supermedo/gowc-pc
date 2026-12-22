@@ -7,6 +7,7 @@
 
 #include "gowc/arena.h"
 #include "platform/rsx/gcm_state.h"
+#include "platform/rsx/tex_pack.h"
 
 namespace gowc::rsx {
 namespace {
@@ -170,6 +171,7 @@ bool decode_texture(const TexDesc& t, DecodedTex& out) {
             out.sub.push_back(std::move(dst));
         }
     }
+    tex_pack_apply(t, out);   // PC feature (request #19): texture dumps and packs (tex_pack.h)
     return true;
 }
 

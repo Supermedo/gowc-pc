@@ -11,6 +11,7 @@
 #include "platform/linux_compat.h"
 #endif
 
+#include <atomic>
 #include <condition_variable>
 #include <string>
 #include <tuple>
@@ -65,8 +66,9 @@ __asm__(
 namespace gowc::ps3 {
 
 constexpr s32 CELL_OK = 0;
-constexpr s32 CELL_EINVAL = s32(0x80010002), CELL_ESRCH = s32(0x80010005), CELL_EDEADLK = s32(0x80010008),
-              CELL_EPERM = s32(0x80010009), CELL_EBUSY = s32(0x8001000A), CELL_ETIMEDOUT = s32(0x8001000B);
+constexpr s32 CELL_ENOMEM = s32(0x80010004), CELL_EINVAL = s32(0x80010002), CELL_ESRCH = s32(0x80010005),
+              CELL_EDEADLK = s32(0x80010008), CELL_EPERM = s32(0x80010009), CELL_EBUSY = s32(0x8001000A),
+              CELL_ETIMEDOUT = s32(0x8001000B);
 constexpr u32 SYS_SYNC_RECURSIVE = 0x10;
 
 namespace {
@@ -88,22 +90,45 @@ struct LwCond {
     u64 signals = 0;   // generation counter; waiters leave when it moves past their ticket
 };
 
+// The native objects, by 1-based index. Lock, unlock, wait and signal look an index up on every call, from any
+// thread and without g_table_lock, while create may add an entry: a std::deque here let that lookup read the
+// deque's block map while emplace_back moved it (a rare crash). Entries live in fixed chunks that are never
+// moved or freed; create (under g_table_lock) fills a chunk pointer, then raises the count, and a lookup reads
+// the count first, so it only follows chunk pointers already set.
+template <class T>
+class Table {
+public:
+    static constexpr u32 kChunk = 256, kChunks = 4096;   // up to 1M entries (the PS3 itself allows far fewer)
+
+    T* at(u64 index) const {
+        if (index == 0 || index > count_.load(std::memory_order_acquire)) return nullptr;
+        const u64 i = index - 1;
+        T* chunk = chunks_[i / kChunk].load(std::memory_order_acquire);
+        return chunk ? chunk + i % kChunk : nullptr;
+    }
+    // a new entry's index, or 0 when full (caller holds g_table_lock)
+    u32 add() {
+        const u32 n = count_.load(std::memory_order_relaxed);
+        if (n >= kChunk * kChunks) return 0;
+        std::atomic<T*>& chunk = chunks_[n / kChunk];
+        if (!chunk.load(std::memory_order_relaxed)) chunk.store(new T[kChunk], std::memory_order_release);
+        count_.store(n + 1, std::memory_order_release);
+        return n + 1;
+    }
+
+private:
+    std::atomic<T*> chunks_[kChunks] = {};
+    std::atomic<u32> count_{0};
+};
+
 std::mutex g_table_lock;
-std::deque<LwMutex> g_mutexes;   // deque: stable addresses
-std::deque<LwCond> g_conds;
-std::deque<u32> g_free_mutex, g_free_cond;
+Table<LwMutex> g_mutexes;
+Table<LwCond> g_conds;
+std::deque<u32> g_free_mutex, g_free_cond;   // (under g_table_lock)
 
-LwMutex* mutex_of(sys_lwmutex_t* m) {
-    u64 i = m->lock_var;
-    if (i == 0 || i > g_mutexes.size()) return nullptr;
-    return &g_mutexes[size_t(i - 1)];
-}
+LwMutex* mutex_of(sys_lwmutex_t* m) { return g_mutexes.at(m->lock_var); }
 
-LwCond* cond_of(sys_lwcond_t* c) {
-    u32 i = c->lwcond_queue;
-    if (i == 0 || i > g_conds.size()) return nullptr;
-    return &g_conds[i - 1];
-}
+LwCond* cond_of(sys_lwcond_t* c) { return g_conds.at(c->lwcond_queue); }
 
 // lock with optional timeout (0 = wait forever, like the PS3)
 s32 lock(LwMutex* mx, u64 timeout_us) {
@@ -208,11 +233,10 @@ s32 sys_lwmutex_create(sys_lwmutex_t* m, const sys_lwmutex_attribute_t* attr) {
     if (!g_free_mutex.empty()) {
         index = g_free_mutex.front();
         g_free_mutex.pop_front();
-    } else {
-        g_mutexes.emplace_back();
-        index = u32(g_mutexes.size());
+    } else if (!(index = g_mutexes.add())) {
+        return CELL_ENOMEM;
     }
-    LwMutex& mx = g_mutexes[index - 1];
+    LwMutex& mx = *g_mutexes.at(index);
     mx.owner = 0;
     mx.count = 0;
     mx.recursive = (u32(attr->recursive) & SYS_SYNC_RECURSIVE) != 0;
@@ -271,11 +295,10 @@ s32 sys_lwcond_create(sys_lwcond_t* c, sys_lwmutex_t* m, const sys_lwcond_attrib
     if (!g_free_cond.empty()) {
         index = g_free_cond.front();
         g_free_cond.pop_front();
-    } else {
-        g_conds.emplace_back();
-        index = u32(g_conds.size());
+    } else if (!(index = g_conds.add())) {
+        return CELL_ENOMEM;
     }
-    g_conds[index - 1].mutex_index = u32(u64(m->lock_var));
+    g_conds.at(index)->mutex_index = u32(u64(m->lock_var));
     c->lwmutex = m;
     c->lwcond_queue = index;
     return CELL_OK;

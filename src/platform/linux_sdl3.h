@@ -47,6 +47,8 @@ constexpr uint32_t kEventWindowFocusGained = 0x20Eu;
 constexpr uint32_t kEventWindowFocusLost = 0x20Fu;
 constexpr uint32_t kEventWindowCloseRequested = 0x210u;
 constexpr uint32_t kEventKeyDown = 0x300u;
+constexpr uint32_t kEventMouseMotion = 0x400u;
+constexpr uint32_t kEventMouseWheel = 0x403u;
 constexpr uint32_t kEventGamepadAdded = 0x653u;
 constexpr uint32_t kEventGamepadRemoved = 0x654u;
 
@@ -113,6 +115,10 @@ struct Api {
     bool (*PollEvent)(SDL_Event*) = nullptr;
     void (*PumpEvents)() = nullptr;
     const bool* (*GetKeyboardState)(int*) = nullptr;
+    // (requests #8 #76, issue #106; optional: the game runs without them)
+    uint32_t (*GetMouseState)(float*, float*) = nullptr;
+    bool (*HideCursor)() = nullptr;
+    bool (*ShowCursor)() = nullptr;
 
     SDL_JoystickID* (*GetGamepads)(int*) = nullptr;
     SDL_Gamepad* (*OpenGamepad)(SDL_JoystickID) = nullptr;
@@ -174,6 +180,9 @@ struct Api {
              load(GetAudioStreamQueued, "SDL_GetAudioStreamQueued") &&
              load(ResumeAudioStreamDevice, "SDL_ResumeAudioStreamDevice") &&
              load(DestroyAudioStream, "SDL_DestroyAudioStream");
+        load(GetMouseState, "SDL_GetMouseState");
+        load(HideCursor, "SDL_HideCursor");
+        load(ShowCursor, "SDL_ShowCursor");
     }
 };
 

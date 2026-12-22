@@ -140,6 +140,7 @@ alignas(128) u8 g_snapshots[8][192 * 0x200];   // @gow1 00863500 @gow2 0088ca80 
 u8 g_sounding[0xc0];                 // @gow1 00923500 @gow2 0094ca80
 alignas(128) MixParams g_mix;        // @gow1 00923600 @gow2 0094cb80
 alignas(128) MixState g_mix_state;   // @gow1 00923680 @gow2 0094cc00
+alignas(128) f32 g_mix_scratch[8 * 256];   // PC: the block being mixed (see mix_block)
 alignas(128) MixParams g_mix_blocks[8];        // @gow1 00923d80 @gow2 0094d300 (0x80 apart)
 
 // one synth-job batch of up to 8 voices (26 per port block); pointer slots are 8 bytes with a 32-bit bep
@@ -301,7 +302,13 @@ void mix_block(u32 block) {
         fx->update(fx);
         fx->get_buffers(fx, &buffers[bus]);
     }
-    f32* port = g_blocks[block].port.get();
+    // PC: the jobs mix into a block of their own and only the finished block goes into the port. On the PS3 the
+    // SPU jobs mix in local store and the mix job's DMA puts the whole block into the port; mixed in place, the
+    // port held the jobs' planar host-order sums until the mix job's store, and when the game falls behind the
+    // device (in a test every bad block it read was the one being mixed) played those as big-endian floats,
+    // values up to 3e38 and NaNs, heard as full-scale crackle and drop-outs
+    f32* const dest = g_blocks[block].port.get();
+    f32* port = g_mix_scratch;
     auto* fx_bus = ptr<f32>(u32(g_blocks[block].arg));
     const u32 mask = g_panner.mask;
     u32 batches = 0;
@@ -333,6 +340,7 @@ void mix_block(u32 block) {
     mix.mask = mask;
     mix.panner = &g_panner;
     spu::nsynth::mix_job(mix);
+    std::memcpy(dest, port, sizeof(g_mix_scratch));
 }
 
 }  // namespace

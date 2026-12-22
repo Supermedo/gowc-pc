@@ -31,6 +31,7 @@
 #include "gowc/arena.h"
 #include "platform/linux_compat.h"
 #include "platform/pc_overlay.h"
+#include "platform/pc_wide.h"
 #include "platform/rsx/gcm_state.h"
 #include "platform/rsx/rsx.h"
 #include "platform/rsx/shaders.h"
@@ -193,6 +194,7 @@ static VkFormat dxgi_to_vk(DXGI_FORMAT f) {
     case DXGI_FORMAT_BC1_UNORM: return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
     case DXGI_FORMAT_BC2_UNORM: return VK_FORMAT_BC2_UNORM_BLOCK;
     case DXGI_FORMAT_BC3_UNORM: return VK_FORMAT_BC3_UNORM_BLOCK;
+    case DXGI_FORMAT(98): return VK_FORMAT_BC7_UNORM_BLOCK;   // (BC7_UNORM: a texture pack's file, tex_pack.h)
     case DXGI_FORMAT_B5G6R5_UNORM: return VK_FORMAT_R5G6B5_UNORM_PACK16;
     case DXGI_FORMAT_B5G5R5A1_UNORM: return VK_FORMAT_A1R5G5B5_UNORM_PACK16;
     default: return VK_FORMAT_R8G8B8A8_UNORM;
@@ -1044,7 +1046,7 @@ private:
     static const char* blit_hlsl() {
         return R"(
 Texture2D t0 : register(t0); SamplerState s0 : register(s0);
-cbuffer C : register(b0) { float4 rect; };
+cbuffer C : register(b0) { float4 rect; float4 edge; };   // edge.xy: the present's smallest uv (issue #104; 0: none)
 struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) {
     V v; float2 u = float2((id << 1) & 2, id & 2);
@@ -1052,14 +1054,14 @@ V vs(uint id : SV_VertexID) {
     v.p = float4(rect.x + u.x * rect.z, rect.y - u.y * rect.w, 0, 1);
     return v;
 }
-float4 ps(V v) : SV_Target { return float4(t0.Sample(s0, v.uv).rgb, 1); }
+float4 ps(V v) : SV_Target { return float4(t0.Sample(s0, max(v.uv, edge.xy)).rgb, 1); }
 float4 ps_ov(V v) : SV_Target { return t0.Sample(s0, v.uv); }
 float luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 float3 at(float2 uv) { return t0.SampleLevel(s0, uv, 0).rgb; }
 float4 ps_fxaa(V v) : SV_Target {
     float2 size; t0.GetDimensions(size.x, size.y);
     const float2 px = 1.0 / size;
-    const float2 uv = v.uv;
+    const float2 uv = max(v.uv, edge.xy);
     const float3 m = at(uv);
     const float lm = luma(m);
     const float lnw = luma(at(uv + float2(-0.5, -0.5) * px)), lne = luma(at(uv + float2(0.5, -0.5) * px));
@@ -1409,7 +1411,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     // ---------------------------------------------------------------- utility passes
     void run_util_pass(GpuImage& dst, VkPipeline pipe, const float* cb4, VkImageView t0, VkImageView t1, VkSampler smp,
                        uint32_t dw, uint32_t dh, bool clear_black = false, const VkRect2D* sc_override = nullptr,
-                       bool load_dst = false) {
+                       bool load_dst = false, const float* edge4 = nullptr) {
         end_rendering();
         begin_cmd();
         // Allocate descriptors & constant buffer BEFORE barrier/CmdBeginRendering so any flush_and_wait() is safe
@@ -1419,6 +1421,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             if (alloc_desc_set(util_set0, ds)) {
                 Alloc cba = upload_alloc(64, 256);
                 if (cb4) std::memcpy(cba.cpu, cb4, 16); else std::memset(cba.cpu, 0, 16);
+                if (edge4) std::memcpy(static_cast<uint8_t*>(cba.cpu) + 16, edge4, 16); else std::memset(static_cast<uint8_t*>(cba.cpu) + 16, 0, 16);
                 VkDescriptorBufferInfo bi{upload.buf, cba.off, 64};
                 VkDescriptorImageInfo ii0{0, t0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
                 VkDescriptorImageInfo ii1{0, t1 ? t1 : null_img[1].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -1937,7 +1940,8 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         st_tex++;
         if (!decode_texture(t, dt)) return null_for(dim_out);
         VkFormat vf = dxgi_to_vk(dt.fmt);
-        const bool is_bc = (vf == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || vf == VK_FORMAT_BC2_UNORM_BLOCK || vf == VK_FORMAT_BC3_UNORM_BLOCK);
+        const bool is_bc = (vf == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || vf == VK_FORMAT_BC2_UNORM_BLOCK || vf == VK_FORMAT_BC3_UNORM_BLOCK ||
+                            vf == VK_FORMAT_BC7_UNORM_BLOCK);
         uint32_t img_w = is_bc ? ((dt.w + 3) & ~3u) : dt.w;
         uint32_t img_h = is_bc ? ((dt.h + 3) & ~3u) : dt.h;
 
@@ -2691,10 +2695,16 @@ void VulkanBackend::flip(uint32_t id) {
     DisplayBuffer db = g.display[id & 7];
     uint32_t addr = g_mem.local + db.offset;
     VkImageView srv = 0;
+    float edge[4] = {0, 0, 0, 0};   // (issue #104: the present's smallest uv, as the D3D12 renderer's flip)
     auto it = surfaces.find({addr, false});
     if (it != surfaces.end()) {
         barrier(it->second.res, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         srv = it->second.res.view;
+        if (it->second.scale > 1.001f && it->second.w && it->second.h) {
+            const float n = std::ceil(0.5f * it->second.scale) + 0.5f;
+            edge[0] = n / float(it->second.w);
+            edge[1] = n / float(it->second.h);
+        }
     } else if (db.width && db.height) {
         TexDesc t{}; t.addr = addr; t.format = 0x85; t.linear = true; t.w = db.width; t.h = db.height; t.pitch = db.pitch; t.mips = 1;
         DecodedTex dt;
@@ -2768,19 +2778,26 @@ void VulkanBackend::flip(uint32_t id) {
 
     if (can_present) {
         // Letterboxed present blit clipped to exact letterbox rect (issue #53: clean ultrawide bars)
-        float sa = g.display_aspect.load(), wa = float(win_w) / float(std::max(1u, win_h));
-        float w = 2.0f, h = 2.0f;
-        if (wa > sa) w = 2.0f * sa / wa; else h = 2.0f * wa / sa;
+        // (PC feature, wide screens: platform/pc_wide.h) the picture holds a wider view, stretched sideways; the
+        // overlay stays in the 16:9 rectangle
+        const float wa = float(win_w) / float(std::max(1u, win_h));
+        auto letterbox = [&](float sa, float& w, float& h) -> VkRect2D {
+            w = 2.0f; h = 2.0f;
+            if (wa > sa) w = 2.0f * sa / wa; else h = 2.0f * wa / sa;
+            const int32_t sx0 = std::clamp(int32_t((1.0f - w * 0.5f) * 0.5f * float(win_w)), 0, int32_t(win_w));
+            const int32_t sy0 = std::clamp(int32_t((1.0f - h * 0.5f) * 0.5f * float(win_h)), 0, int32_t(win_h));
+            const int32_t sx1 = std::clamp(int32_t((1.0f + w * 0.5f) * 0.5f * float(win_w)), sx0, int32_t(win_w));
+            const int32_t sy1 = std::clamp(int32_t((1.0f + h * 0.5f) * 0.5f * float(win_h)), sy0, int32_t(win_h));
+            return VkRect2D{{sx0, sy0}, {uint32_t(sx1 - sx0), uint32_t(sy1 - sy0)}};
+        };
+        float w, h, ow, oh;
+        const VkRect2D present_sc = letterbox(g.display_aspect.load() * platform::wide::factor(), w, h);
+        const VkRect2D overlay_sc = letterbox(g.display_aspect.load(), ow, oh);
         float rect[4] = {-w * 0.5f, h * 0.5f, w, h};
-        const int32_t sx0 = std::clamp(int32_t((1.0f - w * 0.5f) * 0.5f * float(win_w)), 0, int32_t(win_w));
-        const int32_t sy0 = std::clamp(int32_t((1.0f - h * 0.5f) * 0.5f * float(win_h)), 0, int32_t(win_h));
-        const int32_t sx1 = std::clamp(int32_t((1.0f + w * 0.5f) * 0.5f * float(win_w)), sx0, int32_t(win_w));
-        const int32_t sy1 = std::clamp(int32_t((1.0f + h * 0.5f) * 0.5f * float(win_h)), sy0, int32_t(win_h));
-        const VkRect2D present_sc{{sx0, sy0}, {uint32_t(sx1 - sx0), uint32_t(sy1 - sy0)}};
         const bool fxaa = platform::settings::get(platform::settings::kAntiAliasing) != 0;
-        run_util_pass(dst_wrap, srv ? (fxaa ? fxaa_pso : blit_pso) : 0, rect, srv, 0, linear_sampler, win_w, win_h, true, &present_sc);
+        run_util_pass(dst_wrap, srv ? (fxaa ? fxaa_pso : blit_pso) : 0, rect, srv, 0, linear_sampler, win_w, win_h, true, &present_sc, false, edge);
         const uint64_t ov_t0 = platform::timebase();
-        draw_overlay(dst_wrap, win_w, win_h, w, h, present_sc);
+        draw_overlay(dst_wrap, win_w, win_h, ow, oh, overlay_sc);
         platform::overlay::frame_timing(double(platform::timebase() - ov_t0) * 1000.0 / double(platform::timebase_freq()));
         *dst_layout = dst_wrap.layout;
     }

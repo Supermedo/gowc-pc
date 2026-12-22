@@ -570,10 +570,12 @@ s32 shield_point_of2(u32 h, s32 joint, Vec4* out) {
             if (!(h & 0xe0000000u)) {
                 if (u8* c = p8(w(e, 8))) {
                     if (joint == -1) {
-                        alignas(16) be<f32> v[4];
-                        auto* vt = ptr<bep<void>>(u32(w(c, 0)));
-                        reinterpret_cast<void (*)(be<f32>*, void*, s32)>(vt[32].get())(v, c, 1);
-                        *out = Vec4{v[0], v[1], v[2], v[3]};
+                        // (fix: the table holds native pointers, as every other slot 32 caller reads it; it was
+                        // read as 32-bit entries, so the Barbarian King's shield called 0x80200e10 and crashed)
+                        alignas(16) Vec4 v;
+                        void* const* vt = reinterpret_cast<bep<void* const>*>(c)->get();
+                        reinterpret_cast<void (*)(Vec4*, void*, u32)>(vt[32])(&v, c, 1u);
+                        *out = v;
                         return 1;
                     }
                     auto* model = ptr<engine::Model>(u32(w(p8(w(c, 4)), 0xfc)));
@@ -597,8 +599,8 @@ s32 shield_point_of2(u32 h, s32 joint, Vec4* out) {
 namespace {
 // a creature's slot 32 (its point) into out
 void creature_point(u8* c, be<f32>* v) {
-    auto* vt = ptr<bep<void>>(u32(w(c, 0)));
-    reinterpret_cast<void (*)(be<f32>*, void*, s32)>(vt[32].get())(v, c, 1);
+    void* const* vt = reinterpret_cast<bep<void* const>*>(c)->get();   // (fix: native pointers, see above)
+    reinterpret_cast<void (*)(be<f32>*, void*, u32)>(vt[32])(v, c, 1u);
 }
 }  // namespace
 

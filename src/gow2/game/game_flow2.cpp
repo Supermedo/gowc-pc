@@ -26,6 +26,8 @@
 #include <initializer_list>
 #include <algorithm>
 
+#include "platform/pc_assist.h"
+
 extern "C" {
 extern gowc::be<gowc::u32> g_005761f4;   // the game object (game_init.cpp)
 extern gowc::be<gowc::u32> g_0058b930;   // the music player (music2.cpp)
@@ -1476,6 +1478,9 @@ void game_flow_menu_frame2() {
     g_00577e8c = 0;
     g_00577e90 = 0;
     g_005434a0 = u16(u32(at(g, 0x220)));
+    // PC feature (request #87, platform/pc_assist.h): the costume PC Settings chose (r_hero10..16), also outside
+    // the bonus menu; kept in Costume_Choice as the bonus menu's choice is
+    if (const int c = platform::pc_assist::costume()) at(g, 0x224) = u32(9 + c);
     s32 hero = s32(u32(at(g, 0x224)));
     if (hero == 0) hero = 1;
     hero_load2(hero);

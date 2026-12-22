@@ -17,7 +17,9 @@ AMD's licence is in `fsr/LICENSE.md`. Ship it with the DLLs.
 
 ## NVIDIA DLSS
 
-NVIDIA's licence doesn't let me put the SDK in this repo, so DLSS is a build-it-yourself thing.
+The release zip has DLSS ready to use (`gowc_ngx.dll` and NVIDIA's `nvngx_dlss.dll`, with NVIDIA's licence in
+`licenses/`). NVIDIA's licence doesn't let me put the SDK itself in this repo, so for your own build it's a
+build-it-yourself thing.
 
 1. Get the [DLSS SDK](https://github.com/NVIDIA/DLSS) (I used 310.9.16) and copy its `include/nvsdk_ngx*.h` into
    `dlss/include/`, and `lib/Windows_x86_64/x64/nvsdk_ngx_d.lib` and `lib/Windows_x86_64/rel/nvngx_dlss.dll`

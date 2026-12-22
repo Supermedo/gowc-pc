@@ -9,6 +9,7 @@
 #include "gow1/engine/camera.h"
 #include "gow1/engine/object.h"
 #include "gow1/render/view.h"
+#include "platform/pc_wide.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_007f0790;   // the shifted-camera switch (shadow_volume.cpp)
@@ -75,6 +76,7 @@ void view_set_projection(View* v) {
         v->tan_y = (ratio * (f32(v->tan_x) * f32(v->aspect_scale))) / a;
     else
         v->tan_y = (ratio * (f32(v->tan_x) * f32(v->aspect_scale))) / gfx_aspect_now();
+    v->tan_x = f32(v->tan_x) * platform::wide::factor();   // PC feature (wide screens, platform/pc_wide.h): Hor+
 
     f32 n = v->near_plane, f = v->far_plane;
     const f32 tx = v->tan_x, ty = v->tan_y;

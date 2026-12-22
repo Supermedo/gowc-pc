@@ -28,6 +28,7 @@
 #include "gow1/mem/heap.h"
 #include "sdk/libc.h"
 #include "gow1/platform/trophy.h"
+#include "platform/pc_assist.h"
 #include "gow1/harness/harness_gow1.h"
 
 extern "C" {
@@ -510,6 +511,9 @@ static void game_flow_new_game_scene() {
     *reinterpret_cast<be<u32>*>(g_0053b060 + 0x94) = 0;
     *reinterpret_cast<be<u32>*>(g_0053b060 + 0x90) = 0;
     Game* g = g_game_statics.game.get();
+    // PC feature (request #87, platform/pc_assist.h): the costume PC Settings chose (r_hero1..5), also outside
+    // the bonus menu and in God mode
+    if (const int c = platform::pc_assist::costume()) *reinterpret_cast<be<u32>*>(reinterpret_cast<u8*>(g) + 0x1c4) = u32(c);
     level_hero_load(s32(u32(*reinterpret_cast<be<u32>*>(reinterpret_cast<u8*>(g) + 0x1c4))));   // Costume_Choice
     ShellScene& sc = shell_scene();
     if (sc.mai_anim) engine::anim_play_clip(sc.mai_anim.get(), 2, nullptr, 0, 1, 0);

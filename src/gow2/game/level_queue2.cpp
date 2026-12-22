@@ -344,6 +344,21 @@ void level_slot_enter2(s32 slot) {
     LevelSystem2& g = level_system2();
     LevelSlot2* s = g.levels[slot].get();
     const char* name = ptr<const char>(u32(*ptr<be<u32>>(addr_of(s->level.get()) + 0x34)) + 0x38);   // its def's
+    // (PC test aid, GOWC_HEAPLOG=1) the level's own heap (+0x9c) before and after its objects are made (issue #89)
+    static const bool hlog = std::getenv("GOWC_HEAPLOG") != nullptr;
+    auto heap_note = [&](const char* when) {
+        auto* h = ptr<mem::Heap>(u32(*ptr<be<u32>>(addr_of(s->level.get()) + 0x9c)));
+        if (hlog && addr_of(h))
+            std::fprintf(stderr, "[heap] %s %s: '%s' %u free, %u in one piece\n", when, name, h->name,
+                         mem::heap_free_bytes(h, nullptr), mem::heap_largest_free(h, 4));
+        for (s32 k = 0; hlog && k < 2; ++k) {   // both level slots' heaps
+            LevelSlot2* o = g.levels[k].get();
+            if (!o || !o->level || !(u32(o->flags) & kSlot2Loaded)) continue;
+            auto* oh = ptr<mem::Heap>(u32(*ptr<be<u32>>(addr_of(o->level.get()) + 0x9c)));
+            if (addr_of(oh)) std::fprintf(stderr, "[heap]   slot %d '%s' %u free\n", k, oh->name, mem::heap_free_bytes(oh, nullptr));
+        }
+    };
+    heap_note("enter");
     for (s32 i = 0; s32(u16(g.levels[slot]->area_count)) > i; ++i)
         engine::world_level_enter2(reinterpret_cast<engine::WorldLevel2*>(g.areas[area_index2(slot, i)]->level.get()));
     engine::world_level_enter2(reinterpret_cast<engine::WorldLevel2*>(s->level.get()));
@@ -385,6 +400,7 @@ void level_slot_enter2(s32 slot) {
     ObjClass* world = engine::obj_class_by_index(22);
     world->vt->slot_44(world);
     level_bitfields_bind2();
+    heap_note("entered");
 }
 
 // @gow2 00041c48  GOW1 level_slot_activate 0x37d4c: a level slot's level activated and entered (with the classes

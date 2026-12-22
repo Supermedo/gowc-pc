@@ -10,6 +10,8 @@
 #include "gow1/engine/name_hash.h"
 #include "gowc/game.h"
 
+extern "C" gowc::s32 fn_00321c88(const char* s, char** end, int base);   // sdk/ps3std/math_lib.cpp
+
 namespace gowc::engine {
 
 #if GOWC_GAME == 2
@@ -178,7 +180,8 @@ char* value_text(u32 type, const void* v) {
     return c;
 }
 
-// @gow1 00174f74 @gow2 0026a4e8  a value as an int (text by strtol in any base)
+// @gow1 00174f74 @gow2 0026a4e8  a value as an int (text by the PS3 strtol in any base: "0xFF000000" stays
+// 0xff000000, the DropShadowColor of the area titles)
 s32 value_int(u32 type, const void* v) {
     switch (s32(type)) {
     case kFloat: return fctiwz(*static_cast<const be<f32>*>(v));
@@ -186,7 +189,7 @@ s32 value_int(u32 type, const void* v) {
     case kInt: return *static_cast<const be<s32>*>(v);
     case kText: {
         char* end;
-        return s32(std::strtol(static_cast<const char*>(v), &end, 0));
+        return fn_00321c88(static_cast<const char*>(v), &end, 0);   // the PS3 strtol (all 32 bits)
     }
     default: return 0;
     }

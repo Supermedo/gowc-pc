@@ -1149,9 +1149,13 @@ void enemy1_opening_play2(u8* s, u8* a) {
 }
 
 // @gow2 003ab7f0  (GOW1 enemy1_start, inlined in 0xdf7f4 / 0x3659b0) the first state from the wait (`wait`, the
-// behaviour +0xac): the opening move (with tweaks flag 0x1000: its set played at once in 0xd4; else the wait timer
-// stopped, +0x60 3, the actor's class 0x10 objects off, 0xcc), else by the patrol kind (+0x88): 9 -> 0xbc, 7 -> 0xc4,
-// mode 2 or kind 0 -> guard, 5 / 6 -> patrol, 2 / 4 -> path, 1 -> wander, others the wait
+// behaviour +0xac): the opening move (without tweaks flag 0x1000: its set played at once in 0xd4; with it the wait
+// timer stopped, +0x60 3, the actor's class 0x10 objects off, 0xcc until its place is clear), else by the patrol kind
+// (+0x88): 9 -> 0xbc, 7 -> 0xc4, mode 2 or kind 0 -> guard, 5 / 6 -> patrol, 2 / 4 -> path, 1 -> wander, others the
+// wait. (issues #101 #109 #112: the two branches were the wrong way round, checked against the asm at
+// 0x3ab82c: flag clear goes to 0x3ab8b8, the set played at once. The Bog of the Forgotten's Barbarian King and horse
+// (flags 0x20 / 0x860) spawn on one spot and were both held in 0xcc, each in the other's way, so their opening moves
+// (SCR_SeekMount / SCR_SeekRider) never ran, the King never got on the horse and the drag never played: a softlock.)
 HfsmState* enemy1_start2(u8* wait, Hfsm* h, u8* a, HfsmMsg*) {
     u8* e = wait - 0xac;
     u8* tw = p8(w(a, 0x38));
@@ -1159,7 +1163,7 @@ HfsmState* enemy1_start2(u8* wait, Hfsm* h, u8* a, HfsmMsg*) {
     if (enemy1_log())
         std::fprintf(stderr, "en1 start kind %d mode %u flags %04x intro %08x pending %u\n", s32(s16(h16(a, 0x88))), tw[0],
                      u32(u16(h16(tw, 2))), u32(w(root, 4)), root[8]);
-    if (u16(h16(tw, 2)) & 0x1000) {
+    if (!(u16(h16(tw, 2)) & 0x1000)) {
         if (root[8] && w(root, 4)) {
             root[8] = 0;
             enemy1_opening_play2(e + 0xd4, a);

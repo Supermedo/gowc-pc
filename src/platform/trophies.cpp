@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "gowc/arena.h"
+#include "platform/pc_sound.h"
 #include "sdk/ps3_api.h"
 
 namespace gowc::ps3 {
@@ -491,6 +492,7 @@ bool popup_tick() {
         g_cur = g_queue.front();
         g_queue.pop_front();
         g_start = now;
+        pc_sound::trophy_chime();   // (issue #97) the port's own chime (settings TrophySound)
     }
     if (g_cur < 0) return false;
     const float t = secs(now - g_start);

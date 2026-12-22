@@ -65,6 +65,9 @@ constexpr uint8_t kHighlight[3] = {0xd8, 0x5a, 0x30};   // r g b
 bool photo_active();
 // the HUD is not drawn (photo mode)
 bool hud_hidden();
+// (issue #111, settings HUDOpacity) what the games' interface is drawn at: the setting while the game is in play,
+// 1 in menus (any thread)
+float hud_opacity();
 // (the games' Controller Display, each frame it is drawn; `game` 1 or 2) the screen is up: while it is, d-pad left /
 // right switch the preset, Square photo mode and (Custom) Cross opens its editor (kept from the game), and a hint row
 // under the diagram shows them

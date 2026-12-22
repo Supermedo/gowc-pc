@@ -26,7 +26,7 @@
 extern "C" {
 extern gowc::be<gowc::u32> g_00577968;    // the player
 extern gowc::be<gowc::u32> g_00576790;    // the "GBL_Global" block
-extern gowc::u8 g_0058d7f4[0x24c];        // the Hammer sub-weapon (hero_stats2.cpp)
+extern gowc::u8 g_0058d7f4[0x250];        // the Hammer sub-weapon (hero_stats2.cpp)
 extern gowc::be<gowc::f32> g_0056baf0;    // the frame step (60ths)
 extern gowc::be<gowc::f32> g_0056bafc[3]; // the time-scale groups' rates
 extern gowc::be<gowc::u32> g_00577658;    // the hero state flags

@@ -42,7 +42,9 @@
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
 #include "platform/input_bindings.h"
+#include "platform/pc_assist.h"
 #include "platform/pc_overlay.h"
+#include "platform/pc_wide.h"
 
 #include <algorithm>
 #include <cctype>
@@ -194,6 +196,7 @@ struct PromptRun {
     int nplates = 0;
     f32 key_alpha = -1.0f, alpha = 0.0f;
     int textured = 0;                   // textured shapes seen (Wiggle: the head comes first, then the base)
+    bool ps = false;                    // (request #11) the PlayStation icons are shown: only followed for Auto QTE
 };
 
 // a badge / disc of a Badge or Pair prompt: a new one, or another layer of one seen (its centre inside it)
@@ -281,9 +284,27 @@ void prompt_icon(const PromptRun& r, int action, const SBox& b, f32 alpha) {
     }
 }
 
+// (request #11) what a prompt asks Auto QTE for (platform/pc_assist.h); none for the prompts that start something
+// ("...Static": the press that begins an action; the R1 / R2 badges at ledges, chests and doors) and for GOW1's
+// XButtonPress (the lightning magic's own mash, not a QTE)
+platform::pc_assist::Qte qte_of(const PromptDef& d) {
+    namespace pa = platform::pc_assist;
+    const auto has = [&](const char* s) { return std::strstr(d.name, s) != nullptr; };
+    switch (d.kind) {
+    case Kind::Face: return has("Static") ? pa::kQteNone : pa::kQteMash;
+    case Kind::Rotate:
+    case Kind::StickRot: return has("CCW") ? pa::kQteRotateCCW : pa::kQteRotateCW;
+    case Kind::Wiggle: return has("Back") ? pa::kQteShakeY : pa::kQteShakeX;
+    case Kind::Badge: return std::strcmp(d.name, "R2ButtonPress") == 0 ? pa::kQteMash : pa::kQteNone;   // (a door's lift)
+    default: return pa::kQteNone;
+    }
+}
+
 // the prompt sprite's drawing ends: its icon(s) to the overlay
 void prompt_done(const PromptRun& r) {
     if (!r.def) return;
+    if (r.alpha > 0.05f) platform::pc_assist::note_qte(qte_of(*r.def), r.def->action);   // (request #11: shown)
+    if (r.ps) return;
     const f32 alpha = r.alpha, key_alpha = r.key_alpha >= 0.0f ? r.key_alpha : r.alpha;
     const int act = r.def->action;
     switch (r.def->kind) {
@@ -489,6 +510,7 @@ bool to_screen(FlashPlayer* p, const Mat4* m, f32 x, f32 y, f32& sx, f32& sy) {
     render::mat4_mul(&t, &p->m0, m);
     if (!u32(p->packet)) return false;
     render::gs_draw_projection(ptr<u8>(u32(p->packet)), 1, &P);
+    P.m[0] = f32(P.m[0]) * platform::wide::factor();   // (wide screens) the icons are placed in the 16:9 overlay
     const f32 X = x * f32(t.m[0]) + y * f32(t.m[4]) + f32(t.m[12]);
     const f32 Y = x * f32(t.m[1]) + y * f32(t.m[5]) + f32(t.m[13]);
     const f32 Z = x * f32(t.m[2]) + y * f32(t.m[6]) + f32(t.m[14]);
@@ -600,7 +622,8 @@ CoinBox g_coin{};
 
 // flash_display.cpp flash_sprite_update: true when the sprite is a named button sprite drawn by the PC instead
 bool pc_button_sprite(FlashPlayer* p, const FlashSpriteDef* def, const Mat4* world, const be<u16>* cx) {
-    if (bd::icon_set() == 3) return false;
+    const bool ps = bd::icon_set() == 3;
+    if (ps && !platform::pc_assist::auto_qte()) return false;
     const MovieInfo& mi = movie_info(p);
     if (const auto pt = mi.prompts.find(addr_of(def)); pt != mi.prompts.end()) {
         // a HUD prompt: drawn, its PS shapes left out one by one (pc_button_shape), its icon at its end
@@ -610,10 +633,12 @@ bool pc_button_sprite(FlashPlayer* p, const FlashSpriteDef* def, const Mat4* wor
             c.def = addr_of(def);
             c.run = PromptRun{};
             c.run.def = &kPrompts[pt->second];
+            c.run.ps = ps;
             for (int i = 0; i < 3; ++i) c.run.tint[i] = unit(s16(u16(cx[i])));
         }
         return false;
     }
+    if (ps) return false;
     const auto it = mi.defs.find(addr_of(def));
     if (it == mi.defs.end()) return false;
     const Named& n = kNamed[it->second];
@@ -646,8 +671,9 @@ void pc_button_sprite_done(FlashPlayer* p, const FlashSpriteDef* def) {
 
 // flash_text.cpp flash_shape_draw, before the shape is queued: true when it is not to be drawn
 bool pc_button_shape(FlashPlayer* p, const u8* shape, const Mat4* m, const be<u16>* cx) {
-    if (bd::icon_set() == 3) return false;
-    if (g_prompt_n > 0 && g_prompt[g_prompt_n - 1].p == p) {
+    const bool in_prompt = g_prompt_n > 0 && g_prompt[g_prompt_n - 1].p == p;
+    if (bd::icon_set() == 3 && !in_prompt) return false;
+    if (in_prompt) {
         // a shape of a HUD prompt
         PromptRun& r = g_prompt[g_prompt_n - 1].run;
         const ShapeLook s = look(p, shape, cx);
@@ -660,7 +686,7 @@ bool pc_button_shape(FlashPlayer* p, const u8* shape, const Mat4* m, const be<u1
                              r.def->name, u32(*reinterpret_cast<const be<u16>*>(shape)), s.parts, s.c0, s.t0, s.cx[0],
                              s.cx[1], s.cx[2], s.cx[3], box.x0, box.y0, box.x1, box.y1, out ? "out" : "kept");
         }
-        return out;
+        return out && !r.ps;
     }
     {
         const ShapeLook s = look(p, shape, cx);
@@ -819,6 +845,7 @@ int g2_prompt_n = 0;
 bool to_screen2(u32 p, const Mat4* mm, f32 x, f32 y, f32& sx, f32& sy) {
     Mat4 P;
     render::gs_draw_projection(ptr<u8>(u32(*ptr<be<u32>>(p + 0xc68))), 1, &P);
+    P.m[0] = f32(P.m[0]) * platform::wide::factor();   // (wide screens) the icons are placed in the 16:9 overlay
     const Mat4& dm = *mm;
     const f32 X = x * f32(dm.m[0]) + y * f32(dm.m[4]) + f32(dm.m[12]);
     const f32 Y = x * f32(dm.m[1]) + y * f32(dm.m[5]) + f32(dm.m[13]);
@@ -890,8 +917,9 @@ void pc_button_text_sprite2(u32 def, const char* name) {
 
 // flash_display2.cpp flash_sprite_update2, before its timeline: a button sprite starts
 void pc_button_sprite2(u32 def, u32 p, const Mat4*, const be<u16>* cx) {
-    if (bd::icon_set() == 3) return;
-    if (!g2_face_named.empty() && g2_face_n < 4) {
+    const bool ps = bd::icon_set() == 3;
+    if (ps && !platform::pc_assist::auto_qte()) return;
+    if (!ps && !g2_face_named.empty() && g2_face_n < 4) {
         const auto f = g2_face_named.find(def);
         if (f != g2_face_named.end() && f->second.check == def_check(def)) g2_face[g2_face_n++] = {def, p, f->second.action};
     }
@@ -903,6 +931,7 @@ void pc_button_sprite2(u32 def, u32 p, const Mat4*, const be<u16>* cx) {
     c.p = p;
     c.run = PromptRun{};
     c.run.def = it->second.d;
+    c.run.ps = ps;
     for (int i = 0; i < 3; ++i) c.run.tint[i] = unit(s16(u16(cx[i])));
 }
 
@@ -918,8 +947,9 @@ void pc_button_sprite2_done(u32 def) {
 // matrix the slot draw gives the mesh): a face-button symbol shape right after its disc is taken off (both entries'
 // flag word +0x14 gets bit 31: flash_draw2.cpp skips them) and its icon goes to the overlay
 void pc_button_shape2(u32 p, u32 shape, u32 parts, const Mat4* mm, const be<u16>* cx, u32 e) {
-    if (bd::icon_set() == 3) return;
-    if (g2_prompt_n > 0 && g2_prompt[g2_prompt_n - 1].p == p) {
+    const bool in_prompt = g2_prompt_n > 0 && g2_prompt[g2_prompt_n - 1].p == p;
+    if (bd::icon_set() == 3 && !in_prompt) return;
+    if (in_prompt) {
         // a shape of a level's button sprite
         PromptRun& r = g2_prompt[g2_prompt_n - 1].run;
         ShapeLook s{};
@@ -932,7 +962,7 @@ void pc_button_shape2(u32 p, u32 shape, u32 parts, const Mat4* mm, const be<u16>
         }
         for (int i = 0; i < 4; ++i) s.cx[i] = s16(u16(cx[i]));
         const SBox box = shape_box2(p, shape, mm);
-        const bool out = prompt_shape(r, s, box);
+        const bool out = prompt_shape(r, s, box) && !r.ps;
         if (out) *ptr<be<u32>>(e + 0x14) = u32(*ptr<be<u32>>(e + 0x14)) | 0x80000000u;
         if (g_log) {
             static std::unordered_map<u64, int> seen;

@@ -73,7 +73,7 @@ bool handle_live(u32 h) {
 // a self-relative link (0: none)
 u8* rel(u8* at_) {
     const u32 o = w(at_, 0);
-    return o ? at_ + o : nullptr;
+    return o ? ptr<u8>(addr_of(at_) + o) : nullptr;   // (32-bit wrap: offsets may be negative)
 }
 // an instance's level (class 1, slot 20)
 u8* level_of(u32 instance) {

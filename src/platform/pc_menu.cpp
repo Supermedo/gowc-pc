@@ -17,6 +17,7 @@ static inline short GetAsyncKeyState(int) { return 0; }
 #include <mutex>
 #include <vector>
 
+#include "platform/pc_assist.h"
 #include "platform/rsx/upscale.h"
 #include "platform/settings.h"
 #include "platform/trophies.h"
@@ -35,10 +36,10 @@ constexpr auto kGuardMax = std::chrono::seconds(1);   // (issue #80) the close g
 // stick's layout and photo mode are on the games' own Controller Display screen), 6..15 the display and game
 // settings (PC feature, k20: what the other launcher's Game Settings page offered, here instead), the PS3
 // inputs, then the controls key, reset, close
-constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kSharpRow = 3, kFovRow = 4, kDistRow = 5,
-              kDispRow = 6, kWinRow = 7, kResRow = 8, kVsyncRow = 9, kFpsRow = 10, kMaxFpsRow = 11, kAaRow = 12,
-              kTexRow = 13, kVibRow = 14, kAudioRow = 15,
-              kFirstAction = 16, kKeyRow = kFirstAction + bd::kActionCount,
+constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kDlssRow = 3, kSharpRow = 4, kFovRow = 5, kDistRow = 6,
+              kDispRow = 7, kWinRow = 8, kResRow = 9, kVsyncRow = 10, kFpsRow = 11, kMaxFpsRow = 12, kAaRow = 13,
+              kTexRow = 14, kVibRow = 15, kAudioRow = 16, kFpsShowRow = 17, kHudRow = 18, kCursorRow = 19, kChimeRow = 20,
+              kQteRow = 21, kHpRow = 22, kMpRow = 23, kRageRow = 24, kOrbRow = 25, kWideRow = 26, kCostumeRow = 27, kFirstAction = 28, kKeyRow = kFirstAction + bd::kActionCount,
               kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kExtraRow = kCloseRow + 1, kExtraMax = 4,
               kTrophyRow = kExtraRow + kExtraMax, kRows = kTrophyRow + 1;
 constexpr int kVisible = 11;   // list lines shown at once
@@ -61,6 +62,8 @@ void ups_step(int row, int dir) {
         st::set(st::kUpscaler, u);
     } else if (row == kUpsModeRow) {
         if (ups_shown()) st::set(st::kUpscaleMode, (st::get(st::kUpscaleMode) + dir + 5) % 5);
+    } else if (row == kDlssRow) {   // (PC test feature) the DLSS model: only while DLSS is the upscaler
+        if (ups_shown() == ups::kDLSS) st::set(st::kDlssModel, (st::get(st::kDlssModel) + dir + 4) % 4);
     } else if (row == kSharpRow) {
         st::set(st::kSharpness, (st::get(st::kSharpness) + dir + 11) % 11);
     }
@@ -74,7 +77,7 @@ void cam_step(int row, int dir) { st::set(cam_key(row), st::get(cam_key(row)) + 
 // (PC feature, k20) the display and game rows (settings.ini Fullscreen, WindowWidth / WindowHeight, RenderScale /
 // RenderHeight, VSync, UnlockedFPS, MaxFPS, AntiAliasing, TextureFilter, Vibration, BackgroundAudio). They apply at
 // once; the texture filter only to the samplers the renderer makes from then on (all of them at the next start).
-bool game_row(int row) { return row >= kDispRow && row <= kAudioRow; }
+bool game_row(int row) { return row >= kDispRow && row <= kCostumeRow; }
 struct WinSize { int w, h; };
 constexpr WinSize kSizes[] = {{1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1440}, {3440, 1440}, {3840, 2160}};
 constexpr int kSizeCount = int(sizeof kSizes / sizeof kSizes[0]);
@@ -140,6 +143,26 @@ void game_step(int row, int dir, int& win_idx) {
         break;
     }
     case kAudioRow: toggle(st::kBackgroundAudio); break;
+    case kFpsShowRow: {   // (issue #79) one row: Off, then the counter's sizes (ShowFPS on; F3 still turns it on / off)
+        const int cur = st::get(st::kShowFps) ? 1 + st::get(st::kFpsCounterSize) : 0, next = (cur + dir + 4) % 4;
+        st::set(st::kShowFps, next ? 1 : 0);
+        if (next) st::set(st::kFpsCounterSize, next - 1);
+        break;
+    }
+    case kHudRow: st::set(st::kHudOpacity, ((st::get(st::kHudOpacity) / 10 + dir + 11) % 11) * 10); break;   // (issue #111)
+    case kCursorRow: toggle(st::kHideCursor); break;   // (issue #106)
+    case kChimeRow: toggle(st::kTrophySound); break;   // (issue #97)
+    case kQteRow: toggle(st::kAutoQte); break;         // (request #11)
+    case kHpRow: toggle(st::kCheatHealth); break;      // (request #13) the cheats
+    case kMpRow: toggle(st::kCheatMagic); break;
+    case kRageRow: toggle(st::kCheatRage); break;
+    case kOrbRow: st::set(st::kOrbMultiplier, (st::get(st::kOrbMultiplier) + dir + 4) % 4); break;
+    case kWideRow: toggle(st::kWideScreen); break;     // (requests #31 #48 #116)
+    case kCostumeRow: {                                // (request #87)
+        const int n = platform::pc_assist::costume_count() + 1;
+        st::set(st::kCostume, (std::clamp(st::get(st::kCostume), 0, n - 1) + dir + n) % n);
+        break;
+    }
     default: break;
     }
 }
@@ -151,8 +174,9 @@ std::vector<int> rows_of(int mode) {
     std::vector<int> r;
     if (mode == kModeSettings) {
         // (k20) display first, then the picture, the frame rate, the camera, the rest
-        for (int i : {kDispRow, kWinRow, kResRow, kUpsRow, kUpsModeRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
-                      kMaxFpsRow, kFovRow, kDistRow, kVibRow, kAudioRow})
+        for (int i : {kDispRow, kWinRow, kWideRow, kResRow, kUpsRow, kUpsModeRow, kDlssRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
+                      kMaxFpsRow, kFpsShowRow, kFovRow, kDistRow, kHudRow, kQteRow, kCostumeRow, kHpRow, kMpRow, kRageRow, kOrbRow, kVibRow, kAudioRow,
+                      kChimeRow, kCursorRow})
             r.push_back(i);
         if (trophies::loaded()) r.push_back(kTrophyRow);   // (PC feature: the game's trophies, once its set is read)
         for (int i = 0; i < g_extra_count; ++i)
@@ -193,8 +217,8 @@ State g;
 const char* const kIconModes[4] = {"Auto", "Xbox", "Keyboard", "PlayStation"};
 
 bool any_key_down(bool focused) {
-    for (int vk = 8; vk < 0xff; ++vk)
-        if (vk > 6 && bd::key_down(uint16_t(vk), focused)) return true;
+    for (int vk = 1; vk < 0xff; ++vk)
+        if (vk != 3 && (vk <= 6 || vk >= 8) && bd::key_down(uint16_t(vk), focused)) return true;   // (3: Cancel, 7: none)
     return false;
 }
 bool any_pad_down(const bd::RawPad* p) {
@@ -287,10 +311,15 @@ void close_menu() {
     g.guard_start = Clock::now();
 }
 
-// a key bound by the capture: the generic Shift / Ctrl / Alt codes are left for their left / right ones
-int captured_key(bool focused) {
+// a key bound by the capture: the generic Shift / Ctrl / Alt codes are left for their left / right ones. `mouse`:
+// the mouse buttons and wheel count too (requests #8 #76: an action's keys, not the PC Settings key)
+int captured_key(bool focused, bool mouse) {
+    if (mouse)
+        for (int vk : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2})
+            if (bd::key_down(uint16_t(vk), focused)) return vk;
     for (int vk = 8; vk < 0xff; ++vk) {
         if (vk == VK_ESCAPE || vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LWIN || vk == VK_RWIN) continue;
+        if (!mouse && (vk == bd::kVkWheelUp || vk == bd::kVkWheelDown)) continue;
         if (bd::key_down(uint16_t(vk), focused)) return vk;
     }
     return 0;
@@ -311,7 +340,7 @@ void run(const bd::RawPad* p, bool focused) {
             return;
         }
         if (g.capture == 1 || g.capture == 3) {
-            const int vk = captured_key(focused);
+            const int vk = captured_key(focused, g.capture == 1);
             if (vk) {
                 if (g.capture == 3) {
                     bd::set_menu_key(uint16_t(vk));
@@ -418,9 +447,12 @@ void run(const bd::RawPad* p, bool focused) {
                 } else {
                     for (int r = kFovRow; r <= kDistRow; ++r) st::set(cam_key(r), 100);   // (PC feature)
                     // (k20) every other row of the screen too, the window size and fullscreen last
-                    for (st::Key key : {st::kUpscaler, st::kUpscaleMode, st::kSharpness, st::kRenderHeight,
+                    for (st::Key key : {st::kUpscaler, st::kUpscaleMode, st::kDlssModel, st::kSharpness, st::kRenderHeight,
                                         st::kRenderScale, st::kVSync, st::kUnlockedFps, st::kMaxFps,
                                         st::kAntiAliasing, st::kTextureFilter, st::kVibration, st::kVibrationStrength, st::kBackgroundAudio,
+                                        st::kShowFps, st::kFpsCounterSize, st::kHudOpacity, st::kHideCursor, st::kTrophySound, st::kAutoQte,
+                                        st::kCheatHealth, st::kCheatMagic, st::kCheatRage, st::kOrbMultiplier,
+                                        st::kWideScreen, st::kCostume,
                                         st::kFullscreen})
                         st::set(key, st::default_value(key));
                     window::set_window_size(uint32_t(st::default_value(st::kWindowWidth)),
@@ -646,21 +678,27 @@ void draw(ui::Canvas& c) {
             static const char* const kModes[5] = {"", "Quality", "Balanced", "Performance", "Ultra Performance"};
             const int u = ups_shown(), m = st::get(st::kUpscaleMode);
             const bool none = !ups::available(ups::kDLSS) && !ups::available(ups::kFSR);
-            const float wn = text(c, c_name, y, row == kUpsRow ? "Upscaler" : row == kUpsModeRow ? "Upscaler mode" : "Sharpness",
-                                  22 * k, row == kUpsRow || u ? ts : kDim, 0);
+            // (PC test feature) the DLSS model row: the NGX preset (Auto: the DLSS DLL's own); "-" unless DLSS is on
+            static const char* const kModels[4] = {"Auto", "DLSS 4 (K)", "DLSS 4.5 (M)", "DLSS 4.5 (L)"};
+            const bool off = row == kDlssRow ? u != ups::kDLSS : !u;
+            const float wn = text(c, c_name, y, row == kUpsRow ? "Upscaler" : row == kUpsModeRow ? "Upscaler mode" : row == kDlssRow ? "DLSS model" : "Sharpness",
+                                  22 * k, row == kUpsRow || !off ? ts : kDim, 0);
             char v[48];
             if (row == kUpsRow && none) std::snprintf(v, sizeof v, "Not available");
             else if (row == kUpsRow) std::snprintf(v, sizeof v, "<  %s  >", kUps[u]);
-            else if (!u) std::snprintf(v, sizeof v, "-");
+            else if (off) std::snprintf(v, sizeof v, "-");
             else if (row == kUpsModeRow) std::snprintf(v, sizeof v, "<  %s  >", m ? kModes[m] : u == ups::kDLSS ? "DLAA" : "Native AA");
+            else if (row == kDlssRow) std::snprintf(v, sizeof v, "<  %s  >", kModels[std::clamp(st::get(st::kDlssModel), 0, 3)]);
             else std::snprintf(v, sizeof v, "<  %d  >", st::get(st::kSharpness));
-            text(c, c_k2, y, v, 22 * k, (!u && row != kUpsRow) || none ? kDim : selr ? kSelected : kGold, 1);
+            text(c, c_k2, y, v, 22 * k, (off && row != kUpsRow) || none ? kDim : selr ? kSelected : kGold, 1);
             // (the note after the row's name: under Controller it ran into "<  NVIDIA DLSS  >")
             if (row == kUpsRow && !none) text(c, c_name + wn + 14 * k, y, "applies at once", 14 * k, kDim, 0);
         } else if (game_row(row)) {   // (PC feature, k20) the display and game rows
             static const char* const kNames[] = {"Display mode", "Window size", "Resolution", "VSync", "Frame rate",
                                                  "Max FPS", "Anti-aliasing", "Texture filtering", "Vibration",
-                                                 "Background audio"};
+                                                 "Background audio", "FPS counter", "HUD opacity", "Mouse pointer",
+                                                 "Trophy sound", "Auto QTE", "Infinite health", "Infinite magic",
+                                                 "Infinite rage", "Red orbs", "Aspect ratio", "New game costume"};
             static const char* const kTex[3] = {"Game's own", "8x", "16x"};   // (anisotropic)
             const bool ups_on = ups_shown() != 0, unlocked = st::fps_unlocked(), full = st::get(st::kFullscreen) != 0;
             // (dim: the row does nothing now. Resolution and anti-aliasing with an upscaler on, Max FPS at 60, the
@@ -693,10 +731,44 @@ void draw(ui::Canvas& c) {
                 std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kVibration) ? kVib[std::clamp(st::get(st::kVibrationStrength), 0, 3)] : "Off");
                 break;
             }
+            case kFpsShowRow: {
+                static const char* const kFpsSize[3] = {"Small", "Medium", "Large"};
+                std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kShowFps) ? kFpsSize[std::clamp(st::get(st::kFpsCounterSize), 0, 2)] : "Off");
+                break;
+            }
+            case kHudRow: {
+                const int o = st::get(st::kHudOpacity);
+                std::snprintf(v, sizeof v, o >= 100 ? "<  %d%% (game)  >" : "<  %d%%  >", o);
+                break;
+            }
+            case kCursorRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kHideCursor) ? "Hidden when still" : "Always shown"); break;
+            case kChimeRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kTrophySound) ? "On" : "Off"); break;
+            case kQteRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kAutoQte) ? "On" : "Off"); break;
+            case kHpRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kCheatHealth) ? "On" : "Off"); break;
+            case kMpRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kCheatMagic) ? "On" : "Off"); break;
+            case kRageRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kCheatRage) ? "On" : "Off"); break;
+            case kCostumeRow:
+                if (const int c = platform::pc_assist::costume()) std::snprintf(v, sizeof v, "<  Costume %d  >", c);
+                else std::snprintf(v, sizeof v, "<  Game's choice  >");
+                break;
+            case kWideRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kWideScreen) ? "Fill the screen" : "16:9 (game)"); break;
+            case kOrbRow: {
+                static const char* const kTimes[4] = {"x1 (game)", "x2", "x5", "x10"};
+                std::snprintf(v, sizeof v, "<  %s  >", kTimes[std::clamp(st::get(st::kOrbMultiplier), 0, 3)]);
+                break;
+            }
             default: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kBackgroundAudio) ? "On" : "Muted"); break;
             }
             text(c, c_k2 + 60 * k, y, v, 22 * k, dim ? kDim : selr ? kSelected : kGold, 1);
-            const char* note = row == kResRow && ups_on ? "upscaler on" : row == kTexRow ? "anisotropic, next start" : nullptr;
+            const char* note = row == kResRow && ups_on ? "upscaler on"
+                             : row == kTexRow                ? "anisotropic, next start"
+                             : row == kFpsShowRow            ? "F3"
+                             : row == kHudRow                ? "in play"
+                             : row == kQteRow                ? "button prompts done for you"
+                             : row >= kHpRow && row <= kOrbRow ? "cheat"
+                             : row == kWideRow               ? "wide screens"
+                             : row == kCostumeRow            ? "any mode, its effects stay"
+                             : nullptr;
             if (note) text(c, c_name + wn + 14 * k, y, note, 14 * k, kDim, 0);
         } else if (row >= kFovRow && row <= kDistRow) {   // (PC feature) the camera
             const int v = st::get(cam_key(row));

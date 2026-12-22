@@ -137,6 +137,7 @@ std::atomic<int> g_photo{kOff};   // photo mode's state
 std::atomic<int> g_free{kOff};    // the debug free camera's state (kOff / kStarting / kFlying)
 std::atomic<bool> g_help{true};   // photo mode's help shown
 uint64_t g_reads = 0, g_play_read = ~0ull >> 1;
+std::atomic<uint64_t> g_play_ms{0};  // (issue #111) when the game last ran a playing frame (GetTickCount64)
 std::atomic<uint64_t> g_ctl_ms{0};   // (the overlay) when the Controller Display was last drawn (GetTickCount64)
 std::atomic<uint64_t> g_game_ms{0};  // when the game was last in play or a menu over it (note_flow)
 std::atomic<bool> g_flow_seen{false};   // a game's flow runs (not the launcher, gamesel.exe, whose Back is Circle)
@@ -587,7 +588,16 @@ void filter_pad(bindings::Ps3Pad& p, bool focused) {
 // ---------------------------------------------------------------------------------------------------------
 // the games' hooks
 
-void note_play_frame() { g_play_read = g_reads; }
+void note_play_frame() {
+    g_play_read = g_reads;
+    g_play_ms = GetTickCount64();
+}
+
+float hud_opacity() {
+    const int o = st::get(st::kHudOpacity);
+    if (o >= 100) return 1.0f;
+    return GetTickCount64() - g_play_ms.load() < 150 ? float(o < 0 ? 0 : o) / 100.0f : 1.0f;
+}
 
 void note_flow(bool in_game) {
     g_flow_seen = true;

@@ -41,6 +41,25 @@ enum Key {
     // (PC feature) how hard the motors run while Vibration is on (sdk/pad.cpp cellPadSetActDirect): 0 Light, 1 Original
     // (the games' own levels), 2 Strong, 3 Max (default). In the file by name: VibrationStrength=Light|Original|Strong|Max
     kVibrationStrength,
+    // (PC test feature) the DLSS model (NGX render preset for every mode): 0 Auto (the DLSS DLL's own pick), 1 preset K
+    // (DLSS 4 transformer), 2 preset M (DLSS 4.5), 3 preset L (DLSS 4.5). In the file by name: DLSSModel=Auto|K|M|L
+    kDlssModel,
+    // (PC features, requests #79 #106 #111 #97)
+    kFpsCounterSize,  // the frame rate counter's size: 0 Small, 1 Medium, 2 Large (the first one's). In the file by
+                      // name: FPSCounterSize=Small|Medium|Large
+    kHideCursor,      // 1: the mouse pointer is hidden over the game's picture until the mouse moves (back after
+                      // 2 seconds still), 0 always shown
+    kHudOpacity,      // the HUD's opacity in play, percent (100 the game's own; menus are not changed)
+    kTrophySound,     // 1: a short chime with a trophy's pop-up (the port's own sound), 0 silent
+    kAutoQte,         // (request #11) 1: the games' quick-time prompts answered for the player (platform/pc_assist.h)
+    // (request #13) cheats, all off by default (platform/pc_assist.h): the meters kept full, the red orbs multiplied
+    kCheatHealth,     // 1: health kept full
+    kCheatMagic,      // 1: magic kept full
+    kCheatRage,       // 1: the rage meter kept full (once the game has given the rage)
+    kOrbMultiplier,   // red orbs picked up count 0: x1, 1: x2, 2: x5, 3: x10
+    kWideScreen,      // (requests #31, #48, #116) 1: a window wider than 16:9 filled with a wider view (platform/pc_wide.h)
+    kTextureDump,     // (request #19, file only) 1: each texture written to textures/dump/<game>/ (platform/rsx/tex_pack.h)
+    kCostume,         // (request #87) a new game's costume: 0 the game's choice, 1.. the game's costumes (pc_assist.h)
     kKeyCount
 };
 

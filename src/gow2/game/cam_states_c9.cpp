@@ -13,7 +13,7 @@
 extern "C" {
 extern gowc::be<gowc::u32> g_007f0e78[5];   // the effect of each kind: 0 CameraFilter, 1 Fog, 2 FSWarp, 3 Bloom, 4 CameraSway
 extern gowc::u8 g_0058cd9c[];               // the "GrowCharInstanceData" dyna descriptor (unit_inits.cpp)
-extern gowc::u8 g_0058cfb4[];               // the "ConcussionInstanceData" dyna descriptor (unit_inits.cpp)
+extern gowc::u8 g_0058cfb4[0x14];           // the "ConcussionInstanceData" dyna descriptor (unit_inits.cpp)
 }
 
 namespace gowc::engine {

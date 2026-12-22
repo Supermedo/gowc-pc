@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "gowc/game.h"
+#include "platform/pc_assist.h"
 #include "gow1/engine/object.h"
 #include "gow1/game/actor.h"
 #include "gow1/game/game_object.h"
@@ -56,6 +57,7 @@ void player_gain(PlayerCtl* p, f32 health, f32 magic, f32 orbs) {
         if (v >= top) v = top;
         magic_now() = v;
     }
+    orbs *= platform::pc_assist::orb_multiplier();   // PC feature (request #13; 1 unless set)
     if (!(orbs <= 0.0f)) player_set_orbs(p, s32(u16(svar<be<u16>>(0x3fc))) + s32(orbs));
     player_hint(p, 2);
     at<be<u32>>(p, 0x1b0) = 1u;

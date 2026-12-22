@@ -10,6 +10,7 @@
 
 extern "C" {
 extern gowc::u8 g_005775b8[0x3b4];          // the hero state (hero_stats2.cpp)
+extern gowc::u8 g_00577a24[0x98];           // the hero state's +0x46c.. (separate storage, player_steps2.cpp)
 extern gowc::be<gowc::u32> g_005761f4;      // the game object (game_init.cpp)
 extern gowc::be<gowc::u32> g_00576790;      // the "GBL_Global" block
 extern gowc::be<gowc::u32> g_00576758;      // set: no control turn on a camera change (follow_cam2.cpp)
@@ -40,6 +41,9 @@ be<f32>& f(void* base, u32 off) { return at<be<f32>>(base, off); }
 u8* p8(u32 a) { return ptr<u8>(a); }
 
 u8* H() { return g_005775b8; }
+// the hero state's +0x4b4..+0x4d7 (the shown values, the rage icon) lie in 0x577a24 on the PS3, a separate array
+// here: reached from it (fix: H() + 0x4b4 ran past the 0x3b4 array onto the auto-aim data at 0x577a24 +0x34..)
+u8* HX() { return g_00577a24 - 0x46c; }
 u8* gbl() { return p8(u32(g_00576790)); }
 u8* game() { return p8(u32(g_005761f4)); }
 void redraw(u8* g) { game_prompts_redraw2(addr_of(g)); }
@@ -232,19 +236,19 @@ void player_hud2(u8* p) {
         if (p8(u32(w(head, 0))) != head) quiet = bits != 0;
     }
     const bool same = quiet && f32(f(H(), 0x6c)) == 0.0f && !(u32(w(H(), 0xa0)) & 0x20) &&
-                      s32(H()[0x93]) == s32(w(H(), 0x4b4)) && health == f32(f(H(), 0x4b8)) &&
-                      health_top == f32(f(H(), 0x4bc)) && magic == f32(f(H(), 0x4c0)) &&
-                      magic_top == f32(f(H(), 0x4c4)) && rage == f32(f(H(), 0x4c8)) &&
-                      rage_top == f32(f(H(), 0x4cc)) && s32(orbs) == s32(w(H(), 0x4d0));
+                      s32(H()[0x93]) == s32(w(HX(), 0x4b4)) && health == f32(f(HX(), 0x4b8)) &&
+                      health_top == f32(f(HX(), 0x4bc)) && magic == f32(f(HX(), 0x4c0)) &&
+                      magic_top == f32(f(HX(), 0x4c4)) && rage == f32(f(HX(), 0x4c8)) &&
+                      rage_top == f32(f(HX(), 0x4cc)) && s32(orbs) == s32(w(HX(), 0x4d0));
     if (!same) {
-        w(H(), 0x4b4) = u32(H()[0x93]);
-        f(H(), 0x4bc) = health_top;
-        f(H(), 0x4c4) = magic_top;
-        f(H(), 0x4cc) = rage_top;
-        f(H(), 0x4b8) = health;
-        f(H(), 0x4c0) = magic;
-        f(H(), 0x4c8) = rage;
-        w(H(), 0x4d0) = orbs;
+        w(HX(), 0x4b4) = u32(H()[0x93]);
+        f(HX(), 0x4bc) = health_top;
+        f(HX(), 0x4c4) = magic_top;
+        f(HX(), 0x4cc) = rage_top;
+        f(HX(), 0x4b8) = health;
+        f(HX(), 0x4c0) = magic;
+        f(HX(), 0x4c8) = rage;
+        w(HX(), 0x4d0) = orbs;
         f(p, 0x180) = f(gbl(), 0x20);
         w(H(), 0xa0) = u32(w(H(), 0xa0)) | 0x20u;
     } else if (u32(w(game(), 0x1ff0)) == 0) {
@@ -350,8 +354,8 @@ void player_hud2(u8* p) {
     if (u32(w(g, 0x1ff0)) != 0) {
         const u32 a0 = w(H(), 0xa0);
         const u32 on = ((a0 & 0x7c00u) != 0) != ((a0 & 0x8000u) != 0) ? 1u : 0u;
-        if (u32(w(H(), 0x4d4)) != on) {
-            w(H(), 0x4d4) = on;
+        if (u32(w(HX(), 0x4d4)) != on) {
+            w(HX(), 0x4d4) = on;
             w(g, 0x328) = on;
             redraw(g);
         }

@@ -27,6 +27,10 @@ void set_fullscreen(bool on);                  // borderless fullscreen on the w
 // monitor's work area, centred on it; in fullscreen it is the size the window returns to. Saved in settings.ini.
 void set_window_size(uint32_t width, uint32_t height);
 bool has_focus();
+// (PC feature, requests #8 #76) the mouse wheel as two bindable keys: each notch up (dir > 0) or down is a short
+// press (80 ms; notches in a row queue up as presses 130 ms apart, at most 8). note_wheel: the window's thread.
+bool wheel_pulse(int dir);
+void note_wheel(int dir);
 
 // Text after the title ("God of War - SuperMedo | <status>"); empty for the plain title. Thread-safe.
 void set_status(const wchar_t* status);

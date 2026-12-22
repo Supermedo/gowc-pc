@@ -66,7 +66,7 @@ u8* p8(u32 a) { return ptr<u8>(a); }
 // a self-relative word (no shift): its address plus its value; 0 stays 0
 u8* rel(u8* slot) {
     const u32 v = w(slot, 0);
-    return v ? slot + v : nullptr;
+    return v ? ptr<u8>(addr_of(slot) + v) : nullptr;   // (32-bit wrap: offsets may be negative)
 }
 // a 20-bit self-relative offset (the word's top 20 bits; 0: none)
 u8* rel12(u8* slot) {

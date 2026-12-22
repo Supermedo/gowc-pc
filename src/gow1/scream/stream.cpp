@@ -1803,7 +1803,9 @@ s32 dec_open_mem(u32 base, s32* out) {
 }
 
 // @gow1 003f4df8 @gow2 0045f0c8  seek within a mem-range slot; returns offset from base, or -3
-s32 dec_seek_mem(u32 h, s64 off, s32 whence) {
+// (PC: s64, as the PS3 returns it in a 64-bit register (li r3,-3 / extsw): the callers take slot 4 as a 64-bit seek
+// (SeekFn, FileSeekFn), and an s32 -3 read there as 64 bits was 0xfffffffd, so a failed seek looked like success.)
+s64 dec_seek_mem(u32 h, s64 off, s32 whence) {
     u32* slot = dec_slot(h);
     const u32 base = slot[0];
     if (base == 0) return -3;
@@ -1827,7 +1829,7 @@ s32 dec_seek_mem(u32 h, s64 off, s32 whence) {
         return -3;
     }
     slot[1] = pos;
-    return s32(pos - base);
+    return s64(s32(pos - base));   // (extsw)
 }
 
 // @gow1 003f4ea8 @gow2 0045f178

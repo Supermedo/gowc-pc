@@ -198,7 +198,13 @@ void fade_frame2() {
 // @gow2 00267c0c  (GOW1 fade_start 0x171c1c) a fade started from a fade record (0x54 bytes: the keys, the lengths and
 // the values, copied as they are): the colour state (1), the clock at 0, the time left the three lengths' sum
 void fade_start2(const u8* rec) {
-    std::memcpy(reinterpret_cast<u8*>(g_007f0be0), rec, 0x54);   // @lib gow2 0036ade0 memcpy
+    // the PS3 copies the record over 0x7f0be0..0x7f0c33 in one memcpy (@lib gow2 0036ade0, 0x54 bytes): the keys,
+    // the lengths (0x7f0c20) and the 16-bit values (0x7f0c2c). Ours are three arrays, so three copies (fix,
+    // issue #107: the one 0x54 copy into the 0x40 key array aborted the Linux build, "buffer overflow detected",
+    // and on Windows left the values in the wrong slots)
+    std::memcpy(reinterpret_cast<u8*>(g_007f0be0), rec, 0x40);
+    std::memcpy(reinterpret_cast<u8*>(g_007f0c20), rec + 0x40, 0xc);
+    std::memcpy(reinterpret_cast<u8*>(g_007f0c2c), rec + 0x4c, 8);
     g_007f0c44 = 1u;
     *reinterpret_cast<be<u32>*>(&g_0056b8fc) = 0u;
     g_007f0c4c = f32(f32(g_007f0c20[0]) + f32(g_007f0c20[1])) + f32(g_007f0c20[2]);

@@ -141,7 +141,8 @@ void bloom_draw2(Bloom* e) {
 // ---- the params blended from the effect's keys (each key's +8 is a BloomParams block)
 
 // @gow2 0042cf00  out = a + t (b - a) for the three colours and the floats at +0x40; split (+0x58) is set when either
-// is (as 0 / 1). When only one is split its floats are taken as they are.
+// is (as 0 / 1). When only one is split its floats are taken as they are, and the other one's first colour stands
+// for all three of its bands (as fog_params_lerp_colors2: 0x42cf70 / 0x42d00c read it at +0x10 for every band)
 void bloom_params_lerp_colors2(f32 t, const BloomParams* a, const BloomParams* b, BloomParams* out) {
     const u32 sa = u32(a->split) != 0 ? 1 : 0;
     const u32 sb = u32(b->split) != 0 ? 1 : 0;
@@ -150,9 +151,11 @@ void bloom_params_lerp_colors2(f32 t, const BloomParams* a, const BloomParams* b
     be<f32>* fo = &out->_40;
     out->split = sa == sb ? sb : 1;
     for (int i = 0; i < 3; ++i) {
+        const int ia = sa == sb || sa != 0 ? i : 0;
+        const int ib = sa == sb || sb != 0 ? i : 0;
         for (int j = 0; j < 4; ++j) {
-            const f32 x = a->color[i][j];
-            out->color[i][j] = std::fma(t, f32(b->color[i][j]) - x, x);
+            const f32 x = a->color[ia][j];
+            out->color[i][j] = std::fma(t, f32(b->color[ib][j]) - x, x);
         }
         if (sa == sb) {
             const f32 x = fa[i];

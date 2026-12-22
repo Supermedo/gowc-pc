@@ -5,7 +5,7 @@
 #include "gow1/savedata/save_data.h"
 
 extern "C" {
-extern gowc::u8 g_00577ea8[0x7c8];          // the save manager (GOW1 g_save_manager 0x53b188)
+extern gowc::u8 g_00577ea8[0x7d8];          // the save manager (GOW1 g_save_manager 0x53b188)
 extern gowc::u8 g_00543718[0x18];           // the save status (+0 the answer, +8 the check's step, +0xc the screen's, +0x10 the slot)
 extern gowc::be<gowc::u32> g_005761f4;      // the game object
 extern gowc::be<gowc::u32> g_00577e48;      // (flow +0x218) set while the menu is left

@@ -65,9 +65,10 @@ gowc::f64 fn_0031a9dc(gowc::f64 x, gowc::f64 y) { return gowc::ps3std::fmod_d(x,
 // @lib gow1 003211ac strtod @lib gow2 0036ff64 strtod
 gowc::f64 fn_003211ac(const char* s, char** end, long* /*err*/) { return std::strtod(s, end); }
 
-// @lib gow1 00321c88 strtol @lib gow2 00370a40 strtol
+// @lib gow1 00321c88 strtol @lib gow2 00370a40 strtol  the PS3 body with no error word
+gowc::s32 fn_00321940(const char* s, char** end, gowc::u32 base, gowc::s32* err);   // libc_parse.cpp
 gowc::s32 fn_00321c88(const char* s, char** end, int base) {
-    return gowc::s32(std::strtol(s, end, base));
+    return fn_00321940(s, end, gowc::u32(base), nullptr);
 }
 
 // @lib gow1 0031eacc strlen @lib gow2 0036d884 strlen

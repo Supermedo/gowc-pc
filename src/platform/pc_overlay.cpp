@@ -71,8 +71,11 @@ int fps_quads(int h, Quad* out, int max) {
     if (!settings::get(settings::kShowFps) || max <= 0) return 0;
     char digits[8];
     const int nd = std::snprintf(digits, sizeof digits, "%d", std::clamp(shown, 0, 9999));
-    // a digit dh high, dh / 2 wide, segments dh / 8 thick; a gap of dh / 4
-    const float dh = std::max(12.0f, std::round(float(h) * 0.028f)), dw = std::round(dh * 0.5f), t = std::max(2.0f, std::round(dh / 8.0f));
+    // a digit dh high, dh / 2 wide, segments dh / 8 thick; a gap of dh / 4. (issue #79) FPSCounterSize: Large is the
+    // first size, Medium and Small 70 % and 50 % of it
+    static const float kSize[3] = {0.5f, 0.7f, 1.0f};
+    const float scale = kSize[std::clamp(settings::get(settings::kFpsCounterSize), 0, 2)];
+    const float dh = std::max(8.0f, std::round(float(h) * 0.028f * scale)), dw = std::round(dh * 0.5f), t = std::max(1.0f, std::round(dh / 8.0f));
     const float gap = std::round(dh * 0.25f), pad = std::round(dh * 0.35f);
     const float x0 = std::round(dh * 0.5f), y0 = std::round(dh * 0.5f);
     int n = 0;
@@ -104,6 +107,7 @@ int fps_quads(int h, Quad* out, int max) {
 }  // namespace
 
 void add_icon(int action, float x0, float y0, float x1, float y1, float alpha, bool solid, float r, float g, float b) {
+    alpha *= pc_camera::hud_opacity();   // (issue #111) the prompts with the HUD they sit in
     if (alpha <= 0.004f || x1 <= x0 || y1 <= y0) return;
     if (x1 < 0 || y1 < 0 || x0 > 1 || y0 > 1) return;
     // PC feature: a controller preset makes Circle the menus' Back (platform/pc_camera.h): the Back hints show it
@@ -125,6 +129,7 @@ void add_icon(int action, float x0, float y0, float x1, float y1, float alpha, b
 }
 
 void add_text(const char* s, float x, float y, float cap, float alpha) {
+    alpha *= pc_camera::hud_opacity();   // (issue #111)
     if (alpha <= 0.004f || !s) return;
     std::lock_guard lk(g_lock);
     if (g_nbuilding >= kMax) return;

@@ -7,7 +7,7 @@ endif()
 project(gowc_pc CXX)
 # the release version: raise it for every release (the launcher offers a GitHub release whose tag is higher;
 # src/gamesel/updater.h)
-set(GOWC_VERSION "0.1.10")
+set(GOWC_VERSION "0.1.15")
 # the exe icons (res/*.rc, res/*.ico: tools/make_icons.py)
 if(WIN32)
   enable_language(RC)
@@ -112,7 +112,11 @@ endif()
 foreach(G 1 2)
   if(WIN32)
     add_executable(gow${G} ${ENGINE_SRC} ${GOW${G}_SRC} res/gow${G}.rc)
-    target_link_options(gow${G} PRIVATE ${GOWC_LINK_LOW} -static -Wl,--stack,8388608)
+    # (issue #99) a Windows program, no console: started from Steam Big Picture, the console window that came
+    # with it took the focus when the game window closed and then closed too, so nothing had the focus and the
+    # controller did nothing in Big Picture until a mouse click. The log is gowc.log; stdout / stderr still reach a
+    # file or pipe they are redirected to.
+    target_link_options(gow${G} PRIVATE ${GOWC_LINK_LOW} -static -Wl,--stack,8388608 -mwindows)
   else()
     add_executable(gow${G} ${ENGINE_SRC} ${GOW${G}_SRC})
     target_link_options(gow${G} PRIVATE ${GOWC_LINK_LOW})
@@ -134,7 +138,7 @@ if(WIN32)
   if(GOWC_DEV_COPY)   # development builds look for updates only with GOWC_UPDATE_URL
     target_compile_definitions(gamesel PRIVATE GOWC_DEV_BUILD)
   endif()
-  target_link_options(gamesel PRIVATE ${GOWC_LINK_LOW} -static -Wl,--stack,8388608)
+  target_link_options(gamesel PRIVATE ${GOWC_LINK_LOW} -static -Wl,--stack,8388608 -mwindows)   # (issue #99, as the games)
   set_target_properties(gamesel PROPERTIES EXCLUDE_FROM_ALL ON)
 endif()
 

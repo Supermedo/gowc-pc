@@ -17,7 +17,6 @@ extern gowc::be<gowc::u32> g_00577968;    // the player
 extern gowc::be<gowc::u32> g_00577518;    // the object handle table
 extern gowc::be<gowc::u32> g_00576790;    // the "GBL_Global" block
 extern gowc::be<gowc::u32> g_007eec74[];  // the instances' child-list slots by class
-extern gowc::be<gowc::u32> g_007efb84;    // the pool of the Hermes beam holders' list nodes
 extern gowc::be<gowc::u32> g_006b9ce8;    // the default collision level
 extern gowc::u8 g_005775b8[0x3b4];        // the hero state (+0x54 flags)
 extern gowc::u8 g_0058da44[0x3c];         // the time bar's state (fates_bar2.cpp): +8 the beam holders' list
@@ -169,7 +168,9 @@ void hermes_beam_state_c10(u32 state, engine::C4Obj* co, u32 rec) {
     w(st, 0x14) = 0u;
     hermes_holder_hang_b2(st);
     if (w(p8(w(st, 0xc)), 0x48)) w(st, 0x14) = u32(w(st, 0x14)) | 1u;
-    u8* n = static_cast<u8*>(mem::pool_alloc(ptr<mem::Pool>(u32(g_007efb84))));
+    // 0x7efb84 is the boot heap layout's node pool (g_heaps.pool_12), not a word of its own: the port once read an
+    // unset placeholder here, so the first beam on the Sisters of Fate island crashed (issue #98)
+    u8* n = static_cast<u8*>(mem::pool_alloc(mem::g_heaps.pool_12.get()));
     u8* list = g_0058da44;
     w(n, 4) = 0u;
     w(n, 8) = state;
