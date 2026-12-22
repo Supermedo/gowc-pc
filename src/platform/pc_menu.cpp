@@ -733,7 +733,7 @@ void draw(ui::Canvas& c) {
                              : row == kHudRow                ? "in play"
                              : row == kQteRow                ? "button prompts done for you"
                              : row >= kHpRow && row <= kOrbRow ? "cheat"
-                             : row == kWideRow               ? "wide screens"
+                             : row == kWideRow               ? "16:9 only for now"
                              : row == kCostumeRow            ? "any mode, its effects stay"
                              : nullptr;
             if (note) text(c, c_name + wn + 14 * k, y, note, 14 * k, kDim, 0);

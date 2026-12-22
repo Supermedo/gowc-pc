@@ -53,7 +53,7 @@ void scene_view_construct(SceneView* v) {
     v->targets.scissor_inset = 0;
     for (auto& c : v->targets.color) c = nullptr;
     for (int i = 0; i < 16; ++i) v->projection[i] = (i % 5 == 0) ? 1.0f : 0.0f;
-    v->aspect = 1.33f;
+    v->aspect = 16.0f / 9.0f;   // PC feature: scene views use the fixed 16:9 game output
     v->fov = 0.785398185f;
     v->znear = 1.0f;
     v->zfar = 10000.0f;

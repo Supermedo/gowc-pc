@@ -80,26 +80,22 @@ void shadow_camera(engine::Mat4* M) {
 // @gow2 002b70d4  the device's aspect
 f32 gfx_aspect_now() { return gfx_aspect(g_gfx.get()); }
 
-// @gow2 00299040  GS perspective from the packet's camera blob (after +0x30: x, unused, near, far); the aspect
+// @gow2 00299040  GS perspective from the packet's camera blob (after +0x30: x, unused, near, far); PS3 aspect
 // is the packet's view's (+0xe8 -> +0x3b0) when above 0, else the device's (GOW1 0x1a20d0 takes a 4:3 flag)
-void gs_draw_projection(const u8* cam, u32 use_4_3, engine::Mat4* out) {
-    const u8* view = ptr<u8>(*reinterpret_cast<const be<u32>*>(cam + 0xe8));
+void gs_draw_projection(const u8* cam, u32, engine::Mat4* out) {
     const u8* c = cam + 0x30;
-    f32 aspect = *reinterpret_cast<const be<f32>*>(view + 0x3b0);
     const f32 near_n = -f32(*reinterpret_cast<const be<f32>*>(c + 8));
     const f32 x = *reinterpret_cast<const be<f32>*>(c);
     const f32 far_v = *reinterpret_cast<const be<f32>*>(c + 0xc);
     const f32 hyp = std::sqrt(fmsub(x, x, 1.0f));
-    // PC feature: Flash and screen-space draws pass use_4_3 to keep their fixed UI aspect, as in GOW1.
-    if (use_4_3) aspect = 4.0f / 3.0f;
-    else if (aspect <= 0.0f) aspect = gfx_aspect_now();
+    const f32 aspect = gfx_aspect_now();   // PC feature: all game draws use the fixed 16:9 output aspect
     for (int i = 0; i < 16; i++) out->m[i] = 0.0f;
     out->m[11] = -1.0f;
     const f32 s = (1.0f / hyp) * near_n;
     const f32 z = -far_v * 1.25f;
     const f32 n2 = near_n + near_n;
     const f32 denom = near_n - z;
-    out->m[0] = n2 / (s + s) / platform::wide::factor();   // PC feature (requests #31 #48 #116, platform/pc_wide.h)
+    out->m[0] = n2 / (s + s) / platform::wide::factor();   // PC feature: fixed 16:9 output (platform/pc_wide.h)
     const f32 sa = s / aspect;
     out->m[10] = z / denom;
     out->m[5] = n2 / (sa + sa);

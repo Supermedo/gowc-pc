@@ -52,13 +52,13 @@ const f32 kDefaultTan = std::bit_cast<f32>(0x3f1135fcu);   // 0.56723 when there
 }  // namespace
 
 // @gow1 001a20d0  GS perspective from the camera blob (after +0x30: x, unused, near, far)
-void gs_draw_projection(const u8* cam, u32 use_4_3, Mat4* out) {
+void gs_draw_projection(const u8* cam, u32, Mat4* out) {
     cam += 0x30;
     const f32 x = f32(*reinterpret_cast<const be<f32>*>(cam));
     const f32 near_n = -f32(*reinterpret_cast<const be<f32>*>(cam + 8));
     const f32 far_v = f32(*reinterpret_cast<const be<f32>*>(cam + 0xc));
     const f32 hyp = std::sqrt(x * x - 1.0f);
-    const f32 aspect = use_4_3 ? std::bit_cast<f32>(0x3faaaaabu) : gfx_aspect(g_gfx.get());
+    const f32 aspect = gfx_aspect(g_gfx.get());   // PC feature: all game draws use the fixed 16:9 output aspect
     for (int i = 0; i < 16; i++) out->m[i] = 0.0f;
     out->m[11] = -1.0f;
     f32 s = (1.0f / hyp) * near_n;
@@ -67,7 +67,7 @@ void gs_draw_projection(const u8* cam, u32 use_4_3, Mat4* out) {
     const f32 denom = near_n - z;
     out->m[14] = (near_n * z) / denom;
     out->m[10] = z / denom;
-    out->m[0] = n2 / (s + s) / platform::wide::factor();   // PC feature (requests #31 #48 #116, platform/pc_wide.h)
+    out->m[0] = n2 / (s + s) / platform::wide::factor();   // PC feature: fixed 16:9 output (platform/pc_wide.h)
     s = s / aspect;
     out->m[5] = n2 / (s + s);
 }
@@ -106,7 +106,7 @@ void view_set_projection(View* v) {
     f32 d = gfx_aspect(g_gfx) * (f32(v->vp_x1) - f32(v->vp_x0));
     ty = ty / d;
     v->tan_y = ty;
-    v->tan_x = f32(v->tan_x) * platform::wide::factor();   // PC feature (wide screens, platform/pc_wide.h): Hor+
+    v->tan_x = f32(v->tan_x) * platform::wide::factor();   // PC feature: expansion disabled for fixed 16:9 output
 
     f32 n = v->near_plane, f = v->far_plane;
     f32 tx = v->tan_x;
