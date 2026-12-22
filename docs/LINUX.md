@@ -60,7 +60,7 @@ Steam and ProtonPlus are **not required** to play on Linux. Release AppImages bu
    - **ISO** — pick a decrypted `.iso` of the disc.
 4. The launcher validates your copy (`PARAM.SFO`, `gow_i1080.gtf`, `gow1.psarc`, `gow2.psarc`) and writes `gowc.ini` automatically using Wine `Z:\` paths with `updates=off` (so updates are handled cleanly by Gear Lever / the AppImage). Once valid, it takes you straight to the main menu to launch **God of War** or **God of War II**.
 
-You can change your game copy at any time from the main menu (press `X` / `□` on a controller, `J` on keyboard, or open **Options**). From **Options -> Game Settings**, you can also edit `settings.ini` directly (display mode, window size, render scale, DLSS/FSR upscaler, sharpness, VSync, unlocked FPS, max FPS, anti-aliasing, texture filtering, button icons, vibration, and background audio) without touching your custom `Bind.*` controls.
+You can change your game copy at any time from the main menu (press `X` / `□` on a controller, `J` on keyboard, or open **Options**). From **Options -> Game Settings**, you can configure display mode (windowed/fullscreen), aspect ratio (16:9 game or fill the screen), render scale, DLSS/FSR upscaler, sharpness, VSync, unlocked FPS, max FPS, anti-aliasing, texture filtering, button icons, vibration, and background audio without touching your custom `Bind.*` controls.
 
 ---
 

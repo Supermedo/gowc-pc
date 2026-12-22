@@ -21,7 +21,6 @@ static inline short GetAsyncKeyState(int) { return 0; }
 #include "platform/rsx/upscale.h"
 #include "platform/settings.h"
 #include "platform/trophies.h"
-#include "platform/window.h"
 
 namespace gowc::platform::pc_menu {
 namespace {
@@ -33,13 +32,14 @@ using Clock = std::chrono::steady_clock;
 constexpr auto kGuardMax = std::chrono::seconds(1);   // (issue #80) the close guard's longest (poll)
 
 // the list: 0 the icon set, 1..3 the upscaler (PC: DLSS / FSR), 4..5 the camera (PC feature: pc_camera.h; the right
-// stick's layout and photo mode are on the games' own Controller Display screen), 6..15 the display and game
+// stick's layout and photo mode are on the games' own Controller Display screen), 6+ the display and game
 // settings (PC feature, k20: what the other launcher's Game Settings page offered, here instead), the PS3
 // inputs, then the controls key, reset, close
 constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kDlssRow = 3, kSharpRow = 4, kFovRow = 5, kDistRow = 6,
-              kDispRow = 7, kWinRow = 8, kResRow = 9, kVsyncRow = 10, kFpsRow = 11, kMaxFpsRow = 12, kAaRow = 13,
+              kDispRow = 7, kWideRow = 8, kResRow = 9, kVsyncRow = 10, kFpsRow = 11, kMaxFpsRow = 12, kAaRow = 13,
               kTexRow = 14, kVibRow = 15, kAudioRow = 16, kFpsShowRow = 17, kHudRow = 18, kCursorRow = 19, kChimeRow = 20,
-              kQteRow = 21, kHpRow = 22, kMpRow = 23, kRageRow = 24, kOrbRow = 25, kWideRow = 26, kCostumeRow = 27, kFirstAction = 28, kKeyRow = kFirstAction + bd::kActionCount,
+              kQteRow = 21, kHpRow = 22, kMpRow = 23, kRageRow = 24, kOrbRow = 25, kCostumeRow = 26, kFirstAction = 27,
+              kKeyRow = kFirstAction + bd::kActionCount,
               kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kExtraRow = kCloseRow + 1, kExtraMax = 4,
               kTrophyRow = kExtraRow + kExtraMax, kRows = kTrophyRow + 1;
 constexpr int kVisible = 11;   // list lines shown at once
@@ -74,25 +74,15 @@ void ups_step(int row, int dir) {
 st::Key cam_key(int row) { return row == kFovRow ? st::kCameraFov : st::kCameraDistance; }
 void cam_step(int row, int dir) { st::set(cam_key(row), st::get(cam_key(row)) + dir * 5); }   // (clamped to the range)
 
-// (PC feature, k20) the display and game rows (settings.ini Fullscreen, WindowWidth / WindowHeight, RenderScale /
-// RenderHeight, VSync, UnlockedFPS, MaxFPS, AntiAliasing, TextureFilter, Vibration, BackgroundAudio). They apply at
+// (PC feature, k20) the display and game rows (settings.ini Fullscreen, RenderScale / RenderHeight, VSync, UnlockedFPS,
+// MaxFPS, AntiAliasing, TextureFilter, Vibration, BackgroundAudio). They apply at
 // once; the texture filter only to the samplers the renderer makes from then on (all of them at the next start).
 bool game_row(int row) { return row >= kDispRow && row <= kCostumeRow; }
-struct WinSize { int w, h; };
-constexpr WinSize kSizes[] = {{1280, 720}, {1280, 800}, {1920, 1080}, {2560, 1440}, {3440, 1440}, {3840, 2160}};
-constexpr int kSizeCount = int(sizeof kSizes / sizeof kSizes[0]);
 constexpr int kMaxFpsSteps[] = {0, 60, 90, 120, 144, 165, 240};   // 0: the monitor's refresh rate
 constexpr int kMaxFpsCount = int(sizeof kMaxFpsSteps / sizeof kMaxFpsSteps[0]);
 constexpr int kResLines[] = {720, 1080, 1440, 2160};   // RenderScale 1, RenderHeight 1080, RenderScale 2, 3
 constexpr int kResCount = 4;
 
-int nearest_size() {
-    const long long a = 1LL * st::get(st::kWindowWidth) * st::get(st::kWindowHeight);
-    int best = 0;
-    for (int i = 1; i < kSizeCount; ++i)
-        if (std::llabs(1LL * kSizes[i].w * kSizes[i].h - a) < std::llabs(1LL * kSizes[best].w * kSizes[best].h - a)) best = i;
-    return best;
-}
 int max_fps_index() {
     const int v = st::get(st::kMaxFps);
     int best = 0;
@@ -109,28 +99,18 @@ int res_index() {
     return best;
 }
 void res_set(int i) {
-    if (kResLines[i] == 1080) {   // (issue #51) 1080p is RenderHeight; the window goes to 1920x1080 as RenderScale's do
+    if (kResLines[i] == 1080) {
         st::set(st::kRenderHeight, 1080);
-        window::set_window_size(1920, 1080);
     } else {
         st::set(st::kRenderHeight, 0);
         st::set(st::kRenderScale, kResLines[i] / 720);
     }
 }
 void toggle(st::Key k) { st::set(k, st::get(k) ? 0 : 1); }
-// win_idx: the size picked while the screen is open (the window may come out smaller, fitted to the screen)
-void game_step(int row, int dir, int& win_idx) {
+void game_step(int row, int dir) {
     switch (row) {
     case kDispRow: toggle(st::kFullscreen); break;
-    case kWinRow:
-        if (win_idx < 0) win_idx = nearest_size();
-        win_idx = (win_idx + dir + kSizeCount) % kSizeCount;
-        window::set_window_size(uint32_t(kSizes[win_idx].w), uint32_t(kSizes[win_idx].h));
-        break;
-    case kResRow:   // (a resolution sizes the window too: the Window size row shows the window's own size again)
-        res_set((res_index() + dir + kResCount) % kResCount);
-        win_idx = -1;
-        break;
+    case kResRow: res_set((res_index() + dir + kResCount) % kResCount); break;
     case kVsyncRow: toggle(st::kVSync); break;
     case kFpsRow: toggle(st::kUnlockedFps); break;
     case kMaxFpsRow: st::set(st::kMaxFps, kMaxFpsSteps[(max_fps_index() + dir + kMaxFpsCount) % kMaxFpsCount]); break;
@@ -174,7 +154,7 @@ std::vector<int> rows_of(int mode) {
     std::vector<int> r;
     if (mode == kModeSettings) {
         // (k20) display first, then the picture, the frame rate, the camera, the rest
-        for (int i : {kDispRow, kWinRow, kWideRow, kResRow, kUpsRow, kUpsModeRow, kDlssRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
+        for (int i : {kDispRow, kWideRow, kResRow, kUpsRow, kUpsModeRow, kDlssRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
                       kMaxFpsRow, kFpsShowRow, kFovRow, kDistRow, kHudRow, kQteRow, kCostumeRow, kHpRow, kMpRow, kRageRow, kOrbRow, kVibRow, kAudioRow,
                       kChimeRow, kCursorRow})
             r.push_back(i);
@@ -208,7 +188,6 @@ struct State {
     int ask = -1;             // the row showing its "press again" question (Reset to defaults, an extra row's ask)
     int guard = 0;            // after closing: frames the game still sees an idle pad (until all is let go)
     Clock::time_point guard_start;   // (issue #80) when the guard began: it ends after kGuardMax at the latest
-    int win_idx = -1;         // (k20) the window size picked on the Window size row since the screen opened
     int tsel = 0, ttop = 0;   // (PC feature) the Trophies page: the trophy selected, the first one shown
 };
 std::mutex g_lock;
@@ -412,7 +391,7 @@ void run(const bd::RawPad* p, bool focused) {
     } else if (g.sel >= kFovRow && g.sel <= kDistRow && (e.left || e.right)) {
         cam_step(g.sel, e.right ? 1 : -1);
     } else if (game_row(g.sel) && (e.left || e.right)) {
-        game_step(g.sel, e.right ? 1 : -1, g.win_idx);
+        game_step(g.sel, e.right ? 1 : -1);
     } else if (action_row) {
         if (e.left) g.col = (g.col + 2) % 3;
         if (e.right) g.col = (g.col + 1) % 3;
@@ -430,7 +409,7 @@ void run(const bd::RawPad* p, bool focused) {
         } else if (g.sel >= kUpsRow && g.sel <= kSharpRow) {
             ups_step(g.sel, 1);
         } else if (game_row(g.sel)) {
-            game_step(g.sel, 1, g.win_idx);
+            game_step(g.sel, 1);
         } else if (action_row) {
             g.capture = g.col < 2 ? 1 : 2;
             g.armed = false;
@@ -446,7 +425,7 @@ void run(const bd::RawPad* p, bool focused) {
                     bd::set_icon_mode(0);
                 } else {
                     for (int r = kFovRow; r <= kDistRow; ++r) st::set(cam_key(r), 100);   // (PC feature)
-                    // (k20) every other row of the screen too, the window size and fullscreen last
+                    // (k20) every other row of the screen too
                     for (st::Key key : {st::kUpscaler, st::kUpscaleMode, st::kDlssModel, st::kSharpness, st::kRenderHeight,
                                         st::kRenderScale, st::kVSync, st::kUnlockedFps, st::kMaxFps,
                                         st::kAntiAliasing, st::kTextureFilter, st::kVibration, st::kVibrationStrength, st::kBackgroundAudio,
@@ -455,9 +434,6 @@ void run(const bd::RawPad* p, bool focused) {
                                         st::kWideScreen, st::kCostume,
                                         st::kFullscreen})
                         st::set(key, st::default_value(key));
-                    window::set_window_size(uint32_t(st::default_value(st::kWindowWidth)),
-                                            uint32_t(st::default_value(st::kWindowHeight)));
-                    g.win_idx = -1;
                 }
                 g.ask = -1;
             } else {
@@ -499,7 +475,6 @@ void open(Mode mode) {
     g.sel = mode == kModeBindings ? kFirstAction : mode == kModeTrophies ? kTrophyRow : rows_of(mode).front();
     g.top = 0;
     g.tsel = g.ttop = 0;
-    g.win_idx = -1;
     g.capture = 0;
     g.ask = -1;
     g_edges = Edges{};
@@ -694,27 +669,20 @@ void draw(ui::Canvas& c) {
             // (the note after the row's name: under Controller it ran into "<  NVIDIA DLSS  >")
             if (row == kUpsRow && !none) text(c, c_name + wn + 14 * k, y, "applies at once", 14 * k, kDim, 0);
         } else if (game_row(row)) {   // (PC feature, k20) the display and game rows
-            static const char* const kNames[] = {"Display mode", "Window size", "Resolution", "VSync", "Frame rate",
+            static const char* const kNames[] = {"Display mode", "Aspect ratio", "Resolution", "VSync", "Frame rate",
                                                  "Max FPS", "Anti-aliasing", "Texture filtering", "Vibration",
                                                  "Background audio", "FPS counter", "HUD opacity", "Mouse pointer",
                                                  "Trophy sound", "Auto QTE", "Infinite health", "Infinite magic",
-                                                 "Infinite rage", "Red orbs", "Aspect ratio", "New game costume"};
+                                                 "Infinite rage", "Red orbs", "New game costume"};
             static const char* const kTex[3] = {"Game's own", "8x", "16x"};   // (anisotropic)
             const bool ups_on = ups_shown() != 0, unlocked = st::fps_unlocked(), full = st::get(st::kFullscreen) != 0;
-            // (dim: the row does nothing now. Resolution and anti-aliasing with an upscaler on, Max FPS at 60, the
-            // window size in fullscreen; they can still be set)
-            const bool dim = ((row == kResRow || row == kAaRow) && ups_on) || (row == kMaxFpsRow && !unlocked) ||
-                             (row == kWinRow && full);
+            // (dim: the row does nothing now. Resolution and anti-aliasing with an upscaler on, Max FPS at 60)
+            const bool dim = ((row == kResRow || row == kAaRow) && ups_on) || (row == kMaxFpsRow && !unlocked);
             const float wn = text(c, c_name, y, kNames[row - kDispRow], 22 * k, dim ? kDim : ts, 0);
             char v[64];
             switch (row) {
             case kDispRow: std::snprintf(v, sizeof v, "<  %s  >", full ? "Fullscreen" : "Windowed"); break;
-            case kWinRow: {
-                const int w = s.win_idx >= 0 ? kSizes[s.win_idx].w : st::get(st::kWindowWidth);
-                const int h = s.win_idx >= 0 ? kSizes[s.win_idx].h : st::get(st::kWindowHeight);
-                std::snprintf(v, sizeof v, "<  %d x %d  >", w, h);
-                break;
-            }
+            case kWideRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kWideScreen) ? "Fill the screen" : "16:9 (game)"); break;
             case kResRow: std::snprintf(v, sizeof v, "<  %dp  >", res_lines()); break;
             case kVsyncRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kVSync) ? "On" : "Off"); break;
             case kFpsRow: std::snprintf(v, sizeof v, "<  %s  >", unlocked ? "Unlocked" : "60 FPS"); break;
@@ -751,7 +719,6 @@ void draw(ui::Canvas& c) {
                 if (const int c = platform::pc_assist::costume()) std::snprintf(v, sizeof v, "<  Costume %d  >", c);
                 else std::snprintf(v, sizeof v, "<  Game's choice  >");
                 break;
-            case kWideRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kWideScreen) ? "Fill the screen" : "16:9 (game)"); break;
             case kOrbRow: {
                 static const char* const kTimes[4] = {"x1 (game)", "x2", "x5", "x10"};
                 std::snprintf(v, sizeof v, "<  %s  >", kTimes[std::clamp(st::get(st::kOrbMultiplier), 0, 3)]);

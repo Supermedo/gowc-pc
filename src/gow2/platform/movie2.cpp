@@ -238,10 +238,14 @@ void movie_run2() {
         movie_clock2();
         movie_draw_pictures2(skip_prompt_expires);
         if (g_mt_on) mt = mt_now();
+        const auto* pad = reinterpret_cast<const be<u32>*>(g_00822544 + 0x28);   // pad 0: held, held before
+        const u32 held = pad[0];
+        // PC feature: hold Cross for 1.25 seconds to skip a movie, with the same prompt and stale-input guard as GOW1.
+        if (movie_cross_skip_hold(held, u32(pad[1]), stale, ps2clock::timebase(), skip_hold_started,
+                                  skip_prompt_expires))
+            return movie_end2();
         // PC harness (no PS3 counterpart): also honour runtime var movie_skip (off by default, no PS3 change when 0).
         if ((m.skippable || bool(gowc::harness::g_var_movie_skip)) && --skip_wait < 0) {
-            const auto* pad = reinterpret_cast<const be<u32>*>(g_00822544 + 0x28);   // pad 0: held, held before
-            const u32 held = pad[0];
             const u32 released = (held ^ u32(pad[1])) & ~held & ~stale;
             if (released & (0x40 | 0x20 | 0x80)) {   // cross, circle, square
                 if (released & 0x10) m.skip_requested = 1;

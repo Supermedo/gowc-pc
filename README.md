@@ -86,9 +86,10 @@ the F1 screen (upscaler, sharpness). They're saved to `settings.ini` next to the
 between the menu's 720p / 1440p / 4K, put `RenderHeight=1080` (or any height) in `settings.ini`; `RenderHeight=0` goes
 back to the menu's choice.
 
-**Wide screens.** On the F1 screen set **Aspect ratio** to *Fill the screen*: a 21:9 or 32:9 screen shows a wider
-view instead of black bars, while the HUD, menus and movies stay 16:9 in the middle. The picture is drawn at the
-render resolution's width, so for a sharp image pick one at least as wide as your screen (for 3440x1440, 2160p or
+**Different aspect ratios.** **Aspect ratio: 16:9 (game)** fits the complete game image uniformly within the window,
+leaving black bars where needed. **Fill the screen** adapts only the 3D view to the window's shape; fixed-aspect HUD
+elements, menus, sprites, movies and the PC overlay remain centered and keep their proportions. The picture is drawn at
+the render resolution's width, so for a sharp image pick one at least as wide as your screen (for 3440x1440, 2160p or
 `RenderHeight=1935`).
 
 **Mods and texture packs.** Both games read a `mods` folder next to the exes: a file there takes the place of the

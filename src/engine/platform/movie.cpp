@@ -34,13 +34,13 @@
 #include "gow1/sound/sound_init.h"
 #include "platform/input_bindings.h"
 #include "platform/pc_overlay.h"
+#include "platform/pc_wide.h"
 #if GOWC_GAME == 2
 namespace gowc::snd { void sound_groups_fade2(s32 in, u32 mask); }   // 0x2a7b90 (src/gow2/sound/sound_banks.cpp)
 #endif
 #include "sdk/libc.h"
 #include "sdk/ps3_api.h"
 #include "engine/platform/movie.h"
-#include "platform/pc_wide.h"
 
 extern "C" {
 extern gowc::u8 g_006cfe0c[0x194];   // the sound settings (level_sets.cpp): +0x34 the class 24 manager
@@ -122,6 +122,10 @@ void movie_fit_quad(be<f32>* corners, u16 width, u16 height, u8 aspect_ratio_inf
         corners[i] = f32(corners[i]) * scale_x;
         corners[i + 1] = f32(corners[i + 1]) * scale_y;
     }
+    // PC feature: undo the present blit's horizontal expansion so movies keep their aspect in Fill the screen mode.
+    const f32 wide = platform::wide::factor();
+    if (wide != 1.0f)
+        for (int i = 0; i < 8; i += 2) corners[i] = f32(corners[i]) / wide;
 }
 
 namespace {

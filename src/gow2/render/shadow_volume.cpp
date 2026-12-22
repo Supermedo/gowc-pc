@@ -82,7 +82,7 @@ f32 gfx_aspect_now() { return gfx_aspect(g_gfx.get()); }
 
 // @gow2 00299040  GS perspective from the packet's camera blob (after +0x30: x, unused, near, far); the aspect
 // is the packet's view's (+0xe8 -> +0x3b0) when above 0, else the device's (GOW1 0x1a20d0 takes a 4:3 flag)
-void gs_draw_projection(const u8* cam, u32, engine::Mat4* out) {
+void gs_draw_projection(const u8* cam, u32 use_4_3, engine::Mat4* out) {
     const u8* view = ptr<u8>(*reinterpret_cast<const be<u32>*>(cam + 0xe8));
     const u8* c = cam + 0x30;
     f32 aspect = *reinterpret_cast<const be<f32>*>(view + 0x3b0);
@@ -90,7 +90,9 @@ void gs_draw_projection(const u8* cam, u32, engine::Mat4* out) {
     const f32 x = *reinterpret_cast<const be<f32>*>(c);
     const f32 far_v = *reinterpret_cast<const be<f32>*>(c + 0xc);
     const f32 hyp = std::sqrt(fmsub(x, x, 1.0f));
-    if (aspect <= 0.0f) aspect = gfx_aspect_now();
+    // PC feature: Flash and screen-space draws pass use_4_3 to keep their fixed UI aspect, as in GOW1.
+    if (use_4_3) aspect = 4.0f / 3.0f;
+    else if (aspect <= 0.0f) aspect = gfx_aspect_now();
     for (int i = 0; i < 16; i++) out->m[i] = 0.0f;
     out->m[11] = -1.0f;
     const f32 s = (1.0f / hyp) * near_n;
