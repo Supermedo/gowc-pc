@@ -703,5 +703,152 @@ class TestScanTags(unittest.TestCase):
         self.assertIsNone(symbols.ps3_to_native(self.tags, tbl, "gow1", 0xDEADBEEF))
 
 
+# ---------------------------------------------------------------------------
+# Synthetic ELF64 builder & native Linux symbol tests
+# ---------------------------------------------------------------------------
+
+def _build_synthetic_elf64(
+    *,
+    raw_symbols: Sequence[Tuple[str, int, int, int, int]] = (),
+    build_id: bytes | None = None,
+) -> bytes:
+    """Build a minimal valid little-endian ELF64 binary with .text/.data/.symtab/.strtab/.shstrtab."""
+    # Sections: 0=NULL, 1=.text, 2=.data, 3=.symtab, 4=.strtab, 5=.shstrtab, [6=.note.gnu.build-id]
+    shstr_chunks = [b"\x00"]
+    shstr_off: Dict[str, int] = {}
+
+    def intern_sh(name: str) -> int:
+        if name not in shstr_off:
+            shstr_off[name] = sum(len(c) for c in shstr_chunks)
+            shstr_chunks.append(name.encode("ascii") + b"\x00")
+        return shstr_off[name]
+
+    str_chunks = [b"\x00"]
+    str_off: Dict[str, int] = {}
+
+    def intern_str(name: str) -> int:
+        if name not in str_off:
+            str_off[name] = sum(len(c) for c in str_chunks)
+            str_chunks.append(name.encode("utf-8") + b"\x00")
+        return str_off[name]
+
+    for nm in (".text", ".data", ".symtab", ".strtab", ".shstrtab"):
+        intern_sh(nm)
+    if build_id is not None:
+        intern_sh(".note.gnu.build-id")
+
+    # Symbol table: entry 0 is STN_UNDEF
+    sym_entries = [struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0)]
+    for name, st_value, st_size, st_info, st_shndx in raw_symbols:
+        sym_entries.append(struct.pack("<IBBHQQ", intern_str(name), st_info, 0, st_shndx, st_value, st_size))
+    symtab_bytes = b"".join(sym_entries)
+    strtab_bytes = b"".join(str_chunks)
+    shstrtab_bytes = b"".join(shstr_chunks)
+
+    note_bytes = b""
+    if build_id is not None:
+        name_b = b"GNU\x00"
+        desc_pad = (-len(build_id)) & 3
+        note_bytes = struct.pack("<III", len(name_b), len(build_id), 3) + name_b + build_id + (b"\x00" * desc_pad)
+
+    ehdr_size = 64
+    text_off = ehdr_size
+    text_bytes = b"\x90" * 0x100
+    data_off = text_off + len(text_bytes)
+    data_bytes = b"\x00" * 0x100
+    symtab_off = data_off + len(data_bytes)
+    strtab_off = symtab_off + len(symtab_bytes)
+    shstrtab_off = strtab_off + len(strtab_bytes)
+    note_off = shstrtab_off + len(shstrtab_bytes)
+    shdr_off = note_off + len(note_bytes)
+
+    # SHT_NULL=0, SHT_PROGBITS=1, SHT_SYMTAB=2, SHT_STRTAB=3, SHT_NOTE=7
+    # SHF_WRITE=1, SHF_ALLOC=2, SHF_EXECINSTR=4
+    shdrs = [
+        struct.pack("<IIQQQQIIQQ", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        struct.pack("<IIQQQQIIQQ", shstr_off[".text"], 1, 2 | 4, 0x401000, text_off, len(text_bytes), 0, 0, 16, 0),
+        struct.pack("<IIQQQQIIQQ", shstr_off[".data"], 1, 2 | 1, 0x402000, data_off, len(data_bytes), 0, 0, 8, 0),
+        struct.pack("<IIQQQQIIQQ", shstr_off[".symtab"], 2, 0, 0, symtab_off, len(symtab_bytes), 4, 1, 8, 24),
+        struct.pack("<IIQQQQIIQQ", shstr_off[".strtab"], 3, 0, 0, strtab_off, len(strtab_bytes), 0, 0, 1, 0),
+        struct.pack("<IIQQQQIIQQ", shstr_off[".shstrtab"], 3, 0, 0, shstrtab_off, len(shstrtab_bytes), 0, 0, 1, 0),
+    ]
+    if build_id is not None:
+        shdrs.append(
+            struct.pack("<IIQQQQIIQQ", shstr_off[".note.gnu.build-id"], 7, 2, 0x400200, note_off, len(note_bytes), 0, 0, 4, 0)
+        )
+
+    ehdr = struct.pack(
+        "<16sHHIQQQIHHHHHH",
+        b"\x7fELF\x02\x01\x01" + b"\x00" * 9,  # ELF64 little-endian v1
+        3,              # ET_DYN (PIE)
+        62,             # EM_X86_64
+        1,              # EV_CURRENT
+        0x401000,       # e_entry
+        0,              # e_phoff
+        shdr_off,       # e_shoff
+        0,              # e_flags
+        ehdr_size,      # e_ehsize
+        56,             # e_phentsize
+        0,              # e_phnum
+        64,             # e_shentsize
+        len(shdrs),     # e_shnum
+        5,              # e_shstrndx
+    )
+    return ehdr + text_bytes + data_bytes + symtab_bytes + strtab_bytes + shstrtab_bytes + note_bytes + b"".join(shdrs)
+
+
+REAL_LINUX_GOW1 = os.path.join(_REPO_ROOT, "build", "linux", "gow1")
+
+
+class TestElf64Symbols(unittest.TestCase):
+    def test_synthetic_elf64_load_lookup_find_nearest(self) -> None:
+        # STT_OBJECT=1, STT_FUNC=2, STB_GLOBAL=1 => st_info = (bind<<4)|type
+        raw_syms = [
+            ("_ZN4gowc6engine10game_frameEv", 0x401010, 0x40, (1 << 4) | 2, 1),
+            ("g_0053aaa4", 0x402008, 4, (1 << 4) | 1, 2),
+            ("helper_fn", 0x401060, 0x20, (0 << 4) | 2, 1),
+            ("undef_sym", 0, 0, (1 << 4) | 2, 0),  # SHN_UNDEF must be ignored
+        ]
+        blob = _build_synthetic_elf64(raw_symbols=raw_syms)
+        with tempfile.TemporaryDirectory(prefix="gowc_elf_sym_") as tmp:
+            path = os.path.join(tmp, "gow1")
+            with open(path, "wb") as fp:
+                fp.write(blob)
+            tbl = symbols.load(path, use_external_demangler=False)
+
+        self.assertEqual(tbl.image_base, 0)
+        self.assertEqual(tbl.lookup("gowc::engine::game_frame"), 0x401010)
+        self.assertEqual(tbl.lookup("_ZN4gowc6engine10game_frameEv"), 0x401010)
+        self.assertEqual(tbl.lookup("g_0053aaa4"), 0x402008)
+        self.assertEqual(tbl.lookup("helper_fn"), 0x401060)
+        self.assertIsNone(tbl.lookup("undef_sym"))
+
+        found = tbl.find("game_frame")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0], ("gowc::engine::game_frame", 0x401010))
+
+        hit = tbl.nearest(0x401028)
+        self.assertIsNotNone(hit)
+        assert hit is not None
+        name, off = hit
+        self.assertEqual(name, "gowc::engine::game_frame")
+        self.assertEqual(off, 0x18)
+
+        sec_names = [s.name for s in tbl.sections]
+        self.assertIn(".text", sec_names)
+        self.assertIn(".data", sec_names)
+
+    @unittest.skipUnless(os.path.isfile(REAL_LINUX_GOW1), f"{REAL_LINUX_GOW1} not present")
+    def test_real_native_linux_gow1_elf(self) -> None:
+        tbl = symbols.load(REAL_LINUX_GOW1, use_external_demangler=False)
+        self.assertEqual(tbl.image_base, 0)
+        self.assertGreater(len(tbl), 1000)
+        va = tbl.lookup("g_0053aaa4")
+        self.assertIsNotNone(va)
+        self.assertGreater(va or 0, 0)
+        tags = symbols.scan_tags(SRC_ROOT)
+        self.assertEqual(symbols.ps3_to_native(tags, tbl, "gow1", 0x0053AAA4), va)
+
+
 if __name__ == "__main__":
     unittest.main()

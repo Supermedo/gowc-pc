@@ -626,6 +626,39 @@ void cam_local_set(engine::Camera* c, const engine::Mat4& m) {
 engine::Camera* game_cam(u8* cam) { return at<bep<engine::Camera>>(cam, 8).get(); }
 CamMode* cur_mode(u8* cam) { return ptr<CamMode>(u32(at<be<u32>>(cam, 0x174))); }
 
+// PC feature (no PS3 counterpart): solid-wall segment raycast for pc_camera::gameplay (issue #100: prevents
+// CameraDistance > 100% and right-stick orbit nudge from pushing the camera behind level walls/ceilings/floors).
+// Saves and restores g_coll_query / g_coll_hit so game physics are completely untouched.
+bool gow1_cam_wall_ray(const float from[3], const float to[3], float* hit_dist) {
+    auto* world = static_cast<engine::ObjClass*>(g_00563984.get());
+    if (!world) return false;
+    const engine::CollQuery saved_q = engine::g_coll_query;
+    const engine::CollHit saved_h = engine::g_coll_hit;
+    engine::CollQuery& q = engine::g_coll_query;
+    q = engine::CollQuery{};
+    q._00 = 0x80000000u;     // static level sheets only (ignores creatures, Kratos, triggers)
+    q.mask = 0x0d330042u;    // skip water / camera / non-solid sheets (matches blood_spots.cpp)
+    q.flags = 2u;            // nearest contact
+    const s32 hit = engine::level_hit_segment(
+        world, engine::Vec4{from[0], from[1], from[2], 1.0f}, engine::Vec4{to[0], to[1], to[2], 1.0f});
+    bool blocked = false;
+    if (hit != 0) {
+        const float dx = f32(engine::g_coll_hit.point.x) - from[0];
+        const float dy = f32(engine::g_coll_hit.point.y) - from[1];
+        const float dz = f32(engine::g_coll_hit.point.z) - from[2];
+        const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (std::isfinite(d)) {
+            *hit_dist = d;
+            blocked = true;
+        }
+    }
+    engine::g_coll_query = saved_q;
+    engine::g_coll_hit = saved_h;
+    return blocked;
+}
+
+engine::Camera* g_photo_cam = nullptr;   // PC feature: camera pointer active when photo mode started
+
 }  // namespace
 
 // PC feature (no PS3 counterpart): photo mode's camera (platform/pc_camera.h), from the playing frame while the
@@ -639,13 +672,18 @@ void pc_photo_camera_frame() {
         render::ViewLink* first = vp->cameras.next.get();
         if (first && first != head) c = first->camera.get();
     }
-    if (!c || s16(c->joint) != -1) {   // (none, or one carried by a joint: not flown)
+    if (!c || s16(c->joint) != -1 || (g_photo_cam && g_photo_cam != c)) {
+        g_photo_cam = nullptr;
         platform::pc_camera::photo_abort();
         return;
     }
     float m[16], f = f32(c->fov);
     for (int i = 0; i < 16; ++i) m[i] = f32(c->local.m[i]);
-    if (!platform::pc_camera::photo_frame(m, &f)) return;
+    if (!platform::pc_camera::photo_frame(m, &f)) {
+        g_photo_cam = nullptr;
+        return;
+    }
+    g_photo_cam = platform::pc_camera::photo_active() ? c : nullptr;
     engine::Mat4 pc;
     for (int i = 0; i < 16; ++i) pc.m[i] = m[i];
     cam_local_set(c, pc);
@@ -833,13 +871,28 @@ void cam_follow_frame(u8* cam) {
     at<be<f32>>(cam, 0x754) = 0.0f;
     engine::Camera* gc = game_cam(cam);
     {
-        // PC feature (no PS3 counterpart): the camera options - field of view, distance, nudge, the debug free
-        // camera (platform/pc_camera.h; all off: nothing changes). The point looked at is the head mode's. The
-        // listener below keeps the PS3's matrix.
+        // PC feature (no PS3 counterpart): the camera options - field of view, distance (clamped against level walls),
+        // nudge, the debug free camera (platform/pc_camera.h; all off: nothing changes). Yields to exact PS3 framing
+        // (weight = 0) during cutscenes / QTEs (controls locked), scripted focus pans, animated fly-in cameras, or
+        // when a higher-priority script camera owns The_Viewport. The listener below keeps the PS3's matrix.
+        bool yield_ps3 = game_var0() != 0 || focused;
+        if (!yield_ps3 && cur->anim != 0 && cur->volume) {
+            if (engine::Obj* a = engine::camera_owner_anim(reinterpret_cast<engine::Obj*>(cur->volume.get()))) {
+                const f32 alen = engine::anim_player_length(a);
+                if (alen > 0.0f && engine::anim_player_time(a) < alen) yield_ps3 = true;
+            }
+        }
+        if (!yield_ps3) {
+            if (auto* vp = at<bep<render::View>>(cam, 0xc).get()) {
+                auto* vhead = reinterpret_cast<render::ViewLink*>(&vp->cameras);
+                render::ViewLink* first = vp->cameras.next.get();
+                if (first && first != vhead && first->camera.get() != gc) yield_ps3 = true;
+            }
+        }
         float m[16], f = f32(fov);
         for (int i = 0; i < 16; ++i) m[i] = f32(out.m[i]);
         const float focus[3] = {f32(cur->look.point[0]), f32(cur->look.point[1]), f32(cur->look.point[2])};
-        if (platform::pc_camera::gameplay(m, &f, focus)) {
+        if (platform::pc_camera::gameplay(m, &f, focus, yield_ps3 ? 0.0f : 1.0f, gow1_cam_wall_ray)) {
             engine::Mat4 pc;
             for (int i = 0; i < 16; ++i) pc.m[i] = m[i];
             cam_local_set(gc, pc);

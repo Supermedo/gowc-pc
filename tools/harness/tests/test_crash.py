@@ -23,6 +23,7 @@ from gowc_harness.mcp_server import HarnessMCPServer  # noqa: E402
 
 REPO_ROOT = HARNESS_ROOT.parents[1]
 BUILT_GOW1 = REPO_ROOT / "build" / "harness" / "cmake" / "gow1.exe"
+BUILT_LINUX_GOW1 = REPO_ROOT / "build" / "linux" / "gow1"
 
 
 def _report(**over) -> dict:
@@ -453,6 +454,135 @@ class TestRealExe(unittest.TestCase):
         self.assertEqual(f["function"], "gowc::engine::game_frame")
         self.assertEqual(f["function_offset"], 9)
         self.assertIn("@gow1 001bded4", f["ps3"])
+
+
+def _build_elf64_with_build_id(build_id: bytes, fn_name: str = "_ZN4gowc6engine10game_frameEv", fn_va: int = 0x401010) -> bytes:
+    """Minimal ELF64 with .text, .symtab, .strtab, .shstrtab, and NT_GNU_BUILD_ID note."""
+    shstr = b"\x00.text\x00.symtab\x00.strtab\x00.shstrtab\x00.note.gnu.build-id\x00"
+    strtab = b"\x00" + fn_name.encode("utf-8") + b"\x00"
+    symtab = struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0) + struct.pack("<IBBHQQ", 1, (1 << 4) | 2, 0, 1, fn_va, 0x40)
+    note_name = b"GNU\x00"
+    desc_pad = (-len(build_id)) & 3
+    note = struct.pack("<III", len(note_name), len(build_id), 3) + note_name + build_id + (b"\x00" * desc_pad)
+    text = b"\x90" * 0x100
+
+    ehdr_sz = 64
+    phdr_off = ehdr_sz
+    phdr_sz = 56
+    text_off = phdr_off + phdr_sz
+    sym_off = text_off + len(text)
+    str_off = sym_off + len(symtab)
+    shstr_off = str_off + len(strtab)
+    note_off = shstr_off + len(shstr)
+    shdr_off = note_off + len(note)
+
+    # PT_NOTE=4, PF_R=4
+    phdr = struct.pack("<IIQQQQQQ", 4, 4, note_off, 0x400200, 0x400200, len(note), len(note), 4)
+    shdrs = b"".join([
+        struct.pack("<IIQQQQIIQQ", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+        struct.pack("<IIQQQQIIQQ", shstr.index(b".text"), 1, 6, 0x401000, text_off, len(text), 0, 0, 16, 0),
+        struct.pack("<IIQQQQIIQQ", shstr.index(b".symtab"), 2, 0, 0, sym_off, len(symtab), 3, 1, 8, 24),
+        struct.pack("<IIQQQQIIQQ", shstr.index(b".strtab"), 3, 0, 0, str_off, len(strtab), 0, 0, 1, 0),
+        struct.pack("<IIQQQQIIQQ", shstr.index(b".shstrtab"), 3, 0, 0, shstr_off, len(shstr), 0, 0, 1, 0),
+        struct.pack("<IIQQQQIIQQ", shstr.index(b".note.gnu.build-id"), 7, 2, 0x400200, note_off, len(note), 0, 0, 4, 0),
+    ])
+    ehdr = struct.pack(
+        "<16sHHIQQQIHHHHHH",
+        b"\x7fELF\x02\x01\x01" + b"\x00" * 9,
+        3, 62, 1, 0x401000, phdr_off, shdr_off, 0, ehdr_sz, phdr_sz, 1, 64, 6, 4,
+    )
+    return ehdr + phdr + text + symtab + strtab + shstr + note + shdrs
+
+
+class TestLinuxElfCrash(unittest.TestCase):
+    def test_elf_identity_matching_and_summarize(self) -> None:
+        bid = bytes.fromhex("deadbeef0123456789abcdef0011223344556677")
+        blob = _build_elf64_with_build_id(bid)
+        with tempfile.TemporaryDirectory(prefix="gowc_elf_crash_") as tmp:
+            exe_path = Path(tmp) / "gow1"
+            exe_path.write_bytes(blob)
+
+            ident = crash.elf_identity(exe_path)
+            self.assertIsNotNone(ident)
+            assert ident is not None
+            self.assertEqual(ident["build_id"], bid.hex())
+            self.assertEqual(ident["file_size"], len(blob))
+
+            rep = _report(
+                exe={
+                    "name": "gow1",
+                    "path": str(exe_path),
+                    "base": "0x555555000000",
+                    "size": "0x500000",
+                    "preferred_base": "0x0",
+                    "build_id": bid.hex(),
+                    "file_size": hex(len(blob)),
+                },
+                exception={
+                    "code": "11",
+                    "name": "SIGSEGV",
+                    "address": "0x555555401019",
+                    "module": "gow1",
+                    "offset": "0x401019",
+                    "access": "write",
+                    "target": "0x10",
+                    "target_kind": "null pointer (+offset)",
+                },
+                stack=[{"addr": "0x555555401019", "module": "gow1", "offset": "0x401019"}],
+                stack_scan=[],
+                minidump={"file": "", "written": False},
+            )
+            path = _write(Path(tmp) / crash.CRASH_JSON, rep)
+            found, matched = crash.find_exe(rep, path)
+            self.assertEqual(found, exe_path)
+            self.assertTrue(matched)
+
+            s = crash.summarize(path, use_addr2line=False)
+            self.assertTrue(s["exe_matches_crash"])
+            self.assertIsNone(s["minidump"])
+            self.assertEqual(s["stack"][0]["function"], "gowc::engine::game_frame")
+            self.assertEqual(s["stack"][0]["function_offset"], 9)
+            self.assertIn("SIGSEGV", s["text"])
+            self.assertNotIn("minidump", s["text"])
+
+            # Mismatched build_id must flag exe_matches_crash=False
+            rep["exe"]["build_id"] = "00" * 20
+            path2 = _write(Path(tmp) / "mismatch.json", rep)
+            s2 = crash.summarize(path2, exe=str(exe_path), use_addr2line=False)
+            self.assertFalse(s2["exe_matches_crash"])
+
+    @unittest.skipUnless(BUILT_LINUX_GOW1.is_file(), "build/linux/gow1 not built")
+    def test_real_linux_elf_identity_and_symbolize(self) -> None:
+        ident = crash.elf_identity(BUILT_LINUX_GOW1)
+        self.assertIsNotNone(ident)
+        assert ident is not None
+        self.assertTrue(ident["build_id"])
+        table = symbols.load(str(BUILT_LINUX_GOW1), use_external_demangler=False)
+        va = table.lookup("gowc::engine::game_frame")
+        self.assertIsNotNone(va)
+        assert va is not None
+        off = va + 5
+        rep = _report(
+            exe={
+                "name": "gow1",
+                "path": str(BUILT_LINUX_GOW1),
+                "base": "0x550000000000",
+                "size": "0x5000000",
+                "preferred_base": "0x0",
+                "build_id": ident["build_id"],
+                "file_size": hex(ident["file_size"]),
+            },
+            stack=[{"addr": hex(0x550000000000 + off), "module": "gow1", "offset": hex(off)}],
+            stack_scan=[],
+            minidump={"file": "", "written": False},
+        )
+        with tempfile.TemporaryDirectory(prefix="gowc_elf_real_") as tmp:
+            path = _write(Path(tmp) / crash.CRASH_JSON, rep)
+            s = crash.summarize(path, exe=str(BUILT_LINUX_GOW1), use_addr2line=False)
+        self.assertTrue(s["exe_matches_crash"])
+        self.assertEqual(s["stack"][0]["function"], "gowc::engine::game_frame")
+        self.assertEqual(s["stack"][0]["function_offset"], 5)
+        self.assertIn("@gow1 001bded4", s["stack"][0]["ps3"])
 
 
 if __name__ == "__main__":

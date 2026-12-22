@@ -584,6 +584,72 @@ class TestMockGame(unittest.TestCase):
             lt = c.log_tail(max=-5)
             self.assertEqual(lt["lines"], [])
 
+    def test_v0115_settings_button_icons_and_fps_limit(self) -> None:
+        with HarnessClient(port=self.game.port) as c:
+            res = c.request("settings_get")
+            keys = res["settings"]
+            self.assertEqual(len(keys), 37)
+            for expected in (
+                "ShowFPS",
+                "FPSCounterSize",
+                "HideCursor",
+                "HUDOpacity",
+                "TrophySound",
+                "AutoQTE",
+                "CheatHealth",
+                "CheatMagic",
+                "CheatRage",
+                "OrbMultiplier",
+                "WideScreen",
+                "TextureDump",
+                "Costume",
+                "ExperimentalCameraWarned",
+                "RenderHeight",
+                "CameraFov",
+                "CameraDistance",
+                "PhotoMode",
+                "ControlPreset",
+                "CustomButtons",
+                "CustomFlags",
+                "VibrationStrength",
+                "DLSSModel",
+            ):
+                self.assertIn(expected, keys)
+
+            # Set and verify values & clamping
+            c.request("settings_set", name="RenderHeight", value="1080")
+            c.request("settings_set", name="ShowFPS", value="1")
+            c.request("settings_set", name="FPSCounterSize", value="Medium")
+            c.request("settings_set", name="VibrationStrength", value="Strong")
+            c.request("settings_set", name="DLSSModel", value="K")
+            c.request("settings_set", name="CameraFov", value="999")
+            c.request("settings_set", name="CameraDistance", value="10")
+            c.request("settings_set", name="ControlPreset", value="Modern")
+
+            got = c.request("settings_get")["settings"]
+            self.assertEqual(got["RenderHeight"], 1080)
+            self.assertEqual(got["ShowFPS"], 1)
+            self.assertEqual(got["FPSCounterSize"], "Medium")
+            self.assertEqual(got["VibrationStrength"], "Strong")
+            self.assertEqual(got["DLSSModel"], "K")
+            self.assertEqual(got["CameraFov"], 150)
+            self.assertEqual(got["CameraDistance"], 80)
+            self.assertEqual(got["ControlPreset"], "Modern")
+
+            # button_icons command and fps_limit runtime var
+            bi = c.request("button_icons")
+            self.assertTrue(bi["ok"])
+            self.assertEqual(bi["mode"], "auto")
+            self.assertIn(bi["shown"], ("xbox", "ps", "kb"))
+            bi2 = c.request("button_icons", mode="ps")
+            self.assertEqual(bi2["mode"], "ps")
+            self.assertEqual(bi2["shown"], "ps")
+
+            v = c.request("var_set", name="fps_limit", value=120)
+            self.assertEqual(v["value"], 120)
+            vg = c.request("var_get", name="fps_limit")
+            self.assertEqual(vg["value"], 120)
+
 
 if __name__ == "__main__":
     unittest.main()

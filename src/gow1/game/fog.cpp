@@ -10,6 +10,7 @@
 #include "gow1/mem/heap.h"
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
+#include "platform/pc_camera.h"   // PC feature: visibility eye anchor (issue #100)
 #include "sdk/libc.h"
 
 extern "C" {
@@ -175,6 +176,13 @@ u32 fog_level_seen(u8* level) {
     pos.y = f32(m->m[13]);
     pos.z = f32(m->m[14]);
     pos.w = f32(m->m[15]);
+    // PC feature (no PS3 counterpart): anchor fog visibility-zone check to the PS3 eye when pc_camera displaced it.
+    float vis_eye[3];
+    if (platform::pc_camera::visibility_eye(vis_eye)) {
+        pos.x = vis_eye[0];
+        pos.y = vis_eye[1];
+        pos.z = vis_eye[2];
+    }
     return engine::vis_zones_see_level(zones, pos, level);
 }
 

@@ -602,6 +602,7 @@ u32 game_prompt_take_request2() {
 void game_flow_play_frame2() {
     u8* game = ptr<u8>(u32(g_005761f4));
     if (u32(g_00577e54)) {
+        platform::pc_camera::photo_abort();   // PC feature: never enter death flow with photo mode stuck active
         g_00577e50 = 1;
         g_00577e54 = 0;
         g_00577e58 = 0;
@@ -610,6 +611,7 @@ void game_flow_play_frame2() {
         return;
     }
     if (u32(g_00577e58)) {
+        platform::pc_camera::photo_abort();   // PC feature
         g_00577e54 = 0;
         g_00577e58 = 0;
         game_hud_off2(game, 1);
@@ -617,6 +619,7 @@ void game_flow_play_frame2() {
         return;
     }
     if (u32(g_00577e5c) || u32(g_00577e60)) {
+        platform::pc_camera::photo_abort();   // PC feature
         g_00577e5c = 0;
         g_00577e60 = 0;
         game_hud_off2(game, 1);
@@ -1704,9 +1707,21 @@ void game_flow_frame2() {
             if ((pad | disc_removed_frame2()) != 0) return;
         }
     }
-    // PC feature: in play or a menu over it (paused 0xc, 0xd): the controller presets' Start / Select swap applies there
-    // (platform/pc_camera.h)
-    platform::pc_camera::note_flow(s32(g_00577de8) >= 0xb && s32(g_00577de8) <= 0xd);
+    // PC feature: in play (0xb) or a menu over it (paused 0xc, 0xd): exact flow state for Start / Select swap,
+    // Circle-back, presets, and safe photo-mode entry/abort (platform/pc_camera.h)
+    {
+        const s32 st = s32(g_00577de8);
+        const bool in_play = st == 0xb;
+        const bool movie = s32(media::g_movie.stage) != 0;
+        const u8* game_obj = ptr<u8>(u32(g_005761f4));
+        const bool popup = game_obj && (u32(*reinterpret_cast<const be<u32>*>(game_obj + 0x1fa4)) != 0 ||
+                                        u32(*reinterpret_cast<const be<u32>*>(game_obj + 0x1fa0)) != 0);
+        const bool dying = u32(g_00577e54) != 0 || u32(g_00577e58) != 0 || u32(g_00577e5c) != 0 || u32(g_00577e60) != 0;
+        const bool fading = !u32(g_00577e48) && f32(g_00577e18) > 0.0f;
+        const LevelSystem2& ls = level_system2();
+        const bool can_photo = in_play && !movie && !popup && !dying && !fading && u32(ls.command) == 0 && s32(ls.count) == 0;
+        platform::pc_camera::note_flow(st >= 0xb && st <= 0xd, in_play, can_photo);
+    }
     if (s32(g_00577de8) == 0xc) {
         game_flow_paused_frame2();
         return;

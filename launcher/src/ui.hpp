@@ -138,6 +138,7 @@ private:
     void cancel_setting_edit();
     void append_setting_edit_text(const char* utf8);
     void on_reset_game_settings();
+    void on_confirm_experimental_warning(bool accept);
     void on_reset_controls();
     void begin_control_capture(int row_idx, int slot);
     void apply_captured_vk(uint16_t vk);
@@ -166,6 +167,8 @@ private:
 
     bool requires_compat_layer() const;
     bool using_native_linux() const;
+    bool has_proton_runner() const;
+    bool can_launch_gamesel() const;
     bool supports_steam_shortcuts() const;
     bool binaries_ready() const;
     bool disc_ready() const;
@@ -254,6 +257,10 @@ private:
     bool editing_select_all_ = false;
     bool editing_caret_visible_ = true;
     uint64_t editing_started_ms_ = 0;
+    bool exp_warn_open_ = false;
+    std::string exp_warn_row_id_;
+    int exp_warn_delta_ = 0;
+    int exp_warn_btn_ = 0;  // 0 = I Understand, 1 = Cancel
 
     ControlsConfig controls_;
     int controls_scroll_ = 0;

@@ -80,7 +80,7 @@ if [[ -z "${VERSION}" ]]; then
     if [[ -f "${REPO_ROOT}/CMakeLists.txt" ]]; then
         VERSION="$(sed -n 's/.*set(\s*GOWC_VERSION\s*"\([^"]*\)").*/\1/p' "${REPO_ROOT}/CMakeLists.txt" | head -n1)"
     fi
-    VERSION="${VERSION:-0.1.4}"
+    VERSION="${VERSION:-0.1.15}"
 fi
 VERSION="${VERSION#v}"
 VERSION="${VERSION#V}"
@@ -195,11 +195,23 @@ if [[ -n "${NATIVE_DIR}" && -d "${NATIVE_DIR}" ]]; then
     done
     if [[ -d "${NATIVE_DIR}/lib" ]]; then
         mkdir -p "${OUT_APPDIR}/usr/share/gowc/native/lib"
+        declare -A seen_native_libs=()
         while IFS= read -r -d '' nlib; do
-            nbase="$(basename "${nlib}")"
-            cp -L "${nlib}" "${OUT_APPDIR}/usr/share/gowc/native/lib/${nbase}"
+            real_lib="$(readlink -f "${nlib}")"
+            [[ -f "${real_lib}" ]] || continue
+            if [[ -n "${seen_native_libs["${real_lib}"]:-}" ]]; then
+                continue
+            fi
+            soname=""
+            if command -v readelf >/dev/null 2>&1; then
+                soname="$(readelf -d "${real_lib}" 2>/dev/null | sed -n 's/.*(SONAME).*Library soname: \[\([^]]*\)\].*/\1/p' | head -n1)"
+            fi
+            nbase="${soname:-$(basename "${nlib}")}"
+            seen_native_libs["${real_lib}"]="${nbase}"
+            cp -L "${real_lib}" "${OUT_APPDIR}/usr/share/gowc/native/lib/${nbase}"
             strip --strip-unneeded "${OUT_APPDIR}/usr/share/gowc/native/lib/${nbase}" 2>/dev/null || true
-        done < <(find "${NATIVE_DIR}/lib" -maxdepth 1 \( -type f -o -type l \) -name '*.so*' -print0)
+            chmod 0755 "${OUT_APPDIR}/usr/share/gowc/native/lib/${nbase}"
+        done < <(find "${NATIVE_DIR}/lib" -maxdepth 1 \( -type f -o -type l \) -name '*.so*' -print0 | sort -z)
     fi
     if [[ -d "${NATIVE_DIR}/licenses" ]]; then
         mkdir -p "${OUT_APPDIR}/usr/share/gowc/native/licenses"

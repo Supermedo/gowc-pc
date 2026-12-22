@@ -4,6 +4,7 @@
 #pragma once
 #ifndef _WIN32
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <dlfcn.h>
@@ -199,10 +200,14 @@ inline bool init_subsystem_locked(SDL_InitFlags flags) {
 }
 
 // Shared keyboard snapshot updated on the window/event thread, read lock-free from input_bindings.cpp.
-// Indexed by Win32 VK code (0..255).
-inline bool (&key_state())[256] {
-    static bool state[256] = {};
+// Indexed by Win32 VK code (0..255). Atomic bytes prevent cross-thread data races.
+inline std::atomic<uint8_t> (&key_state())[256] {
+    static std::atomic<uint8_t> state[256] = {};
     return state;
+}
+
+inline bool key_down(int vk) {
+    return vk > 0 && vk < 256 && key_state()[vk].load(std::memory_order_relaxed) != 0;
 }
 
 // Convert SDL3 USB-HID scancode table into Win32 VK_* key_state[] snapshot.
@@ -257,7 +262,8 @@ inline void update_key_state_from_sdl(const bool* sc, int num) {
     next[0x11] = next[0xA2] || next[0xA3];   // VK_CONTROL
     next[0x10] = next[0xA0] || next[0xA1];   // VK_SHIFT
     next[0x12] = next[0xA4] || next[0xA5];   // VK_MENU
-    std::memcpy(key_state(), next, sizeof next);
+    auto& dst = key_state();
+    for (int i = 0; i < 256; ++i) dst[i].store(next[i] ? 1u : 0u, std::memory_order_relaxed);
 }
 
 }  // namespace gowc::platform::sdl3

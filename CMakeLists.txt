@@ -18,7 +18,11 @@ endif()
 
 add_compile_options(-Wall -Wno-unused-variable -Wno-unused-function -fno-strict-aliasing)
 if(NOT WIN32)
-  add_compile_options(-fno-pie -mcmodel=small -fno-toplevel-reorder -fstack-reuse=none -Wno-unknown-pragmas -Wno-invalid-offsetof)
+  add_compile_options(-fno-pie -mcmodel=small -fno-strict-overflow -fno-toplevel-reorder -fstack-reuse=none -Wno-unknown-pragmas -Wno-invalid-offsetof)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # Match tools/linux/build_linux.py: prevent GCC DSE/loop miscompiles on decompiled PS3 code
+    add_compile_options(-fno-tree-dse -fno-dse -fno-aggressive-loop-optimizations)
+  endif()
 endif()
 
 # Game data structures hold 32-bit addresses; the exe image (globals, functions) and the game arena must

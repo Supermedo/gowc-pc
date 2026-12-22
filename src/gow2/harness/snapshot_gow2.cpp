@@ -17,6 +17,7 @@
 #include "gow2/harness/harness_gow2.h"
 #include "gowc/types.h"
 #include "platform/harness/harness.h"
+#include "platform/harness/internal.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_00577968;      // PlayerCtl2* (+4 creature, cr+4 WorldNode)
@@ -175,21 +176,22 @@ void cmd_snapshot_save2(const Args& in, Reply& out) {
     }
     at_m<be<u32>>(g_snapshot_stage2, kGow2ChecksumOffset) = compute_save_checksum2(g_snapshot_stage2);
 
-    std::FILE* fp = std::fopen(path.c_str(), "wb");
+    const std::string resolved = detail::full_path_utf8(path);
+    std::FILE* fp = detail::open_file_utf8(resolved, "wb");
     if (!fp) {
-        out.fail("snapshot_save could not open output file: " + path);
+        out.fail("snapshot_save could not open output file: " + resolved);
         return;
     }
     const size_t written = std::fwrite(g_snapshot_stage2, 1, sizeof(g_snapshot_stage2), fp);
     const int closed = std::fclose(fp);
     if (written != sizeof(g_snapshot_stage2) || closed != 0) {
-        out.fail("snapshot_save failed writing output file: " + path);
+        out.fail("snapshot_save failed writing output file: " + resolved);
         return;
     }
 
     const SavedHeaderInfo2 hdr = parse_saved_header2(g_snapshot_stage2);
     std::vector<std::string> slots = {hdr.slots[0], hdr.slots[1]};
-    out.set_str("path", path);
+    out.set_str("path", resolved);
     out.set_int("bytes", bytes);
     out.set_int("file_bytes", kGow2SaveSize);
     out.set_str("level", hdr.primary_level);
@@ -233,9 +235,10 @@ void cmd_snapshot_load2(const Args& in, Reply& out) {
         return;
     }
 
-    std::FILE* fp = std::fopen(path.c_str(), "rb");
+    const std::string resolved = detail::full_path_utf8(path);
+    std::FILE* fp = detail::open_file_utf8(resolved, "rb");
     if (!fp) {
-        out.fail("snapshot_load could not open file: " + path);
+        out.fail("snapshot_load could not open file: " + resolved);
         return;
     }
     const size_t got = std::fread(g_snapshot_stage2, 1, sizeof(g_snapshot_stage2), fp);

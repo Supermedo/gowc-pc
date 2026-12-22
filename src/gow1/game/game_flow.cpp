@@ -879,9 +879,15 @@ void game_flow_frame() {
         if (disc_removed_frame() != 0) return;
     }
     const u32 state = u32(flow_state());
-    // PC feature: in play or a menu over it (pause 12, the menus over the game 13): the controller presets' Start / Select
-    // swap applies there (platform/pc_camera.h)
-    platform::pc_camera::note_flow(state >= 11 && state <= 13);
+    // PC feature: in play (11) or a menu over it (pause 12, the menus over the game 13): exact flow state for
+    // Start / Select swap, Circle-back, presets, and safe photo-mode entry/abort (platform/pc_camera.h)
+    const bool in_play = state == 11;
+    const bool movie = s32(media::g_movie.stage) != 0;
+    const u8* game_obj = reinterpret_cast<const u8*>(g_game_statics.game.get());
+    const bool popup = game_obj && (u32(*reinterpret_cast<const be<u32>*>(game_obj + 0x1530)) != 0 ||
+                                    u32(*reinterpret_cast<const be<u32>*>(game_obj + 0x152c)) != 0);
+    const bool can_photo = in_play && !movie && !popup && u32(g_level_system.command) == 0 && s32(g_level_system.count) == 0;
+    platform::pc_camera::note_flow(state >= 11 && state <= 13, in_play, can_photo);
     if (state > 18) return;
     if (void (*f)() = kStateFrame[state]) f();
 }

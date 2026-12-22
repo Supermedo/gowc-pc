@@ -10,6 +10,7 @@
 #include "gow1/render/gs_layout.h"
 #include "gow1/render/view.h"
 #include "gow1/render/pc_ups_camera.h"   // PC
+#include "platform/pc_camera.h"          // PC feature: visibility eye anchor (issue #100)
 #include "engine/engine/server.h"
 
 namespace gowc::engine {
@@ -194,6 +195,15 @@ void render_server_frame(ObjClass* c) {
         eye.y = f32(m->m[13]);
         eye.z = f32(m->m[14]);
         eye.w = f32(m->m[15]);
+        // PC feature (no PS3 counterpart): when pc_camera moved the main gameplay camera (CameraDistance,
+        // right-stick nudge, free cam or photo mode), query level visibility zones at the unmodified PS3 camera
+        // position so stepping outside an authored SheetZoneBox never deactivates visible level assets (issue #100).
+        float vis_eye[3];
+        if ((u32(v->_3b0) & 0x800000aau) == 0 && platform::pc_camera::visibility_eye(vis_eye)) {
+            eye.x = vis_eye[0];
+            eye.y = vis_eye[1];
+            eye.z = vis_eye[2];
+        }
         level_view_at(g_00563984.get(), eye, v->_3b0);
     }
     level_view_pass(g_00563984.get(), 0);

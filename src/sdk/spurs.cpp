@@ -19,6 +19,10 @@
 
 #include "gowc/arena.h"
 
+#ifndef _WIN32
+extern "C" void gowc_run_on_arena_stack(void (*fn)(void*), void* arg, gowc::u32 stack_bytes);
+#endif
+
 namespace gowc::ps3 {
 
 struct SpuTask;
@@ -341,7 +345,14 @@ s32 cellSpursCreateTask(CellSpursTaskset* taskset, be<u32>* id, const SpuProgram
     task->running = true;
     SpuTask* t = task.get();
     ts->tasks.push_back(std::move(task));
+#ifdef _WIN32
     t->thread = std::thread(run_task, t);
+#else
+    // Linux: run SPU task threads on a low-4GB arena stack so stack addresses fit in 32-bit PS3 pointers
+    t->thread = std::thread([t] {
+        gowc_run_on_arena_stack([](void* p) { run_task(static_cast<SpuTask*>(p)); }, t, 1u << 20);
+    });
+#endif
     *id = t->id;
     log("spurs: task %u '%s' in taskset '%s'\n", t->id, elf->name, ts->name.c_str());
     return CELL_OK;

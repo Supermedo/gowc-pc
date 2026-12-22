@@ -1538,12 +1538,133 @@ def _read_cstring(buf: bytes, offset: int) -> str:
     return buf[offset:end].decode("utf-8", errors="replace")
 
 
+def _load_elf64(
+    fp: Any,
+    exe_path: str,
+    ident: bytes,
+    *,
+    use_external_demangler: bool = True,
+) -> SymbolTable:
+    """Parse ELF64 little-endian section headers and .symtab/.dynsym into a SymbolTable."""
+    if len(ident) < 16 or ident[4] != 2 or ident[5] != 1:
+        raise ValueError(f"Unsupported ELF format (expected 64-bit little-endian): {exe_path}")
+    fp.seek(0)
+    ehdr = fp.read(64)
+    if len(ehdr) < 64:
+        raise ValueError(f"Truncated ELF64 header: {exe_path}")
+    (
+        _e_ident,
+        _e_type,
+        _e_machine,
+        _e_version,
+        _e_entry,
+        _e_phoff,
+        e_shoff,
+        _e_flags,
+        _e_ehsize,
+        _e_phentsize,
+        _e_phnum,
+        e_shentsize,
+        e_shnum,
+        e_shstrndx,
+    ) = struct.unpack_from("<16sHHIQQQIHHHHHH", ehdr, 0)
+    if e_shoff == 0 or e_shnum == 0 or e_shentsize < 64:
+        raise ValueError(f"ELF has no section header table: {exe_path}")
+
+    fp.seek(e_shoff)
+    sh_bytes = fp.read(e_shnum * e_shentsize)
+    if len(sh_bytes) < e_shnum * e_shentsize:
+        raise ValueError(f"Truncated ELF section header table: {exe_path}")
+
+    unpack_sh = struct.Struct("<IIQQQQIIQQ").unpack_from
+    raw_shdrs = [unpack_sh(sh_bytes, i * e_shentsize) for i in range(e_shnum)]
+
+    shstrtab = b""
+    if 0 <= e_shstrndx < e_shnum:
+        shstr = raw_shdrs[e_shstrndx]
+        fp.seek(shstr[4])
+        shstrtab = fp.read(shstr[5])
+
+    sections: List[Section] = []
+    shndx_to_sec: Dict[int, Section] = {}
+    symtab_sh: Optional[Tuple[int, ...]] = None
+    dynsym_sh: Optional[Tuple[int, ...]] = None
+
+    for idx, sh in enumerate(raw_shdrs):
+        sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link, _sh_info, _sh_align, sh_entsize = sh
+        if sh_type == 2:  # SHT_SYMTAB
+            symtab_sh = sh
+        elif sh_type == 11:  # SHT_DYNSYM
+            dynsym_sh = sh
+        if (sh_flags & 0x2) and sh_size > 0:  # SHF_ALLOC
+            name_str = _read_cstring(shstrtab, sh_name)
+            sec = Section(
+                index=len(sections) + 1,
+                name=name_str,
+                virtual_address=sh_addr,
+                virtual_size=sh_size,
+                raw_size=sh_size,
+                characteristics=sh_flags,
+            )
+            sections.append(sec)
+            shndx_to_sec[idx] = sec
+
+    size_of_image = max((s.virtual_address + s.span for s in sections), default=0)
+
+    records: List[Tuple[str, int, str, int, int, bool, int]] = []
+    chosen_sym = symtab_sh if symtab_sh is not None else dynsym_sh
+    if chosen_sym is not None:
+        _, _, _, _, sym_off, sym_size, str_idx, _, _, sym_entsize = chosen_sym
+        entsize = sym_entsize if sym_entsize >= 24 else 24
+        strtab = b""
+        if 0 <= str_idx < e_shnum:
+            st_sh = raw_shdrs[str_idx]
+            fp.seek(st_sh[4])
+            strtab = fp.read(st_sh[5])
+        fp.seek(sym_off)
+        sym_bytes = fp.read(sym_size)
+        unpack_sym = struct.Struct("<IBBHQQ").unpack_from
+        count = len(sym_bytes) // entsize
+        for i in range(count):
+            st_name, st_info, _st_other, st_shndx, st_value, _st_size = unpack_sym(sym_bytes, i * entsize)
+            if st_shndx == 0:  # SHN_UNDEF
+                continue
+            st_type = st_info & 0xF
+            if st_type in (3, 4):  # STT_SECTION, STT_FILE
+                continue
+            name = _read_cstring(strtab, st_name)
+            if not name:
+                continue
+            st_bind = st_info >> 4
+            storage_class = _IMAGE_SYM_CLASS_EXTERNAL if st_bind in (1, 2) else _IMAGE_SYM_CLASS_STATIC
+            is_function = st_type == 2  # STT_FUNC
+            if st_shndx == 0xFFF1:  # SHN_ABS
+                records.append((name, st_value, "ABS", _IMAGE_SYM_ABSOLUTE, st_value, is_function, storage_class))
+                continue
+            sec = shndx_to_sec.get(st_shndx)
+            if sec is None:
+                continue
+            rel_val = st_value - sec.virtual_address if st_value >= sec.virtual_address else 0
+            records.append((name, st_value, sec.name, sec.index, rel_val, is_function, storage_class))
+
+    return SymbolTable(
+        image_base=0,
+        size_of_image=size_of_image,
+        sections=sections,
+        raw_records=records,
+        exe_path=exe_path,
+        use_external_demangler=use_external_demangler,
+    )
+
+
 def load(exe_path: str, *, use_external_demangler: bool = True) -> SymbolTable:
-    """Parse PE headers, section table, and COFF symbol + string tables from ``exe_path``."""
+    """Parse PE/COFF or ELF64 symbol tables from ``exe_path``."""
     with open(exe_path, "rb") as fp:
         dos = fp.read(64)
+        if len(dos) >= 16 and dos[:4] == b"\x7fELF":
+            return _load_elf64(fp, exe_path, dos[:16], use_external_demangler=use_external_demangler)
         if len(dos) < 64 or dos[:2] != b"MZ":
-            raise ValueError(f"Not a PE executable (missing MZ header): {exe_path}")
+            raise ValueError(f"Not a PE or ELF executable (missing MZ/ELF header): {exe_path}")
         pe_off = _UNPACK_U32(dos, 0x3C)[0]
 
         fp.seek(pe_off)

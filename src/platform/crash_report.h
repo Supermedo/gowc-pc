@@ -25,6 +25,12 @@ bool write(_EXCEPTION_POINTERS* ep);
 // the harness on it then ends the process with the exception code, so no system crash dialog or debugger leaves the
 // instance hanging
 void finish(_EXCEPTION_POINTERS* ep);
+#ifndef _WIN32
+// Linux signal-handler counterparts (exit_trace.cpp on_signal): write gowc_crash.json from siginfo_t + ucontext_t
+// using only static buffers and POSIX syscalls (no heap allocation).
+bool write_signal(int sig, void* siginfo, void* ucontext);
+void finish_signal(int sig);
+#endif
 bool terminate_after();
 
 // the harness command "crash_test" (harness/commands.cpp registers it with the core commands)

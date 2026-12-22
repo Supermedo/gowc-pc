@@ -1417,7 +1417,72 @@ void close_process_handle(SpawnedProcess& proc) {
         proc.handle = nullptr;
     }
 #else
-    proc.pid = -1;
+    if (proc.pid > 0) {
+        std::lock_guard<std::mutex> lk(g_detached_pids_mtx);
+        reap_detached_helpers_locked();
+        g_detached_pids.push_back(static_cast<pid_t>(proc.pid));
+        proc.pid = -1;
+    }
+#endif
+}
+
+std::string diagnose_launch_failure(
+    const std::string& title,
+    int exit_code,
+    const std::optional<fs::path>& log_path,
+    bool is_native) {
+#ifdef _WIN32
+    (void)log_path;
+    (void)is_native;
+    return title + " exited with code " + std::to_string(exit_code);
+#else
+    std::string log_content;
+    if (log_path && !log_path->empty()) {
+        (void)read_file_to_string(*log_path, log_content, 65536);
+    }
+
+    if (is_native && !log_content.empty()) {
+        if (icontains_ascii(log_content, "libSDL3.so.0 not available") ||
+            icontains_ascii(log_content, "libSDL3.so")) {
+            return title + ": missing libSDL3.so.0 — run --sync --force or install SDL3";
+        }
+        if (icontains_ascii(log_content, "libshaderc_shared.so.1 unavailable") ||
+            icontains_ascii(log_content, "libshaderc_shared.so.1 not available") ||
+            icontains_ascii(log_content, "libshaderc_shared.so")) {
+            return title + ": missing libshaderc_shared.so.1 — run --sync --force or install shaderc";
+        }
+        if (icontains_ascii(log_content, "libvulkan.so.1") ||
+            icontains_ascii(log_content, "vkCreateInstance") ||
+            icontains_ascii(log_content, "vulkan init failed")) {
+            return title + ": Vulkan failed to initialize — check GPU drivers & log";
+        }
+        if (icontains_ascii(log_content, "no game copy")) {
+            return title + ": PS3 game copy not found — re-select it in Options";
+        }
+    }
+
+    std::string log_hint = (log_path && !log_path->empty())
+                               ? (" — check " + shorten_home_path(*log_path))
+                               : std::string();
+
+    if (exit_code > 128 && exit_code < 192) {
+        int sig = exit_code - 128;
+        const char* sig_name = nullptr;
+        switch (sig) {
+            case 4:  sig_name = "SIGILL"; break;
+            case 6:  sig_name = "SIGABRT"; break;
+            case 7:  sig_name = "SIGBUS"; break;
+            case 8:  sig_name = "SIGFPE"; break;
+            case 9:  sig_name = "SIGKILL"; break;
+            case 11: sig_name = "SIGSEGV"; break;
+            case 15: sig_name = "SIGTERM"; break;
+            default: break;
+        }
+        std::string sig_desc = sig_name ? std::string(sig_name) : ("signal " + std::to_string(sig));
+        return title + " crashed (" + sig_desc + ")" + log_hint;
+    }
+
+    return title + " exited with code " + std::to_string(exit_code) + log_hint;
 #endif
 }
 

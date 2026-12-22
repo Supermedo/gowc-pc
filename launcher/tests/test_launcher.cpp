@@ -1235,6 +1235,219 @@ void test_native_migration_prompt_and_prefs() {
 #endif
 }
 
+void test_v0111_settings_parity_and_render_height() {
+    TempDir td("v0111_settings");
+    fs::path game_dir = td.path / "game";
+    fs::create_directories(game_dir);
+
+    // Verify v0.1.15 defaults match src/platform/settings.cpp
+    auto def = gowc::load_game_settings(game_dir);
+    CHECK(def.render_height == 0);
+    CHECK(!def.show_fps);
+    CHECK(def.fps_counter_size == 2);
+    CHECK(def.vibration_strength == 3);
+    CHECK(def.camera_fov == 100);
+    CHECK(def.camera_distance == 100);
+    CHECK(!def.photo_mode);
+    CHECK(def.control_preset == 0);
+
+    // Load v0.1.15 settings.ini including RenderHeight=1080, FPSCounterSize, Camera/Preset/VibrationStrength, and CustomButtons/CustomFlags
+    std::string ini =
+        "; God of War Collection PC settings\r\n"
+        "Fullscreen=0\r\n"
+        "RenderScale=1\r\n"
+        "RenderHeight=1080\r\n"
+        "ShowFPS=1\r\n"
+        "FPSCounterSize=Medium\r\n"
+        "Vibration=1\r\n"
+        "VibrationStrength=Strong\r\n"
+        "CameraFov=125\r\n"
+        "CameraDistance=115\r\n"
+        "PhotoMode=1\r\n"
+        "ControlPreset=ClassicPlus\r\n"
+        "CustomButtons=1754760\r\n"
+        "CustomFlags=29\r\n"
+        "; controls (PC): Bind.<PS3 input>=key,key,controller\r\n"
+        "ButtonIcons=3\r\n"
+        "ControlsKey=F4\r\n"
+        "Bind.Cross=Space,K,A\r\n";
+    gowc::atomic_write_bytes(game_dir / "settings.ini", ini.data(), ini.size());
+
+    auto loaded = gowc::load_game_settings(game_dir);
+    CHECK(loaded.render_scale == 1);
+    CHECK(loaded.render_height == 1080);
+    CHECK(loaded.show_fps);
+    CHECK(loaded.fps_counter_size == 1);
+    CHECK(loaded.vibration_strength == 2);
+    CHECK(loaded.camera_fov == 125);
+    CHECK(loaded.camera_distance == 115);
+    CHECK(loaded.photo_mode);
+    CHECK(loaded.control_preset == 1);
+    CHECK(gowc::format_render_resolution(loaded.render_scale, loaded.render_height) == "1080p (1.5x)");
+    CHECK(gowc::format_control_preset(loaded.control_preset) == "Classic+");
+    CHECK(gowc::format_vibration_strength(loaded.vibration_strength) == "Strong");
+    CHECK(gowc::summarize_game_settings(loaded, {false, false}).find(" / 1080p") != std::string::npos);
+
+    // Resolution cycle: 1080p -> 1440p -> 2160p -> 720p -> 1080p
+    gowc::step_render_resolution(loaded, 1);
+    CHECK(loaded.render_height == 0 && loaded.render_scale == 2);
+    CHECK(gowc::format_render_resolution(loaded.render_scale, loaded.render_height) == "1440p (2x)");
+    // Patching gs_render_scale MUST clear RenderHeight=0 so 1440p actually takes effect in-game!
+    CHECK(gowc::save_game_setting_patch(game_dir, gowc::serialize_setting_row("gs_render_scale", loaded)));
+    auto after_1440 = gowc::load_game_settings(game_dir);
+    CHECK(after_1440.render_scale == 2 && after_1440.render_height == 0);
+
+    gowc::step_render_resolution(loaded, 1);
+    CHECK(loaded.render_height == 0 && loaded.render_scale == 3);
+    gowc::step_render_resolution(loaded, 1);
+    CHECK(loaded.render_height == 0 && loaded.render_scale == 1);
+    gowc::step_render_resolution(loaded, 1);
+    CHECK(loaded.render_height == 1080 && loaded.render_scale == 1);
+    gowc::step_render_resolution(loaded, -1);
+    CHECK(loaded.render_height == 0 && loaded.render_scale == 1);
+    gowc::step_render_resolution(loaded, -1);
+    CHECK(loaded.render_height == 0 && loaded.render_scale == 3);
+
+    // Custom RenderHeight (e.g. 900p) displays cleanly and steps to nearest preset
+    gowc::GameSettings custom_h;
+    custom_h.render_height = 900;
+    CHECK(gowc::format_render_resolution(custom_h.render_scale, custom_h.render_height) == "900p");
+    CHECK(gowc::summarize_game_settings(custom_h, {false, false}).find(" / 900p") != std::string::npos);
+    gowc::step_render_resolution(custom_h, 1);
+    CHECK(custom_h.render_height == 1080);
+    custom_h.render_height = 900;
+    gowc::step_render_resolution(custom_h, -1);
+    CHECK(custom_h.render_height == 0 && custom_h.render_scale == 1);
+
+    // Camera FOV & Distance clamping (75..150 and 80..130, steps of 5%)
+    gowc::GameSettings cam;
+    cam.camera_fov = 148;
+    gowc::step_camera_fov(cam, 1);
+    CHECK(cam.camera_fov == 150);
+    cam.camera_fov = 77;
+    gowc::step_camera_fov(cam, -1);
+    CHECK(cam.camera_fov == 75);
+    cam.camera_distance = 128;
+    gowc::step_camera_distance(cam, 1);
+    CHECK(cam.camera_distance == 130);
+    cam.camera_distance = 82;
+    gowc::step_camera_distance(cam, -1);
+    CHECK(cam.camera_distance == 80);
+
+    // Reset Defaults resets all v0.1.11 GameSettings keys while preserving CustomButtons, CustomFlags, ControlsKey, Bind.*
+    CHECK(gowc::save_game_settings(game_dir, gowc::GameSettings{}));
+    auto reset = gowc::load_game_settings(game_dir);
+    CHECK(reset == gowc::GameSettings{});
+    std::ifstream in(game_dir / "settings.ini", std::ios::binary);
+    std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(raw.find("RenderHeight=0\r\n") != std::string::npos);
+    CHECK(raw.find("ShowFPS=0\r\n") != std::string::npos);
+    CHECK(raw.find("FPSCounterSize=Large\r\n") != std::string::npos);
+    CHECK(raw.find("CameraFov=100\r\n") != std::string::npos);
+    CHECK(raw.find("CameraDistance=100\r\n") != std::string::npos);
+    CHECK(raw.find("PhotoMode=0\r\n") != std::string::npos);
+    CHECK(raw.find("ControlPreset=Classic\r\n") != std::string::npos);
+    CHECK(raw.find("VibrationStrength=Max\r\n") != std::string::npos);
+    CHECK(raw.find("CustomButtons=1754760\r\n") != std::string::npos);
+    CHECK(raw.find("CustomFlags=29\r\n") != std::string::npos);
+    CHECK(raw.find("ControlsKey=F4\r\n") != std::string::npos);
+    CHECK(raw.find("Bind.Cross=Space,K,A\r\n") != std::string::npos);
+}
+
+void test_utf8_ellipsize_safety() {
+    gowc::FontCache fc;
+    CHECK(fc.load_embedded_default());
+    // Contains 3-byte UTF-8 em-dashes and 2-byte accented letters
+    const std::string sample = "God of War \xE2\x80\x94 \xC3\x89p\xC3\xA9" "e \xE2\x80\x94 ~/.cache/gowc-pc/last-launch.log";
+
+    auto is_valid_utf8 = [](const std::string& s) -> bool {
+        for (size_t i = 0; i < s.size();) {
+            unsigned char c = static_cast<unsigned char>(s[i]);
+            size_t len = 1;
+            if (c < 0x80u) len = 1;
+            else if ((c & 0xE0u) == 0xC0u) len = 2;
+            else if ((c & 0xF0u) == 0xE0u) len = 3;
+            else if ((c & 0xF8u) == 0xF0u) len = 4;
+            else return false;
+            if (i + len > s.size()) return false;
+            for (size_t k = 1; k < len; ++k) {
+                if ((static_cast<unsigned char>(s[i + k]) & 0xC0u) != 0x80u) return false;
+            }
+            i += len;
+        }
+        return true;
+    };
+
+    for (float max_w : {40.0f, 80.0f, 110.0f, 140.0f, 180.0f, 240.0f}) {
+        std::string out = gowc::ellipsize_to_width(fc, sample, 14.0f, max_w, false, false, 0.02f, true);
+        CHECK(is_valid_utf8(out));
+        CHECK(out.size() >= 3 && out.substr(out.size() - 3) == "...");
+    }
+}
+
+void test_launch_failure_diagnostics() {
+#ifndef _WIN32
+    TempDir td("diag");
+    fs::path log_sdl = td.path / "sdl.log";
+    {
+        std::ofstream ofs(log_sdl);
+        ofs << "[window] libSDL3.so.0 not available\n";
+    }
+    auto d1 = gowc::diagnose_launch_failure("God of War", 1, log_sdl, true);
+    CHECK(d1.find("libSDL3.so.0") != std::string::npos);
+
+    fs::path log_sh = td.path / "shaderc.log";
+    {
+        std::ofstream ofs(log_sh);
+        ofs << "[vulkan] libshaderc_shared.so.1 unavailable\n";
+    }
+    auto d2 = gowc::diagnose_launch_failure("God of War II", 1, log_sh, true);
+    CHECK(d2.find("libshaderc_shared.so.1") != std::string::npos);
+
+    fs::path log_ok = td.path / "crash.log";
+    {
+        std::ofstream ofs(log_ok);
+        ofs << "some runtime output\n";
+    }
+    auto d3 = gowc::diagnose_launch_failure("God of War", 139, log_ok, true);
+    CHECK(d3.find("SIGSEGV") != std::string::npos);
+
+    auto d4 = gowc::diagnose_launch_failure("God of War", 42, log_ok, false);
+    CHECK(d4.find("code 42") != std::string::npos);
+#endif
+}
+
+void test_native_sync_heals_missing_libs() {
+#ifndef _WIN32
+    TempDir td("native_heal");
+    fs::path game_dir = td.path / "game";
+    fs::path bundled_native = td.path / "bundled_native";
+    fs::create_directories(game_dir);
+    fs::create_directories(bundled_native / "lib");
+
+    write_bytes(bundled_native / "gow1", {'#', '!', '/', 'b', 'i', 'n', '/', 's', 'h', '\n'});
+    write_bytes(bundled_native / "gow2", {'#', '!', '/', 'b', 'i', 'n', '/', 's', 'h', '\n'});
+    write_bytes(bundled_native / "lib" / "libSDL3.so.0", {0x7F, 'E', 'L', 'F', 1});
+    write_bytes(bundled_native / "lib" / "libshaderc_shared.so.1", {0x7F, 'E', 'L', 'F', 2});
+
+    gowc::AppPaths p;
+    p.game_dir = game_dir;
+    p.icons_dir = td.path / "icons";
+    p.umu_dir = td.path / "umu";
+    p.bundled_native_dir = bundled_native;
+
+    auto r1 = gowc::sync_bundled_files(p, false);
+    CHECK(r1.ok && r1.native_synced);
+    CHECK(fs::is_regular_file(game_dir / "lib" / "libshaderc_shared.so.1"));
+
+    // Simulate an older install at the same version that was missing libshaderc_shared.so.1
+    fs::remove(game_dir / "lib" / "libshaderc_shared.so.1");
+    auto r2 = gowc::sync_bundled_files(p, false);
+    CHECK(r2.ok && r2.native_synced);
+    CHECK(fs::is_regular_file(game_dir / "lib" / "libshaderc_shared.so.1"));
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -1259,6 +1472,10 @@ int main() {
     RUN_TEST(test_native_linux_binaries_and_sync);
     RUN_TEST(test_native_linux_runtime_launch_and_steam);
     RUN_TEST(test_native_migration_prompt_and_prefs);
+    RUN_TEST(test_v0111_settings_parity_and_render_height);
+    RUN_TEST(test_utf8_ellipsize_safety);
+    RUN_TEST(test_launch_failure_diagnostics);
+    RUN_TEST(test_native_sync_heals_missing_libs);
 
     std::cout << "Summary: " << (g_tests_run - g_tests_failed) << "/" << g_tests_run << " passed.\n";
     return g_tests_failed == 0 ? 0 : 1;

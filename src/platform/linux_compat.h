@@ -119,6 +119,7 @@ inline std::filesystem::path resolve_case_insensitive(const std::filesystem::pat
 #define VK_DECIMAL   0x6E
 #define VK_DIVIDE    0x6F
 #define VK_F1        0x70
+#define VK_F3        0x72
 #define VK_F11       0x7A
 #define VK_F24       0x87
 #define VK_LSHIFT    0xA0

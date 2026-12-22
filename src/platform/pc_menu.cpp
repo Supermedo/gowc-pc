@@ -210,6 +210,11 @@ struct State {
     Clock::time_point guard_start;   // (issue #80) when the guard began: it ends after kGuardMax at the latest
     int win_idx = -1;         // (k20) the window size picked on the Window size row since the screen opened
     int tsel = 0, ttop = 0;   // (PC feature) the Trophies page: the trophy selected, the first one shown
+    // (PC feature) one-time modal pop-up when trying to change experimental camera/FOV settings
+    bool exp_popup = false;
+    int exp_sel = 0;          // 0 I Understand, 1 Cancel
+    int exp_row = -1;         // pending row (kFovRow / kDistRow)
+    int exp_dir = 0;          // -1 left, +1 right, 0 wrap-step (Enter/Cross)
 };
 std::mutex g_lock;
 State g;
@@ -307,8 +312,37 @@ void close_menu() {
     g.open = false;
     g.capture = 0;
     g.ask = -1;
+    g.exp_popup = false;
+    g.exp_row = -1;
+    g.exp_dir = 0;
     g.guard = 1;
     g.guard_start = Clock::now();
+}
+
+bool exp_row(int row) { return row == kFovRow || row == kDistRow || row == kWideRow; }
+
+void apply_exp_row(int row, int dir) {
+    if (row == kWideRow) {
+        toggle(st::kWideScreen);
+    } else if (dir != 0) {
+        cam_step(row, dir);
+    } else {
+        const st::Key k = cam_key(row);
+        const int hi = row == kFovRow ? 150 : 130, lo = row == kFovRow ? 75 : 80;
+        const int cur = st::get(k);
+        st::set(k, cur + 5 > hi ? lo : cur + 5);
+    }
+}
+
+void request_exp_change(int row, int dir) {
+    if (st::get(st::kExperimentalWarned)) {
+        apply_exp_row(row, dir);
+        return;
+    }
+    g.exp_popup = true;
+    g.exp_sel = 0;
+    g.exp_row = row;
+    g.exp_dir = dir;
 }
 
 // a key bound by the capture: the generic Shift / Ctrl / Alt codes are left for their left / right ones. `mouse`:
@@ -369,6 +403,21 @@ void run(const bd::RawPad* p, bool focused) {
         return;
     }
     const Nav e = g_edges.step(raw);
+    if (g.exp_popup) {
+        if (e.left || e.right || e.up || e.down) g.exp_sel = 1 - g.exp_sel;
+        if (e.back || e.menu) {
+            g.exp_popup = false;
+            return;
+        }
+        if (e.ok) {
+            if (g.exp_sel == 0 && exp_row(g.exp_row)) {
+                st::set(st::kExperimentalWarned, 1);
+                apply_exp_row(g.exp_row, g.exp_dir);
+            }
+            g.exp_popup = false;
+        }
+        return;
+    }
     if (g.mode == kModeTrophies) {   // (PC feature) the trophy list: up / down (left / right a page), Back to PC Settings
         const int n = trophies::count();
         if (e.menu) {
@@ -409,8 +458,8 @@ void run(const bd::RawPad* p, bool focused) {
         bd::set_icon_mode((bd::icon_mode() + (e.right ? 1 : 3)) % 4);
     } else if (g.sel >= kUpsRow && g.sel <= kSharpRow && (e.left || e.right)) {
         ups_step(g.sel, e.right ? 1 : -1);
-    } else if (g.sel >= kFovRow && g.sel <= kDistRow && (e.left || e.right)) {
-        cam_step(g.sel, e.right ? 1 : -1);
+    } else if (exp_row(g.sel) && (e.left || e.right)) {
+        request_exp_change(g.sel, e.right ? 1 : -1);
     } else if (game_row(g.sel) && (e.left || e.right)) {
         game_step(g.sel, e.right ? 1 : -1, g.win_idx);
     } else if (action_row) {
@@ -429,6 +478,8 @@ void run(const bd::RawPad* p, bool focused) {
             bd::set_icon_mode((bd::icon_mode() + 1) % 4);
         } else if (g.sel >= kUpsRow && g.sel <= kSharpRow) {
             ups_step(g.sel, 1);
+        } else if (exp_row(g.sel)) {   // (PC feature: Enter/Cross steps experimental camera/aspect rows too)
+            request_exp_change(g.sel, 0);
         } else if (game_row(g.sel)) {
             game_step(g.sel, 1, g.win_idx);
         } else if (action_row) {
@@ -452,7 +503,7 @@ void run(const bd::RawPad* p, bool focused) {
                                         st::kAntiAliasing, st::kTextureFilter, st::kVibration, st::kVibrationStrength, st::kBackgroundAudio,
                                         st::kShowFps, st::kFpsCounterSize, st::kHudOpacity, st::kHideCursor, st::kTrophySound, st::kAutoQte,
                                         st::kCheatHealth, st::kCheatMagic, st::kCheatRage, st::kOrbMultiplier,
-                                        st::kWideScreen, st::kCostume,
+                                        st::kWideScreen, st::kCostume, st::kExperimentalWarned,
                                         st::kFullscreen})
                         st::set(key, st::default_value(key));
                     window::set_window_size(uint32_t(st::default_value(st::kWindowWidth)),
@@ -766,14 +817,14 @@ void draw(ui::Canvas& c) {
                              : row == kHudRow                ? "in play"
                              : row == kQteRow                ? "button prompts done for you"
                              : row >= kHpRow && row <= kOrbRow ? "cheat"
-                             : row == kWideRow               ? "wide screens"
+                             : row == kWideRow               ? "wide screens, experimental"
                              : row == kCostumeRow            ? "any mode, its effects stay"
                              : nullptr;
             if (note) text(c, c_name + wn + 14 * k, y, note, 14 * k, kDim, 0);
         } else if (row >= kFovRow && row <= kDistRow) {   // (PC feature) the camera
             const int v = st::get(cam_key(row));
             const float wn = text(c, c_name, y, row == kFovRow ? "Field of view" : "Camera distance", 22 * k, ts, 0);
-            text(c, c_name + wn + 14 * k, y, "gameplay camera", 14 * k, kDim, 0);
+            text(c, c_name + wn + 14 * k, y, "experimental", 14 * k, kGold, 0);
             char val[48];
             std::snprintf(val, sizeof val, v == 100 ? "<  %d%% (game)  >" : "<  %d%%  >", v);
             text(c, c_k2 + 60 * k, y, val, 22 * k, selr ? kSelected : kGold, 1);
@@ -861,6 +912,38 @@ void draw(ui::Canvas& c) {
     if (binds) hint(bd::kPadY, "Del", "Clear");   // (only a binding clears)
     hint(bd::kPadB, "Esc", s.capture ? "Cancel (Esc)" : "Back");
     text(c, x1 - 70 * k, hy, "Saved in settings.ini", 14 * k, kDim, 2);
+
+    // PC feature: modal confirmation pop-up before changing experimental camera/FOV settings
+    if (s.exp_popup) {
+        fill(c, 0, 0, float(c.w), float(c.h), Rgba{0, 0, 0, 0.65f});
+        const float mx0 = cx - 390 * k, mx1 = cx + 390 * k;
+        const float my0 = float(c.h) * 0.5f - 175 * k, my1 = float(c.h) * 0.5f + 175 * k;
+        panel(c, mx0, my0, mx1, my1);
+        text(c, cx, my0 + 40 * k, "Experimental Setting", 28 * k, kTitle, 1);
+        rule(c, mx0 + 44 * k, mx1 - 44 * k, my0 + 68 * k);
+        text(c, cx, my0 + 106 * k, "Camera, FOV, and aspect overrides are experimental", 17 * k, kTitle, 1);
+        text(c, cx, my0 + 132 * k, "and alter the game's original framing and look.", 17 * k, kTitle, 1);
+        text(c, cx, my0 + 168 * k, "Not every scene has been tested - visual bugs or", 16 * k, kDim, 1);
+        text(c, cx, my0 + 192 * k, "clipping may occur. Consider yourself warned!", 16 * k, kGold, 1);
+        text(c, cx, my0 + 228 * k, "Please report any issues you find on GitHub:", 15 * k, kDim, 1);
+        text(c, cx, my0 + 252 * k, "github.com/Supermedo/gowc-pc/issues", 16 * k, kGold, 1);
+        rule(c, mx0 + 44 * k, mx1 - 44 * k, my1 - 68 * k);
+        const float by = my1 - 35 * k;
+        const float bx[2] = {cx - 155 * k, cx + 155 * k};
+        const char* const blbl[2] = {"I Understand", "Cancel"};
+        for (int b = 0; b < 2; ++b) {
+            const bool active = (s.exp_sel == b);
+            const float bw = 128 * k, bh = 20 * k;
+            if (active) {
+                fill(c, bx[b] - bw, by - bh, bx[b] + bw, by + bh, Rgba{0.86f, 0.68f, 0.34f, 0.16f});
+                fill(c, bx[b] - bw, by - bh, bx[b] + bw, by - bh + 2 * k, Rgba{0.95f, 0.78f, 0.38f, 1});
+                fill(c, bx[b] - bw, by + bh - 2 * k, bx[b] + bw, by + bh, Rgba{0.95f, 0.78f, 0.38f, 1});
+                fill(c, bx[b] - bw, by - bh, bx[b] - bw + 2 * k, by + bh, Rgba{0.95f, 0.78f, 0.38f, 1});
+                fill(c, bx[b] + bw - 2 * k, by - bh, bx[b] + bw, by + bh, Rgba{0.95f, 0.78f, 0.38f, 1});
+            }
+            text(c, bx[b], by, blbl[b], 20 * k, active ? kSelected : kGold, 1);
+        }
+    }
 }
 
 }  // namespace gowc::platform::pc_menu

@@ -1745,18 +1745,39 @@ def _check_live_launch(
     runner_mod: Any,
     live_port: int | None,
     live_timeout: float,
+    env: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    built_exe = repo_root / "build" / "harness" / "cmake" / "gow1.exe"
-    cmd_prefix = "tools\\harness\\gowc-harness.cmd" if is_windows else "tools/harness/gowc-harness"
-    if not built_exe.is_file():
-        return _check(
-            "live_launch",
-            "Live headless launch",
-            "missing",
-            f"gow1.exe not found at {built_exe} (--live does not build)",
-            fix=f"Build gow1 first with '{cmd_prefix} build gow1', then re-run doctor --live.",
-            info={"exe": str(built_exe)},
-        )
+    env_map = os.environ if env is None else env
+    use_native = (not is_windows) and env_map.get("GOWC_HARNESS_NATIVE", "").strip().lower() not in (
+        "",
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+    if use_native:
+        built_exe = repo_root / "build" / "linux" / "gow1"
+        if not built_exe.is_file():
+            return _check(
+                "live_launch",
+                "Live headless launch",
+                "missing",
+                f"native gow1 not found at {built_exe} (--live does not build)",
+                fix="Build native gow1 first with 'tools/harness/gowc-harness build --native gow1', then re-run doctor --live.",
+                info={"exe": str(built_exe), "native": True},
+            )
+    else:
+        built_exe = repo_root / "build" / "harness" / "cmake" / "gow1.exe"
+        cmd_prefix = "tools\\harness\\gowc-harness.cmd" if is_windows else "tools/harness/gowc-harness"
+        if not built_exe.is_file():
+            return _check(
+                "live_launch",
+                "Live headless launch",
+                "missing",
+                f"gow1.exe not found at {built_exe} (--live does not build)",
+                fix=f"Build gow1 first with '{cmd_prefix} build gow1', then re-run doctor --live.",
+                info={"exe": str(built_exe)},
+            )
 
     port = int(live_port) if live_port is not None else _pick_spare_port()
     t0 = time.monotonic()
@@ -1924,6 +1945,7 @@ def run_doctor(
                 runner_mod=eff_runner,
                 live_port=live_port,
                 live_timeout=live_timeout,
+                env=eff_env,
             )
         )
 

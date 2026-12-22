@@ -45,8 +45,10 @@ void filter_pad(bindings::Ps3Pad& p, bool focused);
 // (each game's playing frame) the game is in play this frame: photo mode may start
 void note_play_frame();
 // (each game's flow frame) whether the game is in play or in a menu over it (pause, Power Up, ...): the presets'
-// Start / Select swap applies there only (not on the front end's "press Start")
-void note_flow(bool in_game);
+// Start / Select swap applies there only (not on the front end's "press Start"). `in_play` is true only while the
+// game is in its playing flow state (11); `can_photo` is true when photo mode may start (not during movies, fades,
+// level loads, death or info popups). Leaving play or starting a movie aborts photo mode cleanly.
+void note_flow(bool in_game, bool in_play = false, bool can_photo = false);
 
 // the controller presets
 enum Preset { kClassic, kClassicPlus, kModern, kSouthpaw, kCustom };
@@ -72,11 +74,20 @@ float hud_opacity();
 // right switch the preset, Square photo mode and (Custom) Cross opens its editor (kept from the game), and a hint row
 // under the diagram shows them
 void note_controller_screen(int game);
+// Optional solid-wall segment raycast callback: given world segment from -> to, returns true and writes *hit_dist
+// (world distance from `from` to the nearest hit) when static level geometry blocks the segment.
+using WallRayFn = bool (*)(const float from[3], const float to[3], float* hit_dist);
 // the gameplay camera's final matrix and fov (radians, the game's full angle) for this frame, `focus` the point it
-// looks at (null: none; the distance and nudge are then not applied). Applies the field of view, the distance,
-// the nudge and the debug free camera. `weight` (0..1): how much of the field of view / distance / nudge applies
-// (GOW2: less while a cutscene camera's look is blended in). Returns true when it changed anything.
-bool gameplay(float m[16], float* fov, const float* focus, float weight = 1.0f);
+// looks at (null: none; the distance and nudge are then not applied). Applies the field of view, the distance (clamped
+// against level walls when `wall_ray` is provided), the nudge and the debug free camera. `weight` (0..1): how much of
+// the field of view / distance / nudge applies (0 during cutscenes, QTEs, scripted/focus cameras). Returns true when
+// it changed anything.
+bool gameplay(float m[16], float* fov, const float* focus, float weight = 1.0f, WallRayFn wall_ray = nullptr);
+// When pc_camera has displaced the main gameplay camera (CameraDistance != 100%, right-stick nudge, free cam or photo
+// mode), returns true and fills `out[0..2]` with the unmodified PS3 camera eye position so visibility zones / PVS and
+// fog stay anchored to the authored camera path and never deactivate visible level assets (issue #100). Returns false
+// when the camera was not moved (default PS3 behaviour).
+bool visibility_eye(float out[3]);
 // (each game's playing frame, also while photo mode holds the world) the camera seen this frame: while the photo
 // camera flies it replaces m / fov (true: written); once it lands the camera as it was before is given back
 // (true once).

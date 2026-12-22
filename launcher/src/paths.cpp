@@ -1056,9 +1056,17 @@ SyncResult sync_bundled_files(const AppPaths& paths, bool force) {
                       [](const auto& a, const auto& b) { return a.second < b.second; });
 
             bool currently_has_native = has_native_binaries(paths.game_dir);
+            bool missing_native_file = false;
+            for (const auto& [src, rel] : native_cands) {
+                (void)src;
+                if (!path_is_file(paths.game_dir / rel)) {
+                    missing_native_file = true;
+                    break;
+                }
+            }
             bool need_native_sync = false;
             if (!native_cands.empty()) {
-                if (force || !currently_has_native) {
+                if (force || !currently_has_native || missing_native_file) {
                     need_native_sync = true;
                 } else if (res.bundled_native_version) {
                     if (!res.installed_native_version) {
@@ -1075,7 +1083,8 @@ SyncResult sync_bundled_files(const AppPaths& paths, bool force) {
                     fs::path dst = paths.game_dir / rel;
                     if (atomic_copy_file(src, dst)) {
                         std::string fname = rel.filename().string();
-                        bool is_exec = (rel.parent_path().empty() && (fname == "gow1" || fname == "gow2"));
+                        bool is_exec = (rel.parent_path().empty() && (fname == "gow1" || fname == "gow2")) ||
+                                       (fname.find(".so") != std::string::npos);
                         if (is_exec) ::chmod(dst.c_str(), 0755);
                         res.files_copied.push_back(rel.generic_string());
                         ++copied_native;
@@ -1174,8 +1183,17 @@ SyncResult sync_bundled_files(const AppPaths& paths, bool force) {
         return res;
     }
 
+    bool missing_win_file = false;
+    for (const auto& [src, rel] : candidates) {
+        (void)src;
+        if (!path_is_file(paths.game_dir / rel)) {
+            missing_win_file = true;
+            break;
+        }
+    }
+
     bool need_sync = false;
-    if (force || !currently_has) need_sync = true;
+    if (force || !currently_has || missing_win_file) need_sync = true;
     else if (res.bundled_version) {
         if (!res.installed_version) {
             // Existing binaries have no version marker; sync bundled build so marker and bins stay consistent.

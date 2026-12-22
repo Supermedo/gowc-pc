@@ -48,11 +48,13 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 HARNESS_DIR = REPO_ROOT / "tools" / "harness"
 BUILD_ROOT = REPO_ROOT / "build" / "harness"
 CMAKE_DIR = BUILD_ROOT / "cmake"
+LINUX_BUILD_DIR = REPO_ROOT / "build" / "linux"
 RUN_ROOT = BUILD_ROOT / "run"
 LOGS_DIR = BUILD_ROOT / "logs"
 DEFAULT_PREFIX_DIR = BUILD_ROOT / "prefix"
 LOCAL_CONFIG_PATH = HARNESS_DIR / "harness.local.json"
 BUILD_SCRIPT_PATH = HARNESS_DIR / "build" / "build.sh"
+LINUX_BUILD_SCRIPT_PATH = REPO_ROOT / "tools" / "linux" / "build_linux.py"
 
 DEFAULT_PORT = 28771
 # Off-screen output (gamescope on Linux, the off-screen window on Windows) and seeded game window size
@@ -100,6 +102,8 @@ _HARNESS_PROC_NAMES = frozenset({
     "gow1.exe",
     "gow2.exe",
     "gamesel.exe",
+    "gow1",
+    "gow2",
 })
 
 _HARNESS_SCRIPT_NAMES = frozenset({
@@ -602,19 +606,43 @@ def _set_window_size(settings_ini: Path, size: tuple[int, int]) -> None:
     settings_ini.write_text("\r\n".join(out) + "\r\n", encoding="utf-8")
 
 
+def _use_native_linux(native: bool | None, env: Mapping[str, str] | None = None) -> bool:
+    """True when the Linux host should build/launch native ELF binaries (build/linux/<game>)."""
+    if _is_windows():
+        return False
+    if native is not None:
+        return bool(native)
+    env_map = os.environ if env is None else env
+    raw = env_map.get("GOWC_HARNESS_NATIVE", "").strip().lower()
+    return raw not in ("", "0", "false", "no", "off")
+
+
 def _prepare_run_dir(
     game: str,
     disc_raw: str,
     port: int = DEFAULT_PORT,
     size: tuple[int, int] | None = None,
+    *,
+    native: bool = False,
 ) -> tuple[Path, Path]:
-    exe_name = f"{game}.exe"
-    built_exe = CMAKE_DIR / exe_name
-    if not built_exe.is_file():
-        raise FileNotFoundError(
-            f"Built executable not found: {built_exe}. "
-            f"Run build(targets=('{game}',)) first."
-        )
+    if native:
+        if game not in ("gow1", "gow2"):
+            raise ValueError(f"Native Linux builds support gow1 and gow2 only (not {game!r}).")
+        exe_name = game
+        built_exe = LINUX_BUILD_DIR / exe_name
+        if not built_exe.is_file():
+            raise FileNotFoundError(
+                f"Built native Linux binary not found: {built_exe}. "
+                f"Run build(targets=('{game}',), native=True) or `python3 tools/linux/build_linux.py {game}` first."
+            )
+    else:
+        exe_name = f"{game}.exe"
+        built_exe = CMAKE_DIR / exe_name
+        if not built_exe.is_file():
+            raise FileNotFoundError(
+                f"Built executable not found: {built_exe}. "
+                f"Run build(targets=('{game}',)) first."
+            )
 
     rdir = _run_dir(game, port)
     rdir.mkdir(parents=True, exist_ok=True)
@@ -626,12 +654,17 @@ def _prepare_run_dir(
     run_exe = rdir / exe_name
     _sync_file(built_exe, run_exe)
 
-    # Copy any upscaler DLLs that CMake placed beside the exe.
-    for dll in CMAKE_DIR.glob("*.dll"):
-        if dll.is_file():
-            _sync_file(dll, rdir / dll.name)
+    if not native:
+        # Copy any upscaler DLLs that CMake placed beside the exe.
+        for dll in CMAKE_DIR.glob("*.dll"):
+            if dll.is_file():
+                _sync_file(dll, rdir / dll.name)
 
-    disc_for_game = to_game_disc_path(disc_raw)
+    if native:
+        host_disc = to_host_disc_path(disc_raw)
+        disc_for_game = str(host_disc) if host_disc is not None else disc_raw.strip()
+    else:
+        disc_for_game = to_game_disc_path(disc_raw)
     gowc_ini = rdir / "gowc.ini"
     gowc_ini.write_text(
         f"disc={disc_for_game}\r\nupdates=off\r\n",
@@ -1235,6 +1268,58 @@ def _stop_wine_prefix(
             pass
 
 
+def _build_native_linux_launch_cmd(
+    *,
+    run_exe: Path,
+    headless: bool,
+    visible: bool,
+    game_env: dict[str, str],
+    size: tuple[int, int] | None = None,
+) -> tuple[list[str], dict[str, str], dict[str, Any]]:
+    """Build command and environment for launching a native Linux ELF binary directly (no Wine/Proton)."""
+    env = dict(game_env)
+    inner_cmd = [str(run_exe)]
+    meta: dict[str, Any] = {"native": True}
+
+    if headless:
+        meta["display"] = "none"
+        return inner_cmd, env, meta
+
+    if visible:
+        meta["display"] = "visible"
+        return inner_cmd, env, meta
+
+    vko = env.get("GOWC_VK_OFFSCREEN", "").strip()
+    if vko and vko != "0":
+        meta["display"] = "vk-offscreen"
+        return inner_cmd, env, meta
+
+    gamescope = shutil.which("gamescope")
+    if gamescope:
+        out_w, out_h = size or DEFAULT_SIZE
+        cmd = [
+            gamescope,
+            "--backend",
+            "headless",
+            "-W",
+            str(out_w),
+            "-H",
+            str(out_h),
+            "-w",
+            str(out_w),
+            "-h",
+            str(out_h),
+            "--",
+            *inner_cmd,
+        ]
+        meta["display"] = "headless-gamescope"
+        return cmd, env, meta
+
+    env["GOWC_VK_OFFSCREEN"] = "1"
+    meta["display"] = "vk-offscreen"
+    return inner_cmd, env, meta
+
+
 def _build_linux_launch_cmd(
     *,
     run_exe: Path,
@@ -1674,12 +1759,30 @@ def _build_stdout_target() -> Any:
         return 2
 
 
+def _native_linux_build(target_list: list[str], jobs: int | None, out_target: Any) -> int:
+    invalid = [t for t in target_list if t not in ("gow1", "gow2")]
+    if invalid:
+        print(
+            f"[gowc-harness] cannot build native Linux targets {', '.join(invalid)}: "
+            "native Linux builds support gow1 and gow2 only (gamesel is Windows-only).",
+            file=sys.stderr,
+        )
+        return 2
+    cmd = [sys.executable, str(LINUX_BUILD_SCRIPT_PATH)]
+    if jobs is not None:
+        cmd.extend(["-j", str(int(jobs))])
+    cmd.extend(target_list)
+    res = subprocess.run(cmd, cwd=str(REPO_ROOT), stdout=out_target, check=False)
+    return int(res.returncode)
+
+
 def build(
     targets: Iterable[str] | str = ("gow1",),
     jobs: int | None = None,
     verbose: bool = False,
+    native: bool | None = None,
 ) -> int:
-    """Build one or more CMake targets (default: ('gow1',)). Returns 0 on success."""
+    """Build one or more game targets (default: ('gow1',)). Returns 0 on success."""
     target_list = [targets] if isinstance(targets, str) else list(targets)
     if not target_list:
         target_list = ["gow1"]
@@ -1687,6 +1790,9 @@ def build(
 
     if _is_windows():
         return _windows_build(target_list, jobs, verbose, out_target)
+
+    if _use_native_linux(native):
+        return _native_linux_build(target_list, jobs, out_target)
 
     cmd = [str(BUILD_SCRIPT_PATH)]
     if jobs is not None:
@@ -1757,6 +1863,7 @@ def launch(
     fps: int | None = DEFAULT_FPS,
     audio: bool = False,
     size: tuple[int, int] | str | None = None,
+    native: bool | None = None,
 ) -> dict[str, Any]:
     """Launch a built gowc-pc game with harness env enabled and return instance metadata.
 
@@ -1798,8 +1905,12 @@ def launch(
         if disc_host is not None and not disc_host.exists():
             raise RuntimeError(f"Configured game copy path does not exist: {disc_host}")
 
+        use_native = _use_native_linux(native, runner_env)
         window_size = window_size_for(size, visible)
-        run_dir, run_exe = _prepare_run_dir(game, disc_raw, port=port, size=window_size)
+        prep_kwargs: dict[str, Any] = {"port": port, "size": window_size}
+        if use_native:
+            prep_kwargs["native"] = True
+        run_dir, run_exe = _prepare_run_dir(game, disc_raw, **prep_kwargs)
 
         game_env = compose_game_env(
             port=port,
@@ -1816,6 +1927,14 @@ def launch(
         if _is_windows():
             cmd, launch_env, extra_meta = _build_windows_launch_cmd(
                 run_exe=run_exe, headless=headless, visible=visible, game_env=game_env
+            )
+        elif use_native:
+            cmd, launch_env, extra_meta = _build_native_linux_launch_cmd(
+                run_exe=run_exe,
+                headless=headless,
+                visible=visible,
+                game_env=game_env,
+                size=size,
             )
         else:
             cmd, launch_env, extra_meta = _build_linux_launch_cmd(
@@ -1872,6 +1991,8 @@ def launch(
             state["prefix_from_env"] = True
         if "proton" in extra_meta:
             state["proton"] = extra_meta["proton"]
+        if extra_meta.get("native"):
+            state["native"] = True
         if "warning" in extra_meta:
             state["warning"] = extra_meta["warning"]
 
@@ -1897,6 +2018,8 @@ def launch(
     }
     if size is not None:
         result["size"] = f"{size[0]}x{size[1]}"
+    if state.get("native"):
+        result["native"] = True
     if "warning" in state:
         result["warning"] = state["warning"]
     return result
@@ -2038,12 +2161,14 @@ def _cli_main(argv: list[str] | None = None) -> int:
     p_build.add_argument("targets", nargs="*", default=["gow1"], help="CMake targets (default: gow1)")
     p_build.add_argument("-j", "--jobs", type=int, default=None, help="Parallel build jobs")
     p_build.add_argument("-v", "--verbose", action="store_true", help="Verbose build output")
+    p_build.add_argument("--native", action="store_true", help="Build native Linux ELF binaries via tools/linux/build_linux.py")
 
     p_launch = sub.add_parser("launch", help="Launch a game instance")
     p_launch.add_argument("--game", default="gow1", help="Game exe stem (default: gow1)")
     p_launch.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Harness TCP port (default: {DEFAULT_PORT})")
     p_launch.add_argument("--headless", action="store_true", help="Run with GOWC_HEADLESS=1 (no renderer)")
     p_launch.add_argument("--visible", action="store_true", help="Open a visible window on desktop")
+    p_launch.add_argument("--native", action="store_true", help="Launch native Linux ELF binary directly (no Proton/Wine)")
     p_launch.add_argument("--level", default=None, help="Set GOWC_START_LEVEL")
     p_launch.add_argument("--paused", action="store_true", help="Set GOWC_HARNESS_PAUSED=1")
     p_launch.add_argument("--fixed-step", action="store_true", help="Set GOWC_FIXED_STEP=1")
@@ -2066,27 +2191,33 @@ def _cli_main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "build":
-        rc = build(targets=tuple(args.targets), jobs=args.jobs, verbose=args.verbose)
+        build_kwargs: dict[str, Any] = {"targets": tuple(args.targets), "jobs": args.jobs, "verbose": args.verbose}
+        if args.native:
+            build_kwargs["native"] = True
+        rc = build(**build_kwargs)
         print(json.dumps({"rc": rc, "ok": rc == 0, "targets": args.targets}))
         return rc
 
     if args.command == "launch":
         extra_env = _parse_env_pairs(args.env)
-        info = launch(
-            game=args.game,
-            port=args.port,
-            env=extra_env or None,
-            headless=args.headless,
-            visible=args.visible,
-            level=args.level,
-            paused=args.paused,
-            fixed_step=args.fixed_step,
-            wait=not args.no_wait,
-            timeout=args.timeout,
-            fps=args.fps,
-            audio=args.audio,
-            size=args.size,
-        )
+        launch_kwargs: dict[str, Any] = {
+            "game": args.game,
+            "port": args.port,
+            "env": extra_env or None,
+            "headless": args.headless,
+            "visible": args.visible,
+            "level": args.level,
+            "paused": args.paused,
+            "fixed_step": args.fixed_step,
+            "wait": not args.no_wait,
+            "timeout": args.timeout,
+            "fps": args.fps,
+            "audio": args.audio,
+            "size": args.size,
+        }
+        if args.native:
+            launch_kwargs["native"] = True
+        info = launch(**launch_kwargs)
         print(json.dumps(info))
         return 0
 

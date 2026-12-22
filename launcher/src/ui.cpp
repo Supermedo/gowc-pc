@@ -1,5 +1,6 @@
 #include "ui.hpp"
 #include "embedded_assets.hpp"
+#include "util.hpp"
 #include "version.hpp"
 
 #include <algorithm>
@@ -28,6 +29,9 @@
 #endif
 
 #ifndef _WIN32
+#include <cerrno>
+#include <fcntl.h>
+#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -141,11 +145,12 @@ struct PickerResult {
 };
 
 #ifndef _WIN32
-bool command_exists_in_path(const char* name) {
-    const char* env = std::getenv("GOWC_ORIG_PATH");
-    if (!env || !*env) env = std::getenv("PATH");
-    if (!env || !*env) env = "/usr/bin:/bin";
-    std::string_view pv(env);
+std::optional<std::string> find_host_command(const char* name) {
+    auto env = clean_host_env();
+    auto it = env.find("PATH");
+    std::string_view pv = (it != env.end() && !it->second.empty())
+                              ? std::string_view(it->second)
+                              : std::string_view("/usr/bin:/bin");
     size_t pos = 0;
     while (pos <= pv.size()) {
         size_t colon = pv.find(':', pos);
@@ -154,24 +159,80 @@ bool command_exists_in_path(const char* name) {
             std::string cand(dir);
             if (cand.back() != '/') cand.push_back('/');
             cand.append(name);
-            if (::access(cand.c_str(), X_OK) == 0) return true;
+            if (::access(cand.c_str(), X_OK) == 0 && util::fast_is_file_cstr(cand.c_str())) {
+                return cand;
+            }
         }
         if (colon == std::string_view::npos) break;
         pos = colon + 1;
     }
-    return false;
+    return std::nullopt;
 }
 
-PickerResult run_posix_picker(const std::string& cmd) {
-    FILE* fp = ::popen(cmd.c_str(), "r");
-    if (!fp) return {PickerStatus::Unavailable, {}};
-    char buf[4096];
+PickerResult run_posix_picker(const std::string& bin_path, std::vector<std::string> args) {
+    int pipefd[2] = {-1, -1};
+    if (::pipe(pipefd) != 0) return {PickerStatus::Unavailable, {}};
+    (void)::fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
+    (void)::fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
+
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions) != 0) {
+        ::close(pipefd[0]);
+        ::close(pipefd[1]);
+        return {PickerStatus::Unavailable, {}};
+    }
+    posix_spawn_file_actions_addclose(&actions, pipefd[0]);
+    posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclose(&actions, pipefd[1]);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+
+    std::vector<char*> argv_ptrs;
+    argv_ptrs.reserve(args.size() + 1);
+    for (auto& a : args) argv_ptrs.push_back(a.data());
+    argv_ptrs.push_back(nullptr);
+
+    auto env_map = clean_host_env();
+    std::vector<std::string> owned_env;
+    owned_env.reserve(env_map.size());
+    std::vector<char*> env_ptrs;
+    env_ptrs.reserve(env_map.size() + 1);
+    for (const auto& [k, v] : env_map) {
+        owned_env.push_back(k + "=" + v);
+        env_ptrs.push_back(owned_env.back().data());
+    }
+    env_ptrs.push_back(nullptr);
+
+    pid_t pid = -1;
+    int sp_rc = ::posix_spawn(&pid, bin_path.c_str(), &actions, nullptr, argv_ptrs.data(), env_ptrs.data());
+    posix_spawn_file_actions_destroy(&actions);
+    ::close(pipefd[1]);
+
+    if (sp_rc != 0) {
+        ::close(pipefd[0]);
+        return {PickerStatus::Unavailable, {}};
+    }
+
     std::string out;
-    while (std::fgets(buf, sizeof(buf), fp)) out += buf;
-    int rc = ::pclose(fp);
-    if (rc == -1) return {PickerStatus::Unavailable, {}};
-    if (WIFEXITED(rc) && WEXITSTATUS(rc) == 127) return {PickerStatus::Unavailable, {}};
-    if (rc != 0) return {PickerStatus::Cancelled, {}};
+    char buf[4096];
+    for (;;) {
+        ssize_t n = ::read(pipefd[0], buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) break;
+        out.append(buf, static_cast<size_t>(n));
+        if (out.size() > 65536) break;
+    }
+    ::close(pipefd[0]);
+
+    int status = 0;
+    pid_t w = -1;
+    do {
+        w = ::waitpid(pid, &status, 0);
+    } while (w < 0 && errno == EINTR);
+    if (w < 0) return {PickerStatus::Unavailable, {}};
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) return {PickerStatus::Cancelled, {}};
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
     if (out.empty()) return {PickerStatus::Cancelled, {}};
     return {PickerStatus::Selected, fs::path(out)};
@@ -241,11 +302,11 @@ PickerResult native_pick_folder(const std::string& title, SDL_Window* parent) {
     return {PickerStatus::Selected, fs::path(path)};
 #else
     (void)parent;
-    if (command_exists_in_path("zenity")) {
-        return run_posix_picker("zenity --file-selection --directory --title=\"" + title + "\" 2>/dev/null");
+    if (auto bin = find_host_command("zenity")) {
+        return run_posix_picker(*bin, {"zenity", "--file-selection", "--directory", "--title=" + title});
     }
-    if (command_exists_in_path("kdialog")) {
-        return run_posix_picker("kdialog --getexistingdirectory \"$HOME\" --title \"" + title + "\" 2>/dev/null");
+    if (auto bin = find_host_command("kdialog")) {
+        return run_posix_picker(*bin, {"kdialog", "--getexistingdirectory", get_home_dir().string(), "--title", title});
     }
     return {PickerStatus::Unavailable, {}};
 #endif
@@ -267,13 +328,17 @@ PickerResult native_pick_iso(const std::string& title, SDL_Window* parent) {
     return {PickerStatus::Selected, fs::path(file)};
 #else
     (void)parent;
-    if (command_exists_in_path("zenity")) {
-        return run_posix_picker("zenity --file-selection --title=\"" + title +
-                                "\" --file-filter=\"PS3 ISO Images (*.iso) | *.iso *.ISO\" 2>/dev/null");
+    if (auto bin = find_host_command("zenity")) {
+        return run_posix_picker(*bin, {
+            "zenity", "--file-selection", "--title=" + title,
+            "--file-filter=PS3 ISO Images (*.iso) | *.iso *.ISO",
+        });
     }
-    if (command_exists_in_path("kdialog")) {
-        return run_posix_picker("kdialog --getopenfilename \"$HOME\" \"*.iso *.ISO|PS3 ISO Images\" --title \"" +
-                                title + "\" 2>/dev/null");
+    if (auto bin = find_host_command("kdialog")) {
+        return run_posix_picker(*bin, {
+            "kdialog", "--getopenfilename", get_home_dir().string(),
+            "*.iso *.ISO|PS3 ISO Images", "--title", title,
+        });
     }
     return {PickerStatus::Unavailable, {}};
 #endif
@@ -308,6 +373,22 @@ bool LauncherUI::using_native_linux() const {
 #else
     if (const auto* r = selected_runner()) return r->kind == "native";
     return has_native_binaries_;
+#endif
+}
+
+bool LauncherUI::has_proton_runner() const {
+    return std::any_of(runners_.begin(), runners_.end(), [](const ProtonRunner& r) {
+        return r.kind != "native";
+    });
+}
+
+bool LauncherUI::can_launch_gamesel() const {
+    if (opts_.demo_ready) return true;
+#ifdef _WIN32
+    return has_binaries_;
+#else
+    if (!using_native_linux()) return has_binaries_;
+    return has_binaries_ && (!runners_loaded_ || has_proton_runner());
 #endif
 }
 
@@ -388,18 +469,14 @@ void LauncherUI::poll_active_game() {
     int exit_code = 0;
     if (poll_process(*active_game_proc_, &exit_code)) {
         const std::string title = active_game_title_;
+        const bool was_native = active_game_is_native_;
         active_game_proc_.reset();
         active_game_title_.clear();
         active_game_is_umu_ = false;
         active_game_is_native_ = false;
         running_steady_drawn_ = false;
         if (exit_code != 0) {
-#ifdef _WIN32
-            status_whisper_ = title + " exited with code " + std::to_string(exit_code);
-#else
-            status_whisper_ = title + " exited with code " + std::to_string(exit_code) +
-                              " — check " + shorten_home_path(paths_.cache_dir / "last-launch.log");
-#endif
+            status_whisper_ = diagnose_launch_failure(title, exit_code, paths_.cache_dir / "last-launch.log", was_native);
             status_is_error_ = true;
         } else {
             status_whisper_.clear();
@@ -703,6 +780,11 @@ void LauncherUI::apply_discovery_result(AsyncDiscoveryResult&& res) {
     if (std::find(modes.begin(), modes.end(), steam_mode_) == modes.end() && !modes.empty()) {
         steam_mode_ = modes.front();
     }
+
+    auto rows = focusable_rows();
+    if (!rows.empty() && std::find(rows.begin(), rows.end(), focus_id_) == rows.end()) {
+        focus_id_ = rows.front();
+    }
 }
 
 void LauncherUI::refresh_discovery_sync() {
@@ -796,13 +878,19 @@ constexpr const char* kGameSettingRowIds[] = {
     "gs_upscaler",
     "gs_upscale_mode",
     "gs_sharpness",
+    "gs_aa",
+    "gs_tex_filter",
     "gs_vsync",
     "gs_unlocked_fps",
     "gs_max_fps",
-    "gs_aa",
-    "gs_tex_filter",
+    "gs_show_fps",
+    "gs_camera_fov",
+    "gs_camera_distance",
+    "gs_photo_mode",
+    "gs_control_preset",
     "gs_button_icons",
     "gs_vibration",
+    "gs_vibration_strength",
     "gs_bg_audio",
 };
 constexpr int kGameSettingCount = static_cast<int>(std::size(kGameSettingRowIds));
@@ -973,7 +1061,9 @@ void LauncherUI::set_screen(Screen s) {
 
 std::vector<std::string> LauncherUI::focusable_rows() const {
     if (screen_ == Screen::Main) {
-        std::vector<std::string> rows = {"play_gow1", "play_gow2", "play_gamesel", "open_options"};
+        std::vector<std::string> rows = {"play_gow1", "play_gow2"};
+        if (can_launch_gamesel()) rows.push_back("play_gamesel");
+        rows.push_back("open_options");
         if (!available_update_version_.empty()) rows.push_back("update_now");
         return rows;
     }
@@ -1075,6 +1165,17 @@ void LauncherUI::move_focus(int delta) {
 
 void LauncherUI::handle_nav(const std::string& action, const std::string& mode) {
     input_mode_ = mode;
+    if (exp_warn_open_) {
+        if (action == "left" || action == "right" || action == "up" || action == "down") {
+            exp_warn_btn_ = 1 - exp_warn_btn_;
+            dirty_ = true;
+        } else if (action == "confirm") {
+            on_confirm_experimental_warning(exp_warn_btn_ == 0);
+        } else if (action == "back") {
+            on_confirm_experimental_warning(false);
+        }
+        return;
+    }
     if (action == "up") { move_focus(-1); return; }
     if (action == "down") { move_focus(1); return; }
 
@@ -1212,14 +1313,32 @@ void LauncherUI::on_launch(const std::string& target) {
         dirty_ = true;
         return;
     }
+    const bool want_gamesel = (target != "gow1" && target != "gow2");
 #ifdef _WIN32
     ProtonRunner fallback{"Native Windows", "native", fs::path("."), "native", true, "Windows", std::nullopt, false};
-    const ProtonRunner& chosen = r ? *r : fallback;
-    const bool is_native_linux = false;
+    ProtonRunner chosen = r ? *r : fallback;
+    bool is_native_linux = false;
 #else
     ProtonRunner fallback = make_native_linux_runner(paths_.game_dir);
-    const ProtonRunner& chosen = r ? *r : fallback;
-    const bool is_native_linux = (chosen.kind == "native");
+    ProtonRunner chosen = r ? *r : fallback;
+    bool is_native_linux = (chosen.kind == "native");
+    if (is_native_linux && want_gamesel) {
+        const ProtonRunner* proton_fb = nullptr;
+        for (const auto& cand : runners_) {
+            if (cand.kind != "native") {
+                proton_fb = &cand;
+                break;
+            }
+        }
+        if (!has_binaries_ || !proton_fb) {
+            status_whisper_ = "Collection Menu (gamesel.exe) requires Windows binaries and Proton.";
+            status_is_error_ = true;
+            dirty_ = true;
+            return;
+        }
+        chosen = *proton_fb;
+        is_native_linux = false;
+    }
 #endif
     std::string exe_name;
     if (is_native_linux) {
@@ -1228,6 +1347,13 @@ void LauncherUI::on_launch(const std::string& target) {
         exe_name = (target == "gow1") ? "gow1.exe" : (target == "gow2" ? "gow2.exe" : "gamesel.exe");
     }
     fs::path exe_path = paths_.game_dir / exe_name;
+    std::error_code exe_ec;
+    if (!fs::is_regular_file(exe_path, exe_ec)) {
+        status_whisper_ = exe_name + " not found in " + shorten_home_path(paths_.game_dir);
+        status_is_error_ = true;
+        dirty_ = true;
+        return;
+    }
     SpawnedProcess proc = spawn_exe(exe_path, chosen, paths_.prefix_dir,
                                     configured_disc_, paths_.cache_dir / "last-launch.log");
     if (!proc.valid()) {
@@ -1539,15 +1665,37 @@ void LauncherUI::on_reset_controls() {
     dirty_ = true;
 }
 
+void LauncherUI::on_confirm_experimental_warning(bool accept) {
+    const std::string row_id = exp_warn_row_id_;
+    const int delta = exp_warn_delta_;
+    exp_warn_open_ = false;
+    exp_warn_row_id_.clear();
+    exp_warn_delta_ = 0;
+    exp_warn_btn_ = 0;
+    if (accept) {
+        game_settings_.experimental_warned = true;
+        save_game_setting_patch(paths_.game_dir, serialize_setting_row("gs_experimental_warned", game_settings_));
+        if (!row_id.empty()) step_game_setting(row_id, delta);
+    }
+    dirty_ = true;
+}
+
 void LauncherUI::step_game_setting(const std::string& row_id, int delta) {
+    if ((row_id == "gs_camera_fov" || row_id == "gs_camera_distance" || row_id == "gs_photo_mode") &&
+        !game_settings_.experimental_warned) {
+        exp_warn_open_ = true;
+        exp_warn_row_id_ = row_id;
+        exp_warn_delta_ = delta;
+        exp_warn_btn_ = 0;
+        dirty_ = true;
+        return;
+    }
     if (row_id == "gs_fullscreen") {
         game_settings_.fullscreen = !game_settings_.fullscreen;
     } else if (row_id == "gs_window_size") {
         step_window_size(game_settings_, delta);
     } else if (row_id == "gs_render_scale") {
-        int idx = std::clamp(game_settings_.render_scale - 1, 0, 2);
-        idx = (idx + delta + 3) % 3;
-        game_settings_.render_scale = idx + 1;
+        step_render_resolution(game_settings_, delta);
     } else if (row_id == "gs_upscaler") {
         auto opts = available_upscalers(upscaler_avail_);
         if (opts.size() <= 1) {
@@ -1572,14 +1720,30 @@ void LauncherUI::step_game_setting(const std::string& row_id, int delta) {
         game_settings_.unlocked_fps = !game_settings_.unlocked_fps;
     } else if (row_id == "gs_max_fps") {
         step_max_fps(game_settings_, delta);
+    } else if (row_id == "gs_show_fps") {
+        const int cur = game_settings_.show_fps ? 1 + std::clamp(game_settings_.fps_counter_size, 0, 2) : 0;
+        const int next = (cur + delta + 4) % 4;
+        game_settings_.show_fps = next > 0;
+        if (next > 0) game_settings_.fps_counter_size = next - 1;
     } else if (row_id == "gs_aa") {
         game_settings_.anti_aliasing = !game_settings_.anti_aliasing;
     } else if (row_id == "gs_tex_filter") {
         game_settings_.texture_filter = (game_settings_.texture_filter + delta + 3) % 3;
+    } else if (row_id == "gs_camera_fov") {
+        step_camera_fov(game_settings_, delta);
+    } else if (row_id == "gs_camera_distance") {
+        step_camera_distance(game_settings_, delta);
+    } else if (row_id == "gs_photo_mode") {
+        game_settings_.photo_mode = !game_settings_.photo_mode;
+    } else if (row_id == "gs_control_preset") {
+        game_settings_.control_preset = (game_settings_.control_preset + delta + 5) % 5;
     } else if (row_id == "gs_button_icons") {
         game_settings_.button_icons = (game_settings_.button_icons + delta + 4) % 4;
     } else if (row_id == "gs_vibration") {
         game_settings_.vibration = !game_settings_.vibration;
+    } else if (row_id == "gs_vibration_strength") {
+        if (!game_settings_.vibration) return;
+        game_settings_.vibration_strength = (game_settings_.vibration_strength + delta + 4) % 4;
     } else if (row_id == "gs_bg_audio") {
         game_settings_.background_audio = !game_settings_.background_audio;
     } else {
@@ -1808,14 +1972,21 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
 
     const Image* g1_icon = gow1_icon_img_.empty() ? nullptr : &gow1_icon_img_;
     const Image* g2_icon = gow2_icon_img_.empty() ? nullptr : &gow2_icon_img_;
+    const bool show_gamesel = can_launch_gamesel();
+    const std::string gamesel_sub = using_native_linux()
+                                        ? "Bonus Content & Credits (via Proton)"
+                                        : "Bonus Content & Credits";
     std::vector<Item> items = {
         {"play_gow1", "God of War", "", 162.0f * s, 27.0f * s, launch_ok, g1_icon, [activate_game]() { activate_game("gow1"); }},
         {"play_gow2", "God of War II", "", 218.0f * s, 27.0f * s, launch_ok, g2_icon, [activate_game]() { activate_game("gow2"); }},
-        {"play_gamesel", "Collection Menu", "Bonus Content & Credits", 276.0f * s, 22.5f * s, launch_ok, nullptr, [activate_game]() { activate_game("gamesel"); }},
-        {"open_options", "Options", "", 348.0f * s, 22.5f * s, !running_game, nullptr, [this, running_game]() { if (!running_game) set_screen(Screen::Options); }},
     };
+    if (show_gamesel) {
+        items.push_back({"play_gamesel", "Collection Menu", gamesel_sub, 276.0f * s, 22.5f * s, launch_ok, nullptr, [activate_game]() { activate_game("gamesel"); }});
+    }
+    const float options_y = show_gamesel ? (348.0f * s) : (290.0f * s);
+    items.push_back({"open_options", "Options", "", options_y, 22.5f * s, !running_game, nullptr, [this, running_game]() { if (!running_game) set_screen(Screen::Options); }});
     if (!available_update_version_.empty()) {
-        items.push_back({"update_now", "Update to v" + available_update_version_, "", 398.0f * s, 19.5f * s,
+        items.push_back({"update_now", "Update to v" + available_update_version_, "", options_y + 50.0f * s, 19.5f * s,
                          !running_game, nullptr, [this, running_game]() { if (!running_game) on_install_update(); }});
     }
 
@@ -1867,6 +2038,7 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
     // Polished animated launch / running status panel or status whisper zone
     float whisper_y = available_update_version_.empty() ? (426.0f * s) : (448.0f * s);
     const float bar_right = std::min(L.frame_r - 48.0f * s, menu_x + 420.0f * s);
+    const float max_whisper_w = std::max(240.0f * s, L.frame_r - menu_x - 36.0f * s);
     if (running_game) {
         const uint64_t elapsed_ms = SDL_GetTicks64() - active_game_started_ms_;
         const bool is_running_steady = elapsed_ms >= 6000u;
@@ -1904,11 +2076,13 @@ void LauncherUI::paint_main_menu(CanvasView dst, const LayoutMetrics& L) {
         draw_gow_text(dst, fonts_, menu_x, 420.0f * s, missing_msg,
                       14.0f * s, kPaletteWarn, TextAlign::Left, false, false, 0.02f, 1.0f, 0.0f, true);
     } else if (!status_whisper_.empty()) {
-        draw_gow_text(dst, fonts_, menu_x, whisper_y, status_whisper_, 14.0f * s,
+        std::string msg = ellipsize_to_width(fonts_, status_whisper_, 14.0f * s, max_whisper_w, false, false, 0.02f, true);
+        draw_gow_text(dst, fonts_, menu_x, whisper_y, msg, 14.0f * s,
                       status_is_error_ ? kPaletteError : kPaletteSelected,
                       TextAlign::Left, false, false, 0.02f, 1.0f, 0.4f, true);
     } else if (!disc_warning_.empty()) {
-        draw_gow_text(dst, fonts_, menu_x, whisper_y, disc_warning_, 13.5f * s,
+        std::string msg = ellipsize_to_width(fonts_, disc_warning_, 13.5f * s, max_whisper_w, false, false, 0.02f, true);
+        draw_gow_text(dst, fonts_, menu_x, whisper_y, msg, 13.5f * s,
                       disc_warning_is_error_ ? kPaletteError : kPaletteWarn,
                       TextAlign::Left, false, false, 0.02f, 1.0f, 0.0f, true);
     } else if (!disc_ok) {
@@ -2078,7 +2252,7 @@ void LauncherUI::paint_native_migration(CanvasView dst, const LayoutMetrics& L) 
     float cy = 180.0f * s;
     cy += draw_wrapped_text(
         dst, fonts_, content_x, cy, max_body_w,
-        "It seems you are on the Proton version. Introduced in version 0.1.5, would you like to switch "
+        "It seems you are on the Proton version. Introduced in version 0.1.6, would you like to switch "
         "to the Linux native version? This can improve performance anywhere from 18-85% depending on the device.",
         15.5f * s, parchment) + 12.0f * s;
     cy += draw_wrapped_text(
@@ -2203,7 +2377,9 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
         hitboxes_.push_back(HitBox{"opt_folder", "opt_game_copy", fr.x, fr.y, fr.w, fr.h, true, [this]() { on_choose_folder(); }});
         hitboxes_.push_back(HitBox{"opt_iso", "opt_game_copy", ir.x, ir.y, ir.w, ir.h, true, [this]() { on_choose_iso(); }});
         if (!disc_warning_.empty()) {
-            draw_gow_text(dst, fonts_, val_x, cur_y + 24.0f * s, disc_warning_, 12.0f * s,
+            std::string wdisp = ellipsize_to_width(fonts_, disc_warning_, 12.0f * s,
+                                                   std::max(160.0f * s, action_right_x - val_x), false, false, 0.01f, true);
+            draw_gow_text(dst, fonts_, val_x, cur_y + 24.0f * s, wdisp, 12.0f * s,
                           disc_warning_is_error_ ? kPaletteError : kPaletteWarn, TextAlign::Left, false, false, 0.01f, 1.0f, 0.0f, true);
             cur_y += 22.0f * s;
         }
@@ -2221,6 +2397,7 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
         draw_cycler("opt_proton", "proton_prev", "proton_next", runner_display_label(),
                     runners_.empty() ? kPaletteWarn : (active ? kPaletteSelected : kPaletteOptionValue),
                     cur_y, active, runners_.size() > 1, [this](int d) { cycle_runner(d); });
+        hitboxes_.push_back(HitBox{"opt_protonplus", "opt_proton", pr.x, pr.y, pr.w, pr.h, true, [this]() { on_open_protonplus(); }});
         hitboxes_.push_back(HitBox{"opt_refresh_proton", "opt_proton", rr.x, rr.y, rr.w, rr.h, true, [this]() { on_refresh_runners(); }});
         cur_y += base_step;
     }
@@ -2246,7 +2423,9 @@ void LauncherUI::paint_options(CanvasView dst, const LayoutMetrics& L) {
                           kPaletteMuted, TextAlign::Left, false, false, 0.01f, 1.0f, 0.0f, true);
             cur_y += 22.0f * s;
         } else if (!steam_status_.empty()) {
-            draw_gow_text(dst, fonts_, val_x, cur_y + 24.0f * s, steam_status_, 12.0f * s,
+            std::string sdisp = ellipsize_to_width(fonts_, steam_status_, 12.0f * s,
+                                                   std::max(160.0f * s, action_right_x - val_x), false, false, 0.01f, true);
+            draw_gow_text(dst, fonts_, val_x, cur_y + 24.0f * s, sdisp, 12.0f * s,
                           steam_status_is_error_ ? kPaletteError : kPaletteGold, TextAlign::Left, false, false, 0.01f, 1.0f, 0.0f, true);
             cur_y += 22.0f * s;
         }
@@ -2370,28 +2549,39 @@ void LauncherUI::paint_game_settings(CanvasView dst, const LayoutMetrics& L) {
     const int eff_up = effective_upscaler(game_settings_.upscaler, upscaler_avail_);
     const bool upscaler_on = (eff_up != 0);
     const bool any_upscaler = available_upscalers(upscaler_avail_).size() > 1;
+    static const char* const kFpsSizeLabels[3] = {"Small", "Medium", "Large"};
+    const char* show_fps_lbl = game_settings_.show_fps
+        ? kFpsSizeLabels[std::clamp(game_settings_.fps_counter_size, 0, 2)]
+        : "Off";
     std::vector<SettingRow> rows = {
-        {"gs_fullscreen",   "Display Mode:",      game_settings_.fullscreen ? "Fullscreen" : "Windowed", false, true},
-        {"gs_window_size",  "Window Size:",       format_window_size(game_settings_.window_width, game_settings_.window_height), false, true},
-        {"gs_render_scale", "Render Scale:",      format_render_scale(game_settings_.render_scale), upscaler_on, true},
-        {"gs_upscaler",     "Upscaler:",          any_upscaler ? format_upscaler(eff_up) : "Unavailable", !any_upscaler, any_upscaler},
-        {"gs_upscale_mode", "Upscale Mode:",      format_upscale_mode(eff_up, game_settings_.upscale_mode), !upscaler_on, upscaler_on},
-        {"gs_sharpness",    "Sharpness:",         std::to_string(game_settings_.sharpness), !upscaler_on, upscaler_on},
-        {"gs_vsync",        "VSync:",             game_settings_.vsync ? "On" : "Off", false, true},
-        {"gs_unlocked_fps", "Frame Rate:",        game_settings_.unlocked_fps ? "Unlocked" : "60 FPS", false, true},
-        {"gs_max_fps",      "Max FPS:",           format_max_fps(game_settings_.max_fps), !game_settings_.unlocked_fps, true},
-        {"gs_aa",           "Anti-Aliasing:",     game_settings_.anti_aliasing ? "FXAA" : "Off", upscaler_on, true},
-        {"gs_tex_filter",   "Texture Filtering:", format_texture_filter(game_settings_.texture_filter), false, true},
-        {"gs_button_icons", "Button Icons:",      format_button_icons(game_settings_.button_icons), false, true},
-        {"gs_vibration",    "Vibration:",         game_settings_.vibration ? "On" : "Off", false, true},
-        {"gs_bg_audio",     "Background Audio:",  game_settings_.background_audio ? "On" : "Muted", false, true},
+        {"gs_fullscreen",         "Display Mode:",       game_settings_.fullscreen ? "Fullscreen" : "Windowed", false, true},
+        {"gs_window_size",        "Window Size:",        format_window_size(game_settings_.window_width, game_settings_.window_height), false, true},
+        {"gs_render_scale",       "Resolution:",         format_render_resolution(game_settings_.render_scale, game_settings_.render_height), upscaler_on, true},
+        {"gs_upscaler",           "Upscaler:",           any_upscaler ? format_upscaler(eff_up) : "Unavailable", !any_upscaler, any_upscaler},
+        {"gs_upscale_mode",       "Upscale Mode:",       format_upscale_mode(eff_up, game_settings_.upscale_mode), !upscaler_on, upscaler_on},
+        {"gs_sharpness",          "Sharpness:",          std::to_string(game_settings_.sharpness), !upscaler_on, upscaler_on},
+        {"gs_aa",                 "Anti-Aliasing:",      game_settings_.anti_aliasing ? "FXAA" : "Off", upscaler_on, true},
+        {"gs_tex_filter",         "Texture Filtering:",  format_texture_filter(game_settings_.texture_filter), false, true},
+        {"gs_vsync",              "VSync:",              game_settings_.vsync ? "On" : "Off", false, true},
+        {"gs_unlocked_fps",       "Frame Rate:",         game_settings_.unlocked_fps ? "Unlocked" : "60 FPS", false, true},
+        {"gs_max_fps",            "Max FPS:",            format_max_fps(game_settings_.max_fps), !game_settings_.unlocked_fps, true},
+        {"gs_show_fps",           "FPS Counter:",        show_fps_lbl, false, true},
+        {"gs_camera_fov",         "Camera FOV:",         format_camera_percent(game_settings_.camera_fov), false, true},
+        {"gs_camera_distance",    "Camera Distance:",    format_camera_percent(game_settings_.camera_distance), false, true},
+        {"gs_photo_mode",         "Photo Mode:",         game_settings_.photo_mode ? "On" : "Off", false, true},
+        {"gs_control_preset",     "Control Preset:",     format_control_preset(game_settings_.control_preset), false, true},
+        {"gs_button_icons",       "Button Icons:",       format_button_icons(game_settings_.button_icons), false, true},
+        {"gs_vibration",          "Vibration:",          game_settings_.vibration ? "On" : "Off", false, true},
+        {"gs_vibration_strength", "Vibration Strength:", format_vibration_strength(game_settings_.vibration_strength), !game_settings_.vibration, game_settings_.vibration},
+        {"gs_bg_audio",           "Background Audio:",   game_settings_.background_audio ? "On" : "Muted", false, true},
     };
+    const int row_limit = std::min(last_vis, static_cast<int>(rows.size()));
 
     float cur_y = 142.0f * s;
     const float row_step = 48.0f * s;
     const float cx = (cycle_left_x + cycle_right_x) * 0.5f;
 
-    for (int i = first_vis; i < last_vis; ++i) {
+    for (int i = first_vis; i < row_limit; ++i) {
         const auto& r = rows[size_t(i)];
         const std::string rid(r.id);
         const std::string prev_id = rid + "_prev";
@@ -2481,6 +2671,78 @@ void LauncherUI::paint_game_settings(CanvasView dst, const LayoutMetrics& L) {
                              1.0f, back_active ? 1.15f : 0.35f, false);
     hitboxes_.push_back(HitBox{"gs_back", "gs_back", br.x - 24.0f * s, back_y - 20.0f * s, br.w + 48.0f * s, 40.0f * s, true,
                                [this]() { set_screen(Screen::Options); }});
+
+    // Modal confirmation pop-up before changing experimental camera/FOV settings
+    if (exp_warn_open_) {
+        hitboxes_.clear();
+        draw_content_scrim(dst, 0.72f);
+        const float mw = std::min(620.0f * s, float(L.w) - 64.0f * s);
+        const float mh = 300.0f * s;
+        const float mx0 = center_x - mw * 0.5f;
+        const float my0 = float(L.h) * 0.5f - mh * 0.5f;
+        const float mx1 = mx0 + mw;
+        const float my1 = my0 + mh;
+        auto blend_box = [&](int rx, int ry, int rw, int rh, Rgba col) {
+            const int x0 = std::clamp(rx, 0, dst.w);
+            const int y0 = std::clamp(ry, 0, dst.h);
+            const int x1 = std::clamp(rx + rw, 0, dst.w);
+            const int y1 = std::clamp(ry + rh, 0, dst.h);
+            const float sa = std::clamp(col.a, 0.0f, 1.0f);
+            const float inv = 1.0f - sa;
+            const float sr = col.r * 255.0f * sa, sg = col.g * 255.0f * sa, sb = col.b * 255.0f * sa;
+            for (int y = y0; y < y1; ++y) {
+                uint32_t* r = dst.row(y);
+                for (int x = x0; x < x1; ++x) {
+                    const uint32_t dp = r[x];
+                    const uint32_t nr = uint32_t(std::clamp(sr + float((dp >> 16) & 0xff) * inv, 0.0f, 255.0f));
+                    const uint32_t ng = uint32_t(std::clamp(sg + float((dp >> 8) & 0xff) * inv, 0.0f, 255.0f));
+                    const uint32_t nb = uint32_t(std::clamp(sb + float(dp & 0xff) * inv, 0.0f, 255.0f));
+                    r[x] = 0xff000000u | (nr << 16) | (ng << 8) | nb;
+                }
+            }
+        };
+        const int ix = int(mx0), iy = int(my0), iw = int(mw), ih = int(mh);
+        const Rgba border{0.76f, 0.60f, 0.30f, 0.92f};
+        blend_box(ix, iy, iw, ih, Rgba{0.09f, 0.07f, 0.06f, 0.96f});
+        blend_box(ix, iy, iw, 2, border);
+        blend_box(ix, iy + ih - 2, iw, 2, border);
+        blend_box(ix, iy, 2, ih, border);
+        blend_box(ix + iw - 2, iy, 2, ih, border);
+
+        draw_gow_text(dst, fonts_, center_x, my0 + 34.0f * s, "Experimental Setting", 22.0f * s, kPaletteTitle,
+                      TextAlign::Center, true, true, 0.07f, 1.0f, 0.9f, false);
+        draw_diamond_rule(dst, mx0 + 32.0f * s, mx1 - 32.0f * s, my0 + 60.0f * s, false, true, 0.75f);
+
+        const Rgba parchment{0.91f, 0.86f, 0.77f, 0.95f};
+        const Rgba warn_gold{0.94f, 0.78f, 0.40f, 0.96f};
+        const float body_x = mx0 + 36.0f * s;
+        const float body_w = mw - 72.0f * s;
+        float cy = my0 + 78.0f * s;
+        cy += draw_wrapped_text(
+            dst, fonts_, body_x, cy, body_w,
+            "Camera, FOV, Photo Mode, and aspect overrides are experimental and alter the game's original look. "
+            "Not every scene has been tested - visual bugs or clipping may occur. Consider yourself warned!",
+            13.5f * s, parchment) + 10.0f * s;
+        draw_wrapped_text(
+            dst, fonts_, body_x, cy, body_w,
+            "Please submit any issues you find on GitHub: github.com/Supermedo/gowc-pc/issues",
+            13.0f * s, warn_gold);
+
+        draw_diamond_rule(dst, mx0 + 32.0f * s, mx1 - 32.0f * s, my1 - 68.0f * s, false, false, 0.55f);
+        const float btn_y = my1 - 34.0f * s;
+        const float ok_x = center_x - 110.0f * s;
+        const float can_x = center_x + 110.0f * s;
+        const bool ok_act = (exp_warn_btn_ == 0 || hover_hit_id_ == "exp_warn_ok");
+        const bool can_act = (exp_warn_btn_ == 1 || hover_hit_id_ == "exp_warn_cancel");
+        RectF ok_r = draw_engraved_action(dst, fonts_, ok_x, btn_y, "I Understand", 14.5f * s,
+                                          ok_act, exp_warn_btn_ == 0, true, TextAlign::Center, ActionIcon::None);
+        RectF can_r = draw_engraved_action(dst, fonts_, can_x, btn_y, "Cancel", 14.5f * s,
+                                           can_act, exp_warn_btn_ == 1, true, TextAlign::Center, ActionIcon::None);
+        hitboxes_.push_back(HitBox{"exp_warn_ok", "exp_warn_ok", ok_r.x, ok_r.y, ok_r.w, ok_r.h, true,
+                                   [this]() { on_confirm_experimental_warning(true); }});
+        hitboxes_.push_back(HitBox{"exp_warn_cancel", "exp_warn_cancel", can_r.x, can_r.y, can_r.w, can_r.h, true,
+                                   [this]() { on_confirm_experimental_warning(false); }});
+    }
 }
 
 void LauncherUI::paint_controls(CanvasView dst, const LayoutMetrics& L) {
@@ -3228,6 +3490,7 @@ int LauncherUI::run() {
             init_deferred_subsystems();
         }
         consume_async_discovery();
+#ifdef _WIN32
         if (available_update_version_.empty()) {
             std::string nv = updater::newer_version();
             if (!nv.empty()) {
@@ -3235,6 +3498,7 @@ int LauncherUI::run() {
                 dirty_ = true;
             }
         }
+#endif
         poll_active_game();
         if (game_is_running()) {
             const uint64_t elapsed = SDL_GetTicks64() - active_game_started_ms_;

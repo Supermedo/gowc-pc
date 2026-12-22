@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "gowc/arena.h"
+#include "platform/harness/harness.h"
 #include "platform/linux_compat.h"
 #include "platform/pc_overlay.h"
 #include "platform/pc_wide.h"
@@ -50,9 +51,22 @@ namespace {
 using namespace gowc::rsx::vk;
 
 constexpr int FRAMES = 3;
-constexpr uint64_t ARENA = 96ull << 20;       // per-frame upload ring bytes
-constexpr uint64_t GEO_SIZE = 128ull << 20;   // persistent index cache bytes
-constexpr uint32_t NTEX = 20;                 // t0..15 fragment, t16..19 vertex
+constexpr uint64_t ARENA = 96ull << 20;         // per-frame upload ring bytes
+constexpr uint64_t GEO_SIZE = 256ull << 20;     // persistent index cache bytes (matches d3d12.cpp)
+constexpr uint32_t NTEX = 20;                   // t0..15 fragment, t16..19 vertex
+constexpr uint32_t kMaxDescSets = 16384;
+constexpr size_t kMaxCachedTextures = 2048;     // LRU eviction ceiling for decoded texture cache
+constexpr uint64_t kMaxTexVram = 512ull << 20;  // 512 MiB decoded texture VRAM ceiling
+constexpr size_t kMaxSamplers = 2048;           // stay safely under Vulkan's 4000 sampler limit
+constexpr uint64_t kMemBlockSize = 32ull << 20; // 32 MiB device-local slab for image suballocation
+constexpr uint64_t kMemSuballocMax = 16ull << 20;
+
+inline uint32_t max_mip_levels(uint32_t w, uint32_t h, uint32_t d = 1) {
+    uint32_t m = std::max(w, std::max(h, d));
+    uint32_t levels = 1;
+    while (m > 1) { m >>= 1; levels++; }
+    return levels;
+}
 
 inline uint32_t reg(uint32_t m) { return regs[m >> 2]; }
 inline float regf(uint32_t m) { float f; uint32_t v = regs[m >> 2]; std::memcpy(&f, &v, 4); return f; }
@@ -93,9 +107,16 @@ enum : uint32_t {
 
 struct DrawRange { uint32_t first, count; };
 
+struct MemSlice {
+    VkDeviceMemory mem = 0;
+    uint64_t offset = 0;
+    uint64_t size = 0;
+    int32_t block = -1;   // -1 = dedicated VkDeviceMemory, >= 0 = slab index in mem_blocks
+};
+
 struct GpuImage {
     VkImage img = 0;
-    VkDeviceMemory mem = 0;
+    MemSlice alloc;
     VkImageView view = 0;
     VkFormat fmt = VK_FORMAT_UNDEFINED;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -140,6 +161,7 @@ struct Texture {
     GpuImage res;
     TexDesc desc;
     uint32_t mem_size = 0;
+    uint64_t vram_bytes = 0;
     uint64_t content = 0;
     uint64_t checked_frame = ~0ull, checked_copy = 0;
     uint64_t last_use = 0;
@@ -157,7 +179,8 @@ struct GarbageItem {
     VkImageView view2 = 0;
     VkImageView view3 = 0;
     VkBuffer buf = 0;
-    VkDeviceMemory mem = 0;
+    VkDeviceMemory buf_mem = 0;
+    MemSlice img_alloc;
 };
 
 static uint64_t g_copy_serial = 1;
@@ -321,6 +344,7 @@ public:
                 if (bound_color_has(&old->second) || old->second.addr == src->addr) return false;
             }
             dst = get_surface(b.dst, b.dst_pitch, src->rsx_fmt, false, std::max(w, uint32_t(b.x) + b.w), uint32_t(b.y) + b.h, k);
+            if (!dst) return false;
             dx = dy = 0;
         }
         if (dst == src || dst->res.fmt != src->res.fmt || std::fabs(dst->scale - k) > 1e-4f ||
@@ -378,13 +402,26 @@ private:
     VkCommandBuffer cmd[FRAMES]{};
     VkFence frame_fence[FRAMES]{};
     VkDescriptorPool desc_pool[FRAMES]{};
+    uint32_t desc_used = 0;
     int frame = 0;
     bool cmd_open = false;
     bool rendering_active = false;
     uint64_t submit_serial = 0;
+    uint64_t completed_serial = 0;
     uint64_t frame_submit_serial[FRAMES]{};
     uint64_t frame_serial = 1;
     uint64_t draw_serial = 0;
+
+    // Device-local slab suballocator for images (keeps vkAllocateMemory well below 4096 limit)
+    struct MemBlock {
+        VkDeviceMemory mem = 0;
+        uint32_t mem_type = 0;
+        uint64_t size = 0;
+        uint64_t used = 0;
+        std::map<uint64_t, uint64_t> free;   // offset -> length
+    };
+    std::vector<MemBlock> mem_blocks;
+    uint64_t tex_vram_bytes = 0;
 
     // Upload arena (3 * ARENA) & persistent index cache
     GpuBuffer upload;
@@ -467,6 +504,7 @@ private:
     }
 
     bool create_buffer(GpuBuffer& out, uint64_t size, VkFlags usage, VkFlags mem_flags, bool map_it) {
+        out = GpuBuffer{};
         VkBufferCreateInfo bi{};
         bi.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bi.size = size;
@@ -476,17 +514,110 @@ private:
         VkMemoryRequirements mr{};
         v.GetBufferMemoryRequirements(dev, out.buf, &mr);
         uint32_t mt = find_memory(mr.memoryTypeBits, mem_flags);
-        if (mt == ~0u) return false;
+        if (mt == ~0u) { v.DestroyBuffer(dev, out.buf, nullptr); out = GpuBuffer{}; return false; }
         VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, mr.size, mt};
-        if (v.AllocateMemory(dev, &ai, nullptr, &out.mem) != VK_SUCCESS) return false;
-        if (v.BindBufferMemory(dev, out.buf, out.mem, 0) != VK_SUCCESS) return false;
+        if (v.AllocateMemory(dev, &ai, nullptr, &out.mem) != VK_SUCCESS) {
+            v.DestroyBuffer(dev, out.buf, nullptr); out = GpuBuffer{}; return false;
+        }
+        if (v.BindBufferMemory(dev, out.buf, out.mem, 0) != VK_SUCCESS) {
+            v.FreeMemory(dev, out.mem, nullptr); v.DestroyBuffer(dev, out.buf, nullptr); out = GpuBuffer{}; return false;
+        }
         out.size = size;
         if (map_it) {
             void* p = nullptr;
-            if (v.MapMemory(dev, out.mem, 0, size, 0, &p) != VK_SUCCESS) return false;
+            if (v.MapMemory(dev, out.mem, 0, size, 0, &p) != VK_SUCCESS) {
+                v.FreeMemory(dev, out.mem, nullptr); v.DestroyBuffer(dev, out.buf, nullptr); out = GpuBuffer{}; return false;
+            }
             out.ptr = static_cast<uint8_t*>(p);
         }
         return true;
+    }
+
+    bool alloc_image_mem(uint32_t mt, uint64_t size, uint64_t align, MemSlice& out) {
+        out = MemSlice{};
+        if (size == 0) return false;
+        // Align to at least 4 KiB to satisfy suballocation alignment and keep fragmentation low
+        const uint64_t eff_align = std::max<uint64_t>(align ? align : 1, 4096ull);
+        const uint64_t eff_size = (size + 4095ull) & ~4095ull;
+        if (eff_size <= kMemSuballocMax) {
+            auto try_sub = [&](MemBlock& b, int32_t bi) -> bool {
+                if (!b.mem || b.mem_type != mt) return false;
+                for (auto it = b.free.begin(); it != b.free.end(); ++it) {
+                    const uint64_t fs = it->first, fz = it->second;
+                    const uint64_t s = (fs + eff_align - 1) & ~(eff_align - 1);
+                    if (s < fs || s + eff_size > fs + fz) continue;
+                    b.free.erase(it);
+                    if (s > fs) b.free[fs] = s - fs;
+                    if (s + eff_size < fs + fz) b.free[s + eff_size] = (fs + fz) - (s + eff_size);
+                    b.used += eff_size;
+                    out = {b.mem, s, eff_size, bi};
+                    return true;
+                }
+                return false;
+            };
+            for (size_t i = 0; i < mem_blocks.size(); ++i) {
+                if (try_sub(mem_blocks[i], int32_t(i))) return true;
+            }
+            // Allocate a new 32 MiB slab for this memory type (reuse a freed slot if available)
+            VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, kMemBlockSize, mt};
+            VkDeviceMemory bm = 0;
+            if (v.AllocateMemory(dev, &ai, nullptr, &bm) == VK_SUCCESS) {
+                int32_t slot = -1;
+                for (size_t i = 0; i < mem_blocks.size(); ++i) {
+                    if (!mem_blocks[i].mem) { slot = int32_t(i); break; }
+                }
+                if (slot < 0) { slot = int32_t(mem_blocks.size()); mem_blocks.emplace_back(); }
+                MemBlock& b = mem_blocks[size_t(slot)];
+                b.mem = bm; b.mem_type = mt; b.size = kMemBlockSize; b.used = 0;
+                b.free.clear(); b.free[0] = kMemBlockSize;
+                if (try_sub(b, slot)) return true;
+            }
+        }
+        // Fallback: dedicated allocation (large images >16 MiB, or if 32 MiB slab allocation failed)
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, size, mt};
+        VkDeviceMemory dm = 0;
+        if (v.AllocateMemory(dev, &ai, nullptr, &dm) != VK_SUCCESS) return false;
+        out = {dm, 0, size, -1};
+        return true;
+    }
+
+    void free_image_mem(MemSlice& s) {
+        if (!s.mem) return;
+        if (s.block < 0) {
+            v.FreeMemory(dev, s.mem, nullptr);
+            s = MemSlice{};
+            return;
+        }
+        if (size_t(s.block) < mem_blocks.size()) {
+            MemBlock& b = mem_blocks[size_t(s.block)];
+            if (b.mem == s.mem) {
+                b.used = b.used >= s.size ? (b.used - s.size) : 0;
+                auto it = b.free.emplace(s.offset, s.size).first;
+                auto next = std::next(it);
+                if (next != b.free.end() && it->first + it->second == next->first) {
+                    it->second += next->second;
+                    b.free.erase(next);
+                }
+                if (it != b.free.begin()) {
+                    auto prev = std::prev(it);
+                    if (prev->first + prev->second == it->first) {
+                        prev->second += it->second;
+                        b.free.erase(it);
+                    }
+                }
+                // Release completely empty slabs if we already have >= 2 spare slabs of this type
+                if (b.used == 0) {
+                    int empty_cnt = 0;
+                    for (const auto& mb : mem_blocks)
+                        if (mb.mem && mb.mem_type == b.mem_type && mb.used == 0) empty_cnt++;
+                    if (empty_cnt > 2) {
+                        v.FreeMemory(dev, b.mem, nullptr);
+                        b.mem = 0; b.size = 0; b.used = 0; b.free.clear();
+                    }
+                }
+            }
+        }
+        s = MemSlice{};
     }
 
     bool create_image(GpuImage& out, VkImageType type, VkImageViewType vtype, VkFormat fmt,
@@ -494,59 +625,68 @@ private:
                       VkFlags usage, VkFlags aspect, VkFlags img_flags = 0,
                       VkComponentMapping swz = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
                                                 VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY}) {
+        out = GpuImage{};
+        const uint32_t cw = std::max(1u, w), ch = std::max(1u, h), cd = std::max(1u, d);
+        const uint32_t cmips = std::clamp(mips, 1u, max_mip_levels(cw, ch, cd));
+        const uint32_t clayers = std::max(1u, layers);
         VkImageCreateInfo ii{};
         ii.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         ii.flags = img_flags;
         ii.imageType = type;
         ii.format = fmt;
-        ii.extent = {std::max(1u, w), std::max(1u, h), std::max(1u, d)};
-        ii.mipLevels = std::max(1u, mips);
-        ii.arrayLayers = std::max(1u, layers);
+        ii.extent = {cw, ch, cd};
+        ii.mipLevels = cmips;
+        ii.arrayLayers = clayers;
         ii.samples = VK_SAMPLE_COUNT_1_BIT;
         ii.tiling = VK_IMAGE_TILING_OPTIMAL;
         ii.usage = usage;
         ii.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        if (v.CreateImage(dev, &ii, nullptr, &out.img) != VK_SUCCESS) return false;
+        if (v.CreateImage(dev, &ii, nullptr, &out.img) != VK_SUCCESS) { out = GpuImage{}; return false; }
         VkMemoryRequirements mr{};
         v.GetImageMemoryRequirements(dev, out.img, &mr);
         uint32_t mt = find_memory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (mt == ~0u) mt = find_memory(mr.memoryTypeBits, 0);
-        if (mt == ~0u) return false;
-        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, mr.size, mt};
-        if (v.AllocateMemory(dev, &ai, nullptr, &out.mem) != VK_SUCCESS) return false;
-        if (v.BindImageMemory(dev, out.img, out.mem, 0) != VK_SUCCESS) return false;
+        if (mt == ~0u || !alloc_image_mem(mt, mr.size, mr.alignment, out.alloc)) {
+            v.DestroyImage(dev, out.img, nullptr); out = GpuImage{}; return false;
+        }
+        if (v.BindImageMemory(dev, out.img, out.alloc.mem, out.alloc.offset) != VK_SUCCESS) {
+            free_image_mem(out.alloc); v.DestroyImage(dev, out.img, nullptr); out = GpuImage{}; return false;
+        }
         VkImageViewCreateInfo vi{};
         vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
         vi.image = out.img;
         vi.viewType = vtype;
         vi.format = fmt;
         vi.components = swz;
-        vi.subresourceRange = {aspect, 0, ii.mipLevels, 0, ii.arrayLayers};
-        if (v.CreateImageView(dev, &vi, nullptr, &out.view) != VK_SUCCESS) return false;
+        vi.subresourceRange = {aspect, 0, cmips, 0, clayers};
+        if (v.CreateImageView(dev, &vi, nullptr, &out.view) != VK_SUCCESS) {
+            free_image_mem(out.alloc); v.DestroyImage(dev, out.img, nullptr); out = GpuImage{}; return false;
+        }
         out.fmt = fmt;
         out.layout = VK_IMAGE_LAYOUT_UNDEFINED;
         out.aspect = aspect;
-        out.w = ii.extent.width;
-        out.h = ii.extent.height;
-        out.d = ii.extent.depth;
-        out.mips = ii.mipLevels;
-        out.layers = ii.arrayLayers;
+        out.w = cw;
+        out.h = ch;
+        out.d = cd;
+        out.mips = cmips;
+        out.layers = clayers;
         return true;
     }
 
     void defer_free_image(GpuImage& im, VkImageView extra1 = 0, VkImageView extra2 = 0) {
-        if (!im.img && !im.view && !im.mem) return;
-        graveyard.push_back({submit_serial + FRAMES + 1, im.img, im.view, extra1, extra2, 0, im.mem});
+        if (!im.img && !im.view && !im.alloc.mem && !extra1 && !extra2) return;
+        // Tag with submit_serial + 1 (the submission that will contain the current frame's commands)
+        graveyard.push_back({submit_serial + 1, im.img, im.view, extra1, extra2, 0, 0, im.alloc});
         im = GpuImage{};
     }
     void defer_free_buffer(GpuBuffer& b) {
         if (!b.buf && !b.mem) return;
-        graveyard.push_back({submit_serial + FRAMES + 1, 0, 0, 0, 0, b.buf, b.mem});
+        graveyard.push_back({submit_serial + 1, 0, 0, 0, 0, b.buf, b.mem, {}});
         b = GpuBuffer{};
     }
     void collect_graveyard(bool force_all = false) {
-        uint64_t safe_serial = force_all ? ~0ull : (submit_serial >= FRAMES ? submit_serial - FRAMES : 0);
+        const uint64_t safe_serial = force_all ? ~0ull : completed_serial;
         auto it = graveyard.begin();
         while (it != graveyard.end()) {
             if (it->retire_serial <= safe_serial) {
@@ -555,9 +695,40 @@ private:
                 if (it->view) v.DestroyImageView(dev, it->view, nullptr);
                 if (it->img) v.DestroyImage(dev, it->img, nullptr);
                 if (it->buf) v.DestroyBuffer(dev, it->buf, nullptr);
-                if (it->mem) v.FreeMemory(dev, it->mem, nullptr);
+                if (it->buf_mem) v.FreeMemory(dev, it->buf_mem, nullptr);
+                if (it->img_alloc.mem) free_image_mem(it->img_alloc);
                 it = graveyard.erase(it);
             } else ++it;
+        }
+    }
+
+    void evict_old_textures(bool emergency = false) {
+        const size_t max_cnt = emergency ? (kMaxCachedTextures / 2) : kMaxCachedTextures;
+        const uint64_t max_vram = emergency ? (kMaxTexVram / 2) : kMaxTexVram;
+        if (textures.size() <= max_cnt && tex_vram_bytes <= max_vram) return;
+        std::vector<std::pair<uint64_t, uint64_t>> cands;
+        cands.reserve(textures.size());
+        const uint64_t min_age = emergency ? 1 : 4;
+        for (const auto& [k, tx] : textures) {
+            if (frame_serial >= tx.last_use + min_age) cands.emplace_back(tx.last_use, k);
+        }
+        std::sort(cands.begin(), cands.end());
+        const size_t target_cnt = max_cnt * 3 / 4;
+        const uint64_t target_vram = max_vram * 3 / 4;
+        size_t evicted = 0;
+        for (const auto& [lu, k] : cands) {
+            (void)lu;
+            if (textures.size() <= target_cnt && tex_vram_bytes <= target_vram) break;
+            auto it = textures.find(k);
+            if (it == textures.end()) continue;
+            tex_vram_bytes = tex_vram_bytes >= it->second.vram_bytes ? (tex_vram_bytes - it->second.vram_bytes) : 0;
+            defer_free_image(it->second.res);
+            textures.erase(it);
+            evicted++;
+        }
+        if (evicted > 0) {
+            gowc::log("[vulkan] evicted %zu cached textures (%zu left, %.1f MiB VRAM)\n",
+                      evicted, textures.size(), double(tex_vram_bytes) / (1024.0 * 1024.0));
         }
     }
 
@@ -674,6 +845,11 @@ private:
         return {upload.ptr + off, off};
     }
 
+    void wait_gpu() {
+        v.QueueWaitIdle(queue);
+        completed_serial = submit_serial;
+    }
+
     void flush_and_wait() {
         end_rendering();
         if (cmd_open) {
@@ -682,29 +858,36 @@ private:
             v.ResetFences(dev, 1, &frame_fence[frame]);
             VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd[frame], 0, nullptr};
             v.QueueSubmit(queue, 1, &si, frame_fence[frame]);
-            v.WaitForFences(dev, 1, &frame_fence[frame], VK_TRUE, ~0ull);
             submit_serial++;
+            frame_submit_serial[frame] = submit_serial;
         }
+        // Wait for the entire queue to drain (matches d3d12.cpp) so all prior frames'
+        // geo/graveyard/readback references are retired before reuse.
+        wait_gpu();
         v.ResetCommandPool(dev, cmd_pool[frame], 0);
         v.ResetDescriptorPool(dev, desc_pool[frame], 0);
+        desc_used = 0;
         upload_pos = 0;
         vconst_dirty = true;
+        collect_graveyard();
         begin_cmd();
     }
 
     bool alloc_desc_set(VkDescriptorSetLayout layout, VkDescriptorSet& out) {
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, desc_pool[frame], 1, &layout};
-        if (v.AllocateDescriptorSets(dev, &ai, &out) == VK_SUCCESS) return true;
+        if (v.AllocateDescriptorSets(dev, &ai, &out) == VK_SUCCESS) { desc_used += 1; return true; }
         flush_and_wait();
-        return v.AllocateDescriptorSets(dev, &ai, &out) == VK_SUCCESS;
+        if (v.AllocateDescriptorSets(dev, &ai, &out) == VK_SUCCESS) { desc_used += 1; return true; }
+        return false;
     }
 
     bool alloc_desc_sets2(VkDescriptorSetLayout l0, VkDescriptorSetLayout l1, VkDescriptorSet out[2]) {
         VkDescriptorSetLayout ls[2] = {l0, l1};
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, desc_pool[frame], 2, ls};
-        if (v.AllocateDescriptorSets(dev, &ai, out) == VK_SUCCESS) return true;
+        if (v.AllocateDescriptorSets(dev, &ai, out) == VK_SUCCESS) { desc_used += 2; return true; }
         flush_and_wait();
-        return v.AllocateDescriptorSets(dev, &ai, out) == VK_SUCCESS;
+        if (v.AllocateDescriptorSets(dev, &ai, out) == VK_SUCCESS) { desc_used += 2; return true; }
+        return false;
     }
 
     // ---------------------------------------------------------------- init
@@ -938,6 +1121,7 @@ private:
         fs::create_directories(cache_dir, ec);
 
         start_compile_workers();
+        gowc::harness::set_can_shoot(true);   // PC harness: this backend can take screenshots
         return true;
     }
 
@@ -1087,7 +1271,7 @@ cbuffer Q : register(b0) { float4 dst; float4 src; float4 col; float4 misc; };
 struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
 V vs(uint id : SV_VertexID) { V v; float2 u = float2(id & 1, id >> 1); v.p = float4(lerp(dst.x, dst.z, u.x), lerp(dst.y, dst.w, u.y), 0, 1); v.uv = lerp(src.xy, src.zw, u); return v; }
 float4 ps(V v) : SV_Target {
-    if (misc.y > 0.5) return float4(0, 0, 0, col.a);
+    if (misc.y > 0.5) return float4(col.rgb * col.a, col.a);
     const float s = misc.x;
     float4 c;
     if (abs(s - 1.0) < 0.001) {
@@ -1155,6 +1339,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     bool recreate_swapchain(uint32_t w, uint32_t h) {
         if (!windowed || !surface) return false;
         v.DeviceWaitIdle(dev);
+        completed_serial = submit_serial;
         for (VkImageView iv : swap_views) v.DestroyImageView(dev, iv, nullptr);
         for (VkSemaphore s : swap_sem_done) v.DestroySemaphore(dev, s, nullptr);
         swap_views.clear();
@@ -1308,7 +1493,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     }
 
     Surface* get_surface(uint32_t addr, uint32_t pitch, uint32_t fmt, bool depth, uint32_t gw, uint32_t gh, float scale = 1.0f) {
-        const uint32_t setting = uint32_t(platform::settings::get(platform::settings::kRenderScale));
+        const uint32_t setting = uint32_t(platform::settings::render_scale_gen());
         const uint32_t w = scaled(gw, scale), h = scaled(gh, scale);
         auto key = std::make_pair(addr, depth);
         auto it = surfaces.find(key);
@@ -1331,19 +1516,34 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             const VkFormat df = z16 ? fmt_d16 : fmt_d24s8;
             s.has_stencil = !z16;
             const VkFlags asp = z16 ? VK_IMAGE_ASPECT_DEPTH_BIT : (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
-            create_image(s.res, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, df, s.w, s.h, 1, 1, 1,
-                         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, asp);
+            if (!create_image(s.res, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, df, s.w, s.h, 1, 1, 1,
+                              VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, asp)) {
+                evict_old_textures(true);
+                flush_and_wait();
+                if (!create_image(s.res, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, df, s.w, s.h, 1, 1, 1,
+                                  VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, asp)) {
+                    gowc::log("[vulkan] failed to create depth surface %08x %ux%u\n", addr, s.w, s.h);
+                    return nullptr;
+                }
+            }
             // Depth-only view for shader sampling
             VkImageViewCreateInfo dvi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, nullptr, 0, s.res.img, VK_IMAGE_VIEW_TYPE_2D, df,
                                       {VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R, VK_COMPONENT_SWIZZLE_R},
                                       {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1}};
-            v.CreateImageView(dev, &dvi, nullptr, &s.depth_srv);
+            if (v.CreateImageView(dev, &dvi, nullptr, &s.depth_srv) != VK_SUCCESS) {
+                release_surface(s);
+                return nullptr;
+            }
             if (s.has_stencil) {
                 VkImageViewCreateInfo svi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, nullptr, 0, s.res.img, VK_IMAGE_VIEW_TYPE_2D, df,
                                           {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY},
                                           {VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1}};
-                v.CreateImageView(dev, &svi, nullptr, &s.stencil_srv);
+                if (v.CreateImageView(dev, &svi, nullptr, &s.stencil_srv) != VK_SUCCESS) {
+                    release_surface(s);
+                    return nullptr;
+                }
             }
             begin_cmd();
             barrier(s.res, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -1353,10 +1553,20 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             barrier(s.res, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         } else {
             const VkFormat cf = rsx_color_format(fmt);
-            create_image(s.res, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, cf, s.w, s.h, 1, 1, 1,
-                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
-                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                         VK_IMAGE_ASPECT_COLOR_BIT);
+            if (!create_image(s.res, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, cf, s.w, s.h, 1, 1, 1,
+                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                              VK_IMAGE_ASPECT_COLOR_BIT)) {
+                evict_old_textures(true);
+                flush_and_wait();
+                if (!create_image(s.res, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, cf, s.w, s.h, 1, 1, 1,
+                                  VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                  VK_IMAGE_ASPECT_COLOR_BIT)) {
+                    gowc::log("[vulkan] failed to create color surface %08x %ux%u\n", addr, s.w, s.h);
+                    return nullptr;
+                }
+            }
             begin_cmd();
             barrier(s.res, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkClearColorValue zero{};
@@ -1378,7 +1588,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         uint32_t aa = (fmtw >> 12) & 0xf;
         uint32_t sx = (aa == 3 || aa == 4 || aa == 5) ? 2 : 1, sy = (aa == 4 || aa == 5) ? 2 : 1;
         const bool large = w >= 600 && h >= 300;
-        const float rs = large ? float(std::max(1, platform::settings::get(platform::settings::kRenderScale))) : 1.0f;
+        const float rs = large ? std::max(1.0f, platform::settings::render_scale()) : 1.0f;
         bound_lw = w; bound_lh = h; bound_sx = float(sx) * rs; bound_sy = float(sy) * rs; bound_rs = rs;
         const uint32_t gw = w * sx, gh = h * sy;
         w = scaled(gw, rs); h = scaled(gh, rs);
@@ -1499,22 +1709,23 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
                 icon_page_copying[i] = false;
             }
         }
-        platform::overlay::Quad q[64];
-        const int n = platform::overlay::icon_quads(int(pw), int(ph), q, 64);
+        platform::overlay::Quad q[96];
+        const int n = platform::overlay::icon_quads(int(pw), int(ph), q, 96);
         if (n <= 0 || !icon_pso) return;
 
         // Pre-allocate all descriptor sets in a single batch + reserve upload arena BEFORE CmdBeginRendering
         const uint64_t need = uint64_t(n) * 256 + 256;
         if (upload_pos + need > ARENA) flush_and_wait();
-        VkDescriptorSetLayout layouts[64];
+        VkDescriptorSetLayout layouts[96];
         for (int i = 0; i < n; i++) layouts[i] = util_set0;
-        VkDescriptorSet raw_sets[64]{};
+        VkDescriptorSet raw_sets[96]{};
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, nullptr, desc_pool[frame], uint32_t(n), layouts};
         if (v.AllocateDescriptorSets(dev, &ai, raw_sets) != VK_SUCCESS) {
             flush_and_wait();
             if (v.AllocateDescriptorSets(dev, &ai, raw_sets) != VK_SUCCESS) return;
         }
-        VkDescriptorSet sets[64]{};
+        desc_used += uint32_t(n);
+        VkDescriptorSet sets[96]{};
         int count = 0;
         const float ox = std::floor((float(ww) - float(pw)) * 0.5f + 0.5f);
         const float oy = std::floor((float(wh) - float(ph)) * 0.5f + 0.5f);
@@ -1617,8 +1828,9 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
 
     VkImageView depth_as_color(Surface& s) {
         if (!s.as_color.img) {
-            create_image(s.as_color, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_B8G8R8A8_UNORM, s.w, s.h, 1, 1, 1,
-                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+            if (!create_image(s.as_color, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_B8G8R8A8_UNORM, s.w, s.h, 1, 1, 1,
+                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT))
+                return null_img[1].view;
         }
         if (s.as_color_serial != s.last_write) {
             barrier(s.res, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1634,11 +1846,16 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         static constexpr uint32_t REINT_MAP[2] = {0 | (1u << 3) | (0u << 6) | (1u << 9) | (1u << 12), 1u << 12};
         Surface::Reinterp& r = s.reint[mode];
         if (!r.res.img) {
-            create_image(r.res, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, REINT_FMT[mode], s.w, s.h, 1, 1, 1,
-                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+            if (!create_image(r.res, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, REINT_FMT[mode], s.w, s.h, 1, 1, 1,
+                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT))
+                return null_img[1].view;
             VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, nullptr, 0, r.res.img, VK_IMAGE_VIEW_TYPE_2D, REINT_FMT[mode],
                                      d3d_mapping_to_vk(REINT_MAP[mode]), {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-            v.CreateImageView(dev, &vi, nullptr, &r.srv);
+            if (v.CreateImageView(dev, &vi, nullptr, &r.srv) != VK_SUCCESS) {
+                defer_free_image(r.res);
+                r.srv = 0;
+                return null_img[1].view;
+            }
         }
         if (r.serial != s.last_write) {
             barrier(s.res, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1652,8 +1869,9 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     VkImageView feedback_copy(Surface& s) {
         end_rendering();
         if (!s.fb_copy.img) {
-            create_image(s.fb_copy, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, s.res.fmt, s.w, s.h, 1, 1, 1,
-                         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+            if (!create_image(s.fb_copy, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, s.res.fmt, s.w, s.h, 1, 1, 1,
+                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT))
+                return null_img[1].view;
         }
         VkImageLayout back = s.res.layout;
         barrier(s.res, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -1735,8 +1953,16 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             d.ok = shaderc::compile_hlsl(j.hlsl, j.vertex ? shaderc::kVertexShader : shaderc::kFragmentShader,
                                          "main", j.name.c_str(), d.spv, d.err, true, true);
             if (d.ok) {
-                std::ofstream out(j.path, std::ios::binary);
-                if (out) out.write(reinterpret_cast<const char*>(d.spv.data()), std::streamsize(d.spv.size()));
+                // Atomic write via temp file + rename so crashes never leave corrupt SPIR-V on disk
+                fs::path tmp = j.path;
+                tmp += ".tmp";
+                {
+                    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+                    if (out) out.write(reinterpret_cast<const char*>(d.spv.data()), std::streamsize(d.spv.size()));
+                }
+                std::error_code ec;
+                fs::rename(tmp, j.path, ec);
+                if (ec) fs::remove(tmp, ec);
             }
             std::lock_guard lk(cj_mx);
             cj_done.push_back(std::move(d));
@@ -1753,7 +1979,10 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     }
 
     VkShaderModule make_module(const std::vector<uint8_t>& spv) {
-        if (spv.size() < 4 || (spv.size() & 3)) return 0;
+        if (spv.size() < 20 || (spv.size() & 3)) return 0;
+        uint32_t magic = 0;
+        std::memcpy(&magic, spv.data(), 4);
+        if (magic != 0x07230203u) return 0;   // reject truncated/corrupt cached SPIR-V before handing to driver
         VkShaderModule m = 0;
         VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, nullptr, 0, spv.size(), reinterpret_cast<const uint32_t*>(spv.data())};
         if (v.CreateShaderModule(dev, &ci, nullptr, &m) != VK_SUCCESS) return 0;
@@ -1800,6 +2029,13 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             std::ifstream in(p, std::ios::binary);
             if (in) e.spv.assign(std::istreambuf_iterator<char>(in), {});
         }
+        if (e.spv.size() >= 20 && (e.spv.size() & 3) == 0) {
+            uint32_t magic = 0;
+            std::memcpy(&magic, e.spv.data(), 4);
+            if (magic != 0x07230203u) e.spv.clear();
+        } else {
+            e.spv.clear();
+        }
         if (e.spv.empty()) {
             st_compiles++;
             if (pending && cj_async) {
@@ -1819,8 +2055,15 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
                 failed_shaders.insert(text_hash);
                 return nullptr;
             }
-            std::ofstream out(p, std::ios::binary);
-            if (out) out.write(reinterpret_cast<const char*>(e.spv.data()), std::streamsize(e.spv.size()));
+            fs::path tmp = p;
+            tmp += ".tmp";
+            {
+                std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+                if (out) out.write(reinterpret_cast<const char*>(e.spv.data()), std::streamsize(e.spv.size()));
+            }
+            std::error_code ec;
+            fs::rename(tmp, p, ec);
+            if (ec) fs::remove(tmp, ec);
         }
         e.mod = make_module(e.spv);
         if (!e.mod) { failed_shaders.insert(text_hash); return nullptr; }
@@ -1942,38 +2185,60 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         VkFormat vf = dxgi_to_vk(dt.fmt);
         const bool is_bc = (vf == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || vf == VK_FORMAT_BC2_UNORM_BLOCK || vf == VK_FORMAT_BC3_UNORM_BLOCK ||
                             vf == VK_FORMAT_BC7_UNORM_BLOCK);
-        uint32_t img_w = is_bc ? ((dt.w + 3) & ~3u) : dt.w;
-        uint32_t img_h = is_bc ? ((dt.h + 3) & ~3u) : dt.h;
+        const uint32_t img_w = is_bc ? ((dt.w + 3) & ~3u) : std::max(1u, dt.w);
+        const uint32_t img_h = is_bc ? ((dt.h + 3) & ~3u) : std::max(1u, dt.h);
+        const uint32_t img_d = t.dim == 3 ? std::max(1u, dt.d) : 1u;
+        const uint32_t img_mips = std::clamp(dt.mips, 1u, max_mip_levels(img_w, img_h, img_d));
 
         if (!tx.res.img || tx.res.fmt != vf || tx.res.w != img_w || tx.res.h != img_h ||
-            tx.res.mips != dt.mips || tx.res.layers != dt.layers) {
-            if (tx.res.img) defer_free_image(tx.res);
+            tx.res.d != img_d || tx.res.mips != img_mips || tx.res.layers != dt.layers) {
+            if (tx.res.img) {
+                tex_vram_bytes = tex_vram_bytes >= tx.vram_bytes ? (tex_vram_bytes - tx.vram_bytes) : 0;
+                tx.vram_bytes = 0;
+                defer_free_image(tx.res);
+            }
             VkImageType itype = t.dim == 3 ? VK_IMAGE_TYPE_3D : t.dim == 1 ? VK_IMAGE_TYPE_1D : VK_IMAGE_TYPE_2D;
             VkImageViewType ivtype = t.cube ? VK_IMAGE_VIEW_TYPE_CUBE : t.dim == 3 ? VK_IMAGE_VIEW_TYPE_3D : t.dim == 1 ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_2D;
             VkFlags iflags = t.cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
-            if (!create_image(tx.res, itype, ivtype, vf, img_w, img_h, t.dim == 3 ? dt.d : 1, dt.mips, dt.layers,
+            if (!create_image(tx.res, itype, ivtype, vf, img_w, img_h, img_d, img_mips, dt.layers,
                               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                              VK_IMAGE_ASPECT_COLOR_BIT, iflags, d3d_mapping_to_vk(dt.map)))
-                return null_for(dim_out);
+                              VK_IMAGE_ASPECT_COLOR_BIT, iflags, d3d_mapping_to_vk(dt.map))) {
+                evict_old_textures(true);
+                flush_and_wait();
+                if (!create_image(tx.res, itype, ivtype, vf, img_w, img_h, img_d, img_mips, dt.layers,
+                                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                  VK_IMAGE_ASPECT_COLOR_BIT, iflags, d3d_mapping_to_vk(dt.map)))
+                    return null_for(dim_out);
+            }
+            tx.vram_bytes = tx.res.alloc.size;
+            tex_vram_bytes += tx.vram_bytes;
         }
 
         end_rendering();
         begin_cmd();
         barrier(tx.res, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
-        // Upload all subresources (layer-major, then mip, matching decode_texture())
-        uint32_t sub_idx = 0;
+        // Upload all subresources (layer-major, then mip, matching decode_texture()).
+        // Vulkan requires imageExtent <= mip dimensions even for compressed (BC1/BC2/BC3) 2x2 and 1x1 tail mips.
+        const uint32_t bc_block = (vf == VK_FORMAT_BC1_RGBA_UNORM_BLOCK) ? 8u : 16u;
+        const uint32_t bpp = vk_format_bpp(vf);
         for (uint32_t layer = 0; layer < dt.layers; layer++) {
-            for (uint32_t mip = 0; mip < dt.mips; mip++, sub_idx++) {
+            for (uint32_t mip = 0; mip < img_mips; mip++) {
+                const uint32_t sub_idx = layer * dt.mips + mip;
                 if (sub_idx >= dt.sub.size()) break;
-                uint32_t mw = std::max(1u, img_w >> mip);
-                uint32_t mh = std::max(1u, img_h >> mip);
-                uint32_t md = t.dim == 3 ? std::max(1u, dt.d >> mip) : 1;
-                if (is_bc) { mw = std::max(4u, (mw + 3) & ~3u); mh = std::max(4u, (mh + 3) & ~3u); }
+                const uint32_t mw = std::max(1u, img_w >> mip);
+                const uint32_t mh = std::max(1u, img_h >> mip);
+                const uint32_t md = t.dim == 3 ? std::max(1u, img_d >> mip) : 1u;
+                const uint64_t need_bytes = is_bc
+                    ? (uint64_t((mw + 3) / 4) * ((mh + 3) / 4) * md * bc_block)
+                    : (uint64_t(mw) * mh * md * bpp);
                 const auto& bytes = dt.sub[sub_idx];
-                if (bytes.empty()) continue;
-                Alloc a = upload_alloc(bytes.size(), 16);
+                if (bytes.empty() || need_bytes > ARENA) continue;
+                const uint64_t copy_bytes = std::max<uint64_t>(bytes.size(), need_bytes);
+                if (copy_bytes > ARENA) continue;
+                Alloc a = upload_alloc(copy_bytes, 16);
                 std::memcpy(a.cpu, bytes.data(), bytes.size());
+                if (copy_bytes > bytes.size()) std::memset(a.cpu + bytes.size(), 0, size_t(copy_bytes - bytes.size()));
                 VkBufferImageCopy bic{};
                 bic.bufferOffset = a.off;
                 bic.bufferRowLength = 0;
@@ -1995,8 +2260,11 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         uint64_t key = fnv(&ci, sizeof ci);
         auto it = samplers.find(key);
         if (it != samplers.end()) return it->second;
+        if (samplers.size() >= kMaxSamplers)
+            return ci.minFilter == VK_FILTER_NEAREST ? nearest_sampler : linear_sampler;
         VkSampler s = 0;
-        if (v.CreateSampler(dev, &ci, nullptr, &s) != VK_SUCCESS) return linear_sampler;
+        if (v.CreateSampler(dev, &ci, nullptr, &s) != VK_SUCCESS)
+            return ci.minFilter == VK_FILTER_NEAREST ? nearest_sampler : linear_sampler;
         samplers[key] = s;
         return s;
     }
@@ -2200,13 +2468,14 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         auto vt = vp_text_hash.find(vph);
         if (vt != vp_text_hash.end() && vs_cache.count(vt->second)) { vs_text = vt->second; vsb = &vs_cache[vs_text]; }
         else if (vt != vp_text_hash.end() && cj_pending.count(vt->second)) { vs_text = vt->second; waiting = true; }
+        else if (vt != vp_text_hash.end() && failed_shaders.count(vt->second)) { return; }
         else {
             VpProgram vp = translate_vp(vp_ucode, start);
             bool pend = false;
             vsb = compile_shader(vs_cache, vp.hlsl, true, vs_text, &pend);
+            vp_text_hash[vph] = vs_text;
             if (pend) waiting = true;
             else if (!vsb) return;
-            vp_text_hash[vph] = vs_text;
         }
 
         uint32_t sp = reg(M_SHADER_PROGRAM);
@@ -2229,14 +2498,15 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         auto ft = fp_text_hash.find(fph);
         if (ft != fp_text_hash.end() && ps_cache.count(ft->second)) { ps_text = ft->second; psb = &ps_cache[ps_text]; }
         else if (ft != fp_text_hash.end() && cj_pending.count(ft->second)) { ps_text = ft->second; waiting = true; }
+        else if (ft != fp_text_hash.end() && failed_shaders.count(ft->second)) { return; }
         else {
             FpProgram fp = translate_fp(mem(fp_addr), fkey);
             bool pend = false;
             psb = compile_shader(ps_cache, fp.hlsl, false, ps_text, &pend);
-            if (pend) waiting = true;
-            else if (!psb) return;
             fp_text_hash[fph] = ps_text;
             fp_meta[fph] = std::move(fp);
+            if (pend) waiting = true;
+            else if (!psb) return;
         }
         if (waiting || !vsb || !psb) { st_waiting++; return; }
         const FpProgram& fpm = fp_meta[fph];
@@ -2482,7 +2752,15 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         if (!pipe) return;
 
         // ---- reserve upload arena + allocate descriptors (Set 0 + Set 1) BEFORE writing buffers
-        uint64_t need = sizeof vconst + sizeof cb + 4096 + fpm.const_offsets.size() * 16 + vsize + idx.size() * 4 + 4096;
+        const uint64_t fc_size = std::max<uint64_t>(4096, ((fpm.const_offsets.size() * 16 + 255) & ~255ull));
+        const uint64_t idx_bytes = (use_index && !idx_cached) ? uint64_t(idx.size()) * 4 : 0;
+        // Include worst-case 256-byte alignment padding per upload_alloc so no alloc below can ever flush and reset desc_pool
+        const uint64_t need = sizeof vconst + 256 + sizeof cb + 256 + fc_size + 256 + vsize + 256 + idx_bytes + 256;
+        if (need > ARENA) {
+            gowc::log("[vulkan] skipping oversized draw (%llu bytes > arena)\n", (unsigned long long)need);
+            st_skipped++;
+            return;
+        }
         if (upload_pos + need > ARENA) flush_and_wait();
         VkDescriptorSet sets[2] = {};
         if (!alloc_desc_sets2(rsx_set0, rsx_set1, sets)) return;
@@ -2496,7 +2774,6 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         Alloc cba = upload_alloc(sizeof cb, 256);
         std::memcpy(cba.cpu, &cb, sizeof cb);
 
-        uint64_t fc_size = std::max<uint64_t>(4096, ((fpm.const_offsets.size() * 16 + 255) & ~255ull));
         Alloc fca = upload_alloc(fc_size, 256);
         float* fc = reinterpret_cast<float*>(fca.cpu);
         std::memset(fc, 0, size_t(fc_size));
@@ -2509,15 +2786,16 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             }
         }
 
-        Alloc vba = upload_alloc(vsize, 64);
+        // Align SSBO to 256 bytes to satisfy minStorageBufferOffsetAlignment on all Vulkan drivers
+        Alloc vba = upload_alloc(vsize, 256);
         if (!inline_vbytes.empty()) std::memcpy(vba.cpu, inline_vbytes.data(), inline_vbytes.size());
         else if (vcopies.empty()) std::memset(vba.cpu, 0, 64);
         for (auto& c : vcopies) std::memcpy(vba.cpu + c.at, mem(c.src), c.bytes);
 
         Alloc ia{};
         if (use_index && !idx_cached) {
-            ia = upload_alloc(idx.size() * 4, 16);
-            std::memcpy(ia.cpu, idx.data(), idx.size() * 4);
+            ia = upload_alloc(idx_bytes, 16);
+            std::memcpy(ia.cpu, idx.data(), size_t(idx_bytes));
         }
 
         // ---- descriptors (Set 0 + Set 1)
@@ -2601,7 +2879,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     }
 
     void finish_readbacks() {
-        uint64_t safe = submit_serial >= FRAMES ? submit_serial - FRAMES : 0;
+        const uint64_t safe = completed_serial;
         for (auto it = readbacks.begin(); it != readbacks.end();) {
             if (it->serial > safe) { ++it; continue; }
             uint32_t row = std::min(it->w * it->bpp, it->pitch);
@@ -2616,8 +2894,8 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         }
     }
 
-    bool save_shot_path(VkImage img, VkImageLayout& cur_layout, uint32_t w, uint32_t h, const char* path_utf8,
-                        uint32_t* out_w = nullptr, uint32_t* out_h = nullptr) {
+    bool save_shot_path(VkImage img, VkFormat img_fmt, VkImageLayout& cur_layout, uint32_t w, uint32_t h,
+                        const char* path_utf8, uint32_t* out_w = nullptr, uint32_t* out_h = nullptr) {
         if (!path_utf8 || !*path_utf8 || !w || !h) return false;
         GpuBuffer rb{};
         const uint64_t bytes = uint64_t(w) * h * 4;
@@ -2638,7 +2916,19 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         std::memcpy(&bmp[0], "BM", 2); std::memcpy(&bmp[2], &fsz, 4); std::memcpy(&bmp[10], &off, 4);
         std::memcpy(&bmp[14], &hs, 4); std::memcpy(&bmp[18], &iw, 4); std::memcpy(&bmp[22], &ih, 4);
         std::memcpy(&bmp[26], &planes, 2); std::memcpy(&bmp[28], &bpp, 2);
-        std::memcpy(&bmp[54], rb.ptr, size_t(bytes));
+        const bool swap_rb = (img_fmt == VK_FORMAT_R8G8B8A8_UNORM || img_fmt == VK_FORMAT_R8G8B8A8_SRGB);
+        if (swap_rb) {
+            const uint8_t* src = rb.ptr;
+            uint8_t* dst = &bmp[54];
+            for (size_t i = 0; i < size_t(bytes); i += 4) {
+                dst[i + 0] = src[i + 2];
+                dst[i + 1] = src[i + 1];
+                dst[i + 2] = src[i + 0];
+                dst[i + 3] = src[i + 3];
+            }
+        } else {
+            std::memcpy(&bmp[54], rb.ptr, size_t(bytes));
+        }
         v.DestroyBuffer(dev, rb.buf, nullptr);
         v.FreeMemory(dev, rb.mem, nullptr);
 
@@ -2657,6 +2947,7 @@ void VulkanBackend::flip(uint32_t id) {
     begin_cmd();
     finish_readbacks();
     queue_readbacks();
+    evict_old_textures();
 
     // Frame stats & [perf] log
     {
@@ -2712,20 +3003,29 @@ void VulkanBackend::flip(uint32_t id) {
             VkFormat vf = dxgi_to_vk(dt.fmt);
             if (!mem_display.img || mem_display.w != db.width || mem_display.h != db.height || mem_display.fmt != vf) {
                 defer_free_image(mem_display);
-                create_image(mem_display, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, vf, db.width, db.height, 1, 1, 1,
-                             VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+                if (!create_image(mem_display, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D, vf, db.width, db.height, 1, 1, 1,
+                                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT))
+                    mem_display = GpuImage{};
             }
-            barrier(mem_display, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            Alloc a = upload_alloc(dt.sub[0].size(), 16);
-            std::memcpy(a.cpu, dt.sub[0].data(), dt.sub[0].size());
-            VkBufferImageCopy bic{};
-            bic.bufferOffset = a.off;
-            bic.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            bic.imageExtent = {db.width, db.height, 1};
-            v.CmdCopyBufferToImage(cmd[frame], upload.buf, mem_display.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
-            barrier(mem_display, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            srv = mem_display.view;
+            if (mem_display.img) {
+                barrier(mem_display, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                Alloc a = upload_alloc(dt.sub[0].size(), 16);
+                std::memcpy(a.cpu, dt.sub[0].data(), dt.sub[0].size());
+                VkBufferImageCopy bic{};
+                bic.bufferOffset = a.off;
+                bic.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                bic.imageExtent = {db.width, db.height, 1};
+                v.CmdCopyBufferToImage(cmd[frame], upload.buf, mem_display.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
+                barrier(mem_display, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                srv = mem_display.view;
+            }
         }
+    }
+
+    // Reserve plenty of upload/descriptor headroom BEFORE AcquireNextImageKHR so present passes
+    // (blit + icons + 4K overlay) never trigger flush_and_wait() while sem_avail[frame] is pending.
+    if (upload_pos > ARENA - (48ull << 20) || desc_used + 128 > kMaxDescSets) {
+        flush_and_wait();
     }
 
     // Acquire destination image (swapchain or offscreen target)
@@ -2753,6 +3053,7 @@ void VulkanBackend::flip(uint32_t id) {
     const bool can_present = using_swap || (!windowed && offscreen_target.img);
     GpuImage dst_wrap{};
     VkImage dst_img = 0;
+    VkFormat dst_fmt = VK_FORMAT_B8G8R8A8_UNORM;
     VkImageLayout* dst_layout = nullptr;
     if (using_swap) {
         dst_wrap.img = swap_imgs[img_idx];
@@ -2762,19 +3063,23 @@ void VulkanBackend::flip(uint32_t id) {
         dst_wrap.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
         dst_wrap.w = win_w; dst_wrap.h = win_h; dst_wrap.mips = 1; dst_wrap.layers = 1;
         dst_img = swap_imgs[img_idx];
+        dst_fmt = swap_fmt;
         dst_layout = &swap_layouts[img_idx];
     } else if (!windowed && offscreen_target.img) {
         dst_wrap = offscreen_target;
         dst_img = offscreen_target.img;
+        dst_fmt = offscreen_target.fmt;
         dst_layout = &offscreen_target.layout;
     }
 
-    // Optional GOWC_SHOT=frame[:count] / GOWC_SHOT_EVERY=N diagnostic BMP capture
+    // Optional GOWC_SHOT=frame[:count] / GOWC_SHOT_EVERY=N diagnostic BMP capture + PC harness shot
     static const uint64_t shot_at = [] { const char* e = std::getenv("GOWC_SHOT"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
     static const uint64_t shot_n = [] { const char* e = std::getenv("GOWC_SHOT"); const char* c = e ? std::strchr(e, ':') : nullptr; return c ? std::max<uint64_t>(1, std::strtoull(c + 1, nullptr, 10)) : 1ull; }();
     static const uint64_t shot_every = [] { const char* e = std::getenv("GOWC_SHOT_EVERY"); return e ? std::strtoull(e, nullptr, 10) : 0ull; }();
     const uint64_t fn = g.flip_count.load() + 1;
     const bool want_shot = can_present && ((shot_at && fn >= shot_at && fn < shot_at + shot_n) || (shot_every && fn % shot_every == 0));
+    std::string hp;
+    const bool want_harness_shot = gowc::harness::shot_wanted(hp);
 
     if (can_present) {
         // Letterboxed present blit clipped to exact letterbox rect (issue #53: clean ultrawide bars)
@@ -2804,27 +3109,35 @@ void VulkanBackend::flip(uint32_t id) {
 
     // Submit & present (with spec-clean sem_avail -> readback -> swap_sem_done ordering for windowed shots)
     bool waited_avail = false;
-    if (want_shot && (!using_swap || swap_can_transfer_src)) {
-        if (using_swap) {
-            end_rendering();
-            v.EndCommandBuffer(cmd[frame]);
-            cmd_open = false;
-            v.ResetFences(dev, 1, &frame_fence[frame]);
-            VkFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 1, &sem_avail[frame], &wait_stage, 1, &cmd[frame], 0, nullptr};
-            v.QueueSubmit(queue, 1, &si, frame_fence[frame]);
-            v.WaitForFences(dev, 1, &frame_fence[frame], VK_TRUE, ~0ull);
-            submit_serial++;
-            waited_avail = true;
-            v.ResetCommandPool(dev, cmd_pool[frame], 0);
-            v.ResetDescriptorPool(dev, desc_pool[frame], 0);
-            upload_pos = 0;
-            vconst_dirty = true;
-            begin_cmd();
-        }
+    const bool any_shot = (want_shot || want_harness_shot) && can_present && (!using_swap || swap_can_transfer_src);
+    if (any_shot && using_swap) {
+        end_rendering();
+        v.EndCommandBuffer(cmd[frame]);
+        cmd_open = false;
+        v.ResetFences(dev, 1, &frame_fence[frame]);
+        VkFlags wait_stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 1, &sem_avail[frame], &wait_stage, 1, &cmd[frame], 0, nullptr};
+        v.QueueSubmit(queue, 1, &si, frame_fence[frame]);
+        submit_serial++;
+        frame_submit_serial[frame] = submit_serial;
+        wait_gpu();
+        waited_avail = true;
+        v.ResetCommandPool(dev, cmd_pool[frame], 0);
+        v.ResetDescriptorPool(dev, desc_pool[frame], 0);
+        desc_used = 0;
+        upload_pos = 0;
+        vconst_dirty = true;
+        begin_cmd();
+    }
+    if (want_shot && any_shot) {
         char path[96];
         std::snprintf(path, sizeof path, "shot_%llu.bmp", (unsigned long long)fn);
-        save_shot_path(dst_img, *dst_layout, win_w, win_h, path);
+        save_shot_path(dst_img, dst_fmt, *dst_layout, win_w, win_h, path);
+    }
+    if (want_harness_shot) {
+        uint32_t hw = 0, hh = 0;
+        const bool shot_ok = any_shot && save_shot_path(dst_img, dst_fmt, *dst_layout, win_w, win_h, hp.c_str(), &hw, &hh);
+        gowc::harness::shot_done(shot_ok, hw, hh);
     }
 
     if (using_swap) {
@@ -2860,8 +3173,10 @@ void VulkanBackend::flip(uint32_t id) {
     // Advance to next frame slot & wait on its fence
     frame = (frame + 1) % FRAMES;
     v.WaitForFences(dev, 1, &frame_fence[frame], VK_TRUE, ~0ull);
+    if (frame_submit_serial[frame] > completed_serial) completed_serial = frame_submit_serial[frame];
     v.ResetCommandPool(dev, cmd_pool[frame], 0);
     v.ResetDescriptorPool(dev, desc_pool[frame], 0);
+    desc_used = 0;
     upload_pos = 0;
     vconst_dirty = true;
     frame_serial++;

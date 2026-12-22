@@ -63,6 +63,9 @@ extern gowc::be<gowc::f32> g_0056baf0;       // the frame step (60ths)
 extern gowc::be<gowc::f32> g_0056baec;       // the frame step in seconds (GOW1 0x52b750)
 extern gowc::be<gowc::f32> g_0056bafc[];     // the time-scale groups' rates
 extern gowc::be<gowc::u32> g_0058cd98;       // the CameraSway effect (camera_scripts.cpp)
+extern gowc::be<gowc::u32> g_0058cd94;       // the scripted camera object in use (camera_object2.cpp)
+extern gowc::be<gowc::u32> g_006b9ce8;       // the default collision level (GOW1 0x563984)
+extern gowc::u8 g_005775b8[0x3b4];           // the hero state (+0xa0 flags; bit 3 = hero_ctl_locked)
 extern gowc::u8 g_00570588[0x364];           // the faders (script_frame2.cpp); +0x35c / +0x360 a frame count and its end
 // not decompiled yet (GOW2)
 extern gowc::be<gowc::u32> g_00576758;                            // set: no control turn on a camera change
@@ -2447,6 +2450,40 @@ void follow_water_sound2(u8* s) {
 // camera is that turn on the modes' matrix (+0x50) with their fov (+0x40); the viewport's fov scale (+0x44, against a
 // 4:3 frame); the told object gets the matrix and a point +0x48 x16 out from the focus; the under-water effect follows
 // the definition's flag 0x20000; the sway effect runs last
+namespace {
+// PC feature (no PS3 counterpart): solid-wall segment raycast for pc_camera::gameplay (issue #100: prevents
+// CameraDistance > 100% and right-stick orbit nudge from pushing the camera behind level walls/ceilings/floors).
+// Saves and restores coll_query2() / coll_hit2() so game physics are completely untouched.
+bool gow2_cam_wall_ray(const float from[3], const float to[3], float* hit_dist) {
+    const u32 world = u32(g_006b9ce8);
+    if (!world) return false;
+    const CollQuery2 saved_q = coll_query2();
+    const CollHit2 saved_h = coll_hit2();
+    CollQuery2& q = coll_query2();
+    q = CollQuery2{};
+    q._00 = 0x80000000u;     // static level sheets only (ignores creatures, Kratos, triggers)
+    q.mask = 0x4d330042u;    // skip water / camera / non-solid sheets (matches blood_spots2.cpp)
+    q.flags = 2u;            // nearest contact
+    const u32 hit = level_hit_segment2(
+        world, engine::Vec4{from[0], from[1], from[2], 1.0f}, engine::Vec4{to[0], to[1], to[2], 1.0f});
+    bool blocked = false;
+    if (hit != 0) {
+        const CollHit2& h = coll_hit2();
+        const float dx = f32(h.point.x) - from[0];
+        const float dy = f32(h.point.y) - from[1];
+        const float dz = f32(h.point.z) - from[2];
+        const float d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (std::isfinite(d)) {
+            *hit_dist = d;
+            blocked = true;
+        }
+    }
+    coll_query2() = saved_q;
+    coll_hit2() = saved_h;
+    return blocked;
+}
+}  // namespace
+
 void follow_cam_update2(u8* s) {
     FollowVols2& g = g_follow_vols2;
     bool weighed;
@@ -2502,14 +2539,19 @@ void follow_cam_update2(u8* s) {
     render::mat4_mul(&cm, &turn, mat_at(s, 0x50));
     engine::Camera* cam = game_cam(s);
     {
-        // PC feature (no PS3 counterpart): the camera options - field of view, distance, nudge, the debug free
-        // camera (platform/pc_camera.h; all off: nothing changes) about the follow look's point (+0x10), less of
-        // them while a cutscene camera's look is blended in (+0xb0). The told object below keeps the PS3's matrix.
+        // PC feature (no PS3 counterpart): the camera options - field of view, distance (clamped against level walls),
+        // nudge, the debug free camera (platform/pc_camera.h; all off: nothing changes) about the follow look's point
+        // (+0x10), yielding to exact PS3 framing (weight = 0) during cutscene blends (+0xb0), locked controls
+        // (cutscenes/QTEs) or active scripted camera objects. The told object below keeps the PS3's matrix.
         float m[16], f = f32(f32at(s, 0x40));
         for (int i = 0; i < 16; ++i) m[i] = f32(cm.m[i]);
         const float focus[3] = {f32(f32at(s, 0x10)), f32(f32at(s, 0x14)), f32(f32at(s, 0x18))};
         const float cut = w32(s, 0xac) ? f32(f32at(s, 0xb0)) : 0.0f;
-        if (platform::pc_camera::gameplay(m, &f, focus, 1.0f - cut)) {
+        const bool controls_locked = u32(g_00576758) != 0;
+        const bool hero_ctl_locked = (u32(*reinterpret_cast<const be<u32>*>(g_005775b8 + 0xa0)) & 8u) != 0;
+        const bool script_cam = u32(g_0058cd94) != 0 && u32(*ptr<be<u32>>(u32(g_0058cd94) + 0xa8)) != 0;
+        const float weight = (controls_locked || hero_ctl_locked || script_cam) ? 0.0f : (1.0f - cut);
+        if (platform::pc_camera::gameplay(m, &f, focus, weight, gow2_cam_wall_ray)) {
             engine::Mat4 pc;
             for (int i = 0; i < 16; ++i) pc.m[i] = m[i];
             cam_local_set2(cam, pc);

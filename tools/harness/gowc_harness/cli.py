@@ -1003,8 +1003,11 @@ def _cmd_quit(args: argparse.Namespace) -> dict[str, Any]:
 def _cmd_build(args: argparse.Namespace) -> dict[str, Any]:
     runner = _lazy_import("runner")
     targets = tuple(args.targets) if args.targets else ("gow1",)
+    build_kwargs: dict[str, Any] = {"targets": targets, "jobs": args.jobs, "verbose": args.verbose}
+    if getattr(args, "native", False):
+        build_kwargs["native"] = True
     with _redirect_stdout_to_stderr():
-        rc = int(runner.build(targets=targets, jobs=args.jobs, verbose=args.verbose))
+        rc = int(runner.build(**build_kwargs))
     if rc != 0:
         msg = f"build failed with exit code {rc}"
         raise _SilentFail(
@@ -1037,6 +1040,8 @@ def _cmd_launch(args: argparse.Namespace) -> dict[str, Any]:
     # runner.launch validates the "WxH" string; only pass size when asked so older runners still work.
     if args.size:
         launch_kwargs["size"] = args.size
+    if getattr(args, "native", False):
+        launch_kwargs["native"] = True
     info = runner.launch(
         game=args.game,
         port=port,
@@ -1556,6 +1561,11 @@ def _add_build(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("targets", nargs="*", metavar="TARGET", help="build targets (default: gow1)")
     sub.add_argument("-j", "--jobs", type=int, default=None, help="parallel build jobs")
     sub.add_argument("-v", "--verbose", action="store_true", help="verbose build output")
+    sub.add_argument(
+        "--native",
+        action="store_true",
+        help="Linux only: build native ELF binaries via tools/linux/build_linux.py (instead of Windows podman cross-build)",
+    )
 
 
 def _add_launch(sub: argparse.ArgumentParser) -> None:
@@ -1575,6 +1585,11 @@ def _add_launch(sub: argparse.ArgumentParser) -> None:
     )
     sub.add_argument("--headless", action="store_true", help="use null video backend")
     sub.add_argument("--visible", action="store_true", help="show the game window")
+    sub.add_argument(
+        "--native",
+        action="store_true",
+        help="Linux only: launch native ELF binary from build/linux/ directly (no Wine/Proton)",
+    )
     sub.add_argument("--paused", action="store_true", help="park the game thread at tick 1")
     sub.add_argument("--fixed-step", action="store_true", help="enable fixed 1/60s stepping")
     sub.add_argument(

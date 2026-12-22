@@ -10,6 +10,7 @@
 #include "gow1/mem/heap.h"
 #include "gow1/render/view.h"
 #include "gow1/render/pc_ups_camera.h"   // PC
+#include "platform/pc_camera.h"          // PC feature: visibility eye anchor (issue #100)
 #include "gow1/render/video.h"
 #include "gow1/render/gs_layout.h"
 #include "gow2/engine/coll2.h"
@@ -202,21 +203,28 @@ void render_server_frame2(ObjClass* c) {
         eye.y = f32(m->m[13]);
         eye.z = f32(m->m[14]);
         eye.w = f32(m->m[15]);
+        // PC feature (no PS3 counterpart): when pc_camera moved the gameplay camera (CameraDistance, right-stick
+        // nudge, free cam or photo mode), query visibility hulls & render effects at the unmodified PS3 camera eye
+        // so stepping outside a table-5 visibility hull never deactivates level assets (issue #100), and union any
+        // additional level-asset slots (cls == 1 only, never double-applying cls == 0xd effects) at the moved eye.
+        float vis_eye[3];
+        const bool have_vis_eye = platform::pc_camera::visibility_eye(vis_eye);
+        const Vec4 query_eye = have_vis_eye ? Vec4{vis_eye[0], vis_eye[1], vis_eye[2], eye.w} : eye;
         CollHitList2 hits;
-        const s32 count = coll_level_point_query2(5, 0, eye, 1, &hits);
+        const s32 count = coll_level_point_query2(5, 0, query_eye, 1, &hits);
         if (std::getenv("GOWC_EYELOG")) {   // (n1 test aid: the camera eye and the level zones it is in, when they change)
             static u64 last_sig = ~0ull;
             u64 sig = u64(count);
             for (s32 i = 0; i < count; ++i) sig = sig * 1000003u + u32(hits.e[i].mat_id) * 31u + u32(hits.e[i].group);
             if (sig != last_sig) {
                 last_sig = sig;
-                std::fprintf(stderr, "[eye] %.1f %.1f %.1f cam %08x owner %08x joint %d zones %d:", f32(eye.x), f32(eye.y), f32(eye.z), addr_of(cam), addr_of(n->owner.get()), s32(s16(n->joint)), count);
+                std::fprintf(stderr, "[eye] %.1f %.1f %.1f cam %08x owner %08x joint %d zones %d:", f32(query_eye.x), f32(query_eye.y), f32(query_eye.z), addr_of(cam), addr_of(n->owner.get()), s32(s16(n->joint)), count);
                 for (s32 i = 0; i < count; ++i) std::fprintf(stderr, " %08x/%08x", u32(hits.e[i].group), u32(hits.e[i].mat_id));
                 std::fprintf(stderr, "\n");
                 if (std::getenv("GOWC_EYEDUMP")) {   // (the query again, its candidates and hulls printed)
                     CollHitList2 again;
                     g_ptdbg2 = 1;
-                    coll_level_point_query2(5, 0, eye, 1, &again);
+                    coll_level_point_query2(5, 0, query_eye, 1, &again);
                     g_ptdbg2 = 0;
                 }
             }
@@ -231,6 +239,16 @@ void render_server_frame2(ObjClass* c) {
             } else if (cls == 0xd) {
                 render::render_effect_key_add(ptr<render::RenderEffect>(u32(*ptr<be<u32>>(o + 8))), 1, o,
                                               (f32(e.depth) + f32(e.sum)) * f32(e.scale));
+            }
+        }
+        if (have_vis_eye) {
+            CollHitList2 extra;
+            const s32 ecount = coll_level_point_query2(5, 0, eye, 1, &extra);
+            for (s32 i = 0; i < ecount; ++i) {
+                const CollHitEntry2& e = extra.e[i];
+                const u32 o = render::effect_find_hash2(u32(e.mat_id), ptr<ObjClass>(u32(e.group)));
+                if (o && *ptr<be<u16>>(o + 2) == 1)
+                    level_records_want2(s32(u32(*ptr<be<u32>>(o + 0x50))), u32(e.group));
             }
         }
     }

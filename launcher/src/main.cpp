@@ -310,14 +310,19 @@ int main(int argc, char* argv[]) {
 
         std::string target = *launch_target;
         if (!launch_target_explicit &&
-            (flag_native || (has_native && !proton_req && !prefer_proton && !has_win))) {
+            (flag_native || (has_native && !proton_req && !prefer_proton))) {
             target = "gow1";
+        }
+        if (target != "gow1" && target != "gow2" && target != "gamesel") {
+            std::fprintf(stderr, "Error: Unknown launch target '%s' (expected gow1, gow2, or gamesel).\n", target.c_str());
+            return 2;
         }
 
         const bool target_supports_native = (target == "gow1" || target == "gow2");
         const bool use_native = flag_native || (has_native && !proton_req && !prefer_proton && target_supports_native);
 
         auto disc = gowc::get_configured_disc(paths.game_dir);
+        const fs::path log_file = paths.cache_dir / "last-launch.log";
         if (use_native) {
             if (!target_supports_native) {
                 std::fprintf(stderr, "Error: Native Linux runtime supports 'gow1' or 'gow2' (not '%s').\n", target.c_str());
@@ -331,7 +336,12 @@ int main(int argc, char* argv[]) {
             }
             auto runner = gowc::make_native_linux_runner(paths.game_dir);
             std::printf("Launching %s with %s...\n", target.c_str(), runner.name.c_str());
-            return gowc::launch_exe(bin, runner, paths.prefix_dir, true, disc, paths.cache_dir / "last-launch.log");
+            int rc = gowc::launch_exe(bin, runner, paths.prefix_dir, true, disc, log_file);
+            if (rc != 0) {
+                std::string diag = gowc::diagnose_launch_failure(target, rc, log_file, true);
+                std::fprintf(stderr, "Error: %s\n", diag.c_str());
+            }
+            return rc;
         }
 
         std::string exe_name = (target == "gow1") ? "gow1.exe"
@@ -355,7 +365,12 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         std::printf("Launching %s with %s...\n", exe_name.c_str(), runner->name.c_str());
-        return gowc::launch_exe(exe, *runner, paths.prefix_dir, true, disc, paths.cache_dir / "last-launch.log");
+        int rc = gowc::launch_exe(exe, *runner, paths.prefix_dir, true, disc, log_file);
+        if (rc != 0) {
+            std::string diag = gowc::diagnose_launch_failure(exe_name, rc, log_file, false);
+            std::fprintf(stderr, "Error: %s\n", diag.c_str());
+        }
+        return rc;
     }
 
     if (steam_mode) {
@@ -364,13 +379,27 @@ int main(int argc, char* argv[]) {
             std::fprintf(stderr, "Error: No Steam installation or user detected.\n");
             return 1;
         }
+        const auto prefs = gowc::load_launcher_prefs(paths.config_dir);
+        const bool has_native = gowc::has_native_binaries(paths.game_dir);
+        const bool has_win = gowc::has_windows_binaries(paths.game_dir);
+        const bool prefer_proton = (!flag_native && !proton_req && has_win &&
+                                    !prefs.preferred_runtime.empty() && prefs.preferred_runtime != "native");
         const bool use_native_steam = (*steam_mode == "separate") &&
-                                      (flag_native || (!proton_req && gowc::has_native_binaries(paths.game_dir)));
+                                      (flag_native || (!proton_req && !prefer_proton && has_native));
         std::optional<std::string> compat;
         if (!use_native_steam) {
             auto runners = gowc::detect_proton_runners();
             auto visible = gowc::filter_runners_for_steam(runners, installs[0].root, installs[0].is_flatpak);
-            if (!visible.empty()) compat = visible.front().compat_tool_id;
+            std::string req_compat = proton_req.value_or("");
+            if (req_compat.empty() && !prefs.preferred_runtime.empty() &&
+                prefs.preferred_runtime != "native" && prefs.preferred_runtime != "proton") {
+                req_compat = prefs.preferred_runtime;
+            }
+            if (auto chosen = gowc::select_proton_runner(visible, req_compat)) {
+                compat = chosen->compat_tool_id;
+            } else if (!visible.empty()) {
+                compat = visible.front().compat_tool_id;
+            }
         }
         auto disc = gowc::get_configured_disc(paths.game_dir);
         std::optional<fs::path> self_or_appimage = (*steam_mode == "self")

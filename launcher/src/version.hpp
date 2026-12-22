@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef GOWC_APP_VERSION
-#define GOWC_APP_VERSION "0.1.4"
+#define GOWC_APP_VERSION "0.1.15"
 #endif
 
 namespace gowc {

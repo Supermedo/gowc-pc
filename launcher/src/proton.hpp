@@ -116,6 +116,13 @@ bool poll_process(SpawnedProcess& proc, int* exit_code = nullptr);
 // Release any OS handle held by proc without terminating the child.
 void close_process_handle(SpawnedProcess& proc);
 
+// Format an actionable user-facing error message when a launched game exits non-zero or crashes by signal.
+std::string diagnose_launch_failure(
+    const std::string& title,
+    int exit_code,
+    const std::optional<std::filesystem::path>& log_path,
+    bool is_native = false);
+
 // Spawn a game executable asynchronously or synchronously. Returns 0 on success (or child exit code when wait=true), -1 on launch error.
 int launch_exe(
     const std::filesystem::path& exe_path,

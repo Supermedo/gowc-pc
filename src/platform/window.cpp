@@ -533,7 +533,7 @@ void window_thread(uint32_t width, uint32_t height) {
     gowc::log("[window] SDL3 Vulkan window created %ux%u\n", g_w.load(), g_h.load());
 
     sdl3::SDL_Gamepad* gp = nullptr;
-    bool prev_f11 = false, prev_alt_enter = false;
+    bool prev_f11 = false, prev_alt_enter = false, prev_f3 = false;
     auto cursor_moved = std::chrono::steady_clock::now();   // (issue #106)
     bool cursor_hidden = false;
     for (;;) {
@@ -584,11 +584,12 @@ void window_thread(uint32_t width, uint32_t height) {
         sdl3::update_key_state_from_sdl(ks, num_keys);
         if (s.GetMouseState) {   // (requests #8 #76) the mouse buttons as their Windows keys (Mouse1..Mouse5)
             const uint32_t m = s.GetMouseState(nullptr, nullptr);
-            sdl3::key_state()[0x01] = (m & 0x01) != 0;   // left
-            sdl3::key_state()[0x02] = (m & 0x04) != 0;   // right
-            sdl3::key_state()[0x04] = (m & 0x02) != 0;   // middle
-            sdl3::key_state()[0x05] = (m & 0x08) != 0;   // X1
-            sdl3::key_state()[0x06] = (m & 0x10) != 0;   // X2
+            auto& st = sdl3::key_state();
+            st[0x01].store((m & 0x01) ? 1u : 0u, std::memory_order_relaxed);   // left
+            st[0x02].store((m & 0x04) ? 1u : 0u, std::memory_order_relaxed);   // right
+            st[0x04].store((m & 0x02) ? 1u : 0u, std::memory_order_relaxed);   // middle
+            st[0x05].store((m & 0x08) ? 1u : 0u, std::memory_order_relaxed);   // X1
+            st[0x06].store((m & 0x10) ? 1u : 0u, std::memory_order_relaxed);   // X2
         }
         // (issue #106) the pointer hidden over the window once the mouse has been still 2 s (settings HideCursor)
         if (s.HideCursor && s.ShowCursor) {
@@ -597,17 +598,22 @@ void window_thread(uint32_t width, uint32_t height) {
             if (idle && !cursor_hidden) s.HideCursor(), cursor_hidden = true;
             else if (!idle && cursor_hidden) s.ShowCursor(), cursor_hidden = false;
         }
-        // Fullscreen toggle on F11 or Alt+Enter
-        const bool f11 = sdl3::key_state()[VK_F11];
-        const bool alt_enter = sdl3::key_state()[VK_MENU] && sdl3::key_state()[VK_RETURN];
+        // Fullscreen toggle on F11 or Alt+Enter; FPS counter toggle on F3 (matches Win32 wndproc)
+        const bool f11 = sdl3::key_down(VK_F11);
+        const bool alt_enter = sdl3::key_down(VK_MENU) && sdl3::key_down(VK_RETURN);
+        const bool f3 = sdl3::key_down(VK_F3);
         if ((f11 && !prev_f11) || (alt_enter && !prev_alt_enter)) {
             const bool next_fs = !g_fullscreen.load();
             s.SetWindowFullscreen(w, next_fs);
             g_fullscreen = next_fs;
             settings::set(settings::kFullscreen, next_fs ? 1 : 0);
         }
+        if (f3 && !prev_f3) {
+            settings::set(settings::kShowFps, settings::get(settings::kShowFps) ? 0 : 1);
+        }
         prev_f11 = f11;
         prev_alt_enter = alt_enter;
+        prev_f3 = f3;
 
         poll_sdl_gamepad(s, gp);
 
@@ -677,9 +683,12 @@ void set_fullscreen(bool on) {
 }
 
 void set_window_size(uint32_t width, uint32_t height) {
-    g_w = width ? width : 1;
-    g_h = height ? height : 1;
-    if (!g_win.load()) return;
+    if (!g_win.load()) {
+        g_w = width ? width : 1;
+        g_h = height ? height : 1;
+        return;
+    }
+    // Let window_thread apply SetWindowSize and read back physical pixel size via GetWindowSizeInPixels
     std::lock_guard lk(g_cmd_lock);
     g_pending_w = width;
     g_pending_h = height;

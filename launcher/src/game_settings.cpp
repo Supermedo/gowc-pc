@@ -29,6 +29,17 @@ constexpr const char* kUpscalerFileNames[3] = {"Off", "DLSS", "FSR"};
 constexpr const char* kUpscaleModeFileNames[5] = {
     "Native", "Quality", "Balanced", "Performance", "UltraPerformance"
 };
+constexpr const char* kControlPresetFileNames[5] = {
+    "Classic", "ClassicPlus", "Modern", "Southpaw", "Custom"
+};
+constexpr const char* kVibrationStrengthFileNames[4] = {
+    "Light", "Original", "Strong", "Max"
+};
+constexpr const char* kFpsCounterSizeFileNames[3] = {
+    "Small", "Medium", "Large"
+};
+
+constexpr int kRenderHeightPresets[] = {720, 1080, 1440, 2160};
 
 struct ResolutionPreset {
     int w;
@@ -80,6 +91,37 @@ int parse_upscale_mode(std::string_view v) {
     return parse_int_clamped(v, 0, 4, 1);
 }
 
+int parse_control_preset(std::string_view v) {
+    v = strip_inline_comment(v);
+    for (int i = 0; i < 5; ++i) {
+        if (iequals_ascii(v, kControlPresetFileNames[i])) return i;
+    }
+    if (iequals_ascii(v, "Classic+")) return 1;
+    return parse_int_clamped(v, 0, 4, 0);
+}
+
+int parse_vibration_strength(std::string_view v) {
+    v = strip_inline_comment(v);
+    for (int i = 0; i < 4; ++i) {
+        if (iequals_ascii(v, kVibrationStrengthFileNames[i])) return i;
+    }
+    return parse_int_clamped(v, 0, 3, 3);
+}
+
+int parse_fps_counter_size(std::string_view v) {
+    v = strip_inline_comment(v);
+    for (int i = 0; i < 3; ++i) {
+        if (iequals_ascii(v, kFpsCounterSizeFileNames[i])) return i;
+    }
+    return parse_int_clamped(v, 0, 2, 2);
+}
+
+bool is_control_section_key(std::string_view key) {
+    return iequals_ascii(key, "ButtonIcons") ||
+           iequals_ascii(key, "ControlsKey") ||
+           istarts_with_ascii(key, "Bind.");
+}
+
 struct KeyValue {
     const char* name;
     std::string value;
@@ -88,6 +130,8 @@ struct KeyValue {
 std::vector<KeyValue> serialize_known_keys(const GameSettings& s) {
     const int up = std::clamp(s.upscaler, 0, 2);
     const int um = std::clamp(s.upscale_mode, 0, 4);
+    const int cp = std::clamp(s.control_preset, 0, 4);
+    const int vs = std::clamp(s.vibration_strength, 0, 3);
     return {
         {"Fullscreen", s.fullscreen ? "1" : "0"},
         {"TextureFilter", std::to_string(std::clamp(s.texture_filter, 0, 2))},
@@ -103,6 +147,15 @@ std::vector<KeyValue> serialize_known_keys(const GameSettings& s) {
         {"Upscaler", kUpscalerFileNames[up]},
         {"UpscaleMode", kUpscaleModeFileNames[um]},
         {"Sharpness", std::to_string(std::clamp(s.sharpness, 0, 10))},
+        {"ShowFPS", s.show_fps ? "1" : "0"},
+        {"FPSCounterSize", kFpsCounterSizeFileNames[std::clamp(s.fps_counter_size, 0, 2)]},
+        {"RenderHeight", std::to_string(std::clamp(s.render_height, 0, 4320))},
+        {"CameraFov", std::to_string(std::clamp(s.camera_fov, 75, 150))},
+        {"CameraDistance", std::to_string(std::clamp(s.camera_distance, 80, 130))},
+        {"PhotoMode", s.photo_mode ? "1" : "0"},
+        {"ExperimentalCameraWarned", s.experimental_warned ? "1" : "0"},
+        {"ControlPreset", kControlPresetFileNames[cp]},
+        {"VibrationStrength", kVibrationStrengthFileNames[vs]},
         {"ButtonIcons", std::to_string(std::clamp(s.button_icons, 0, 3))},
     };
 }
@@ -215,17 +268,26 @@ GameSettings load_game_settings(const fs::path& game_dir) {
         if (iequals_ascii(k, "Fullscreen"))            s.fullscreen = parse_int_clamped(v, 0, 1, 0) != 0;
         else if (iequals_ascii(k, "TextureFilter"))    s.texture_filter = parse_int_clamped(v, 0, 2, 2);
         else if (iequals_ascii(k, "Vibration"))        s.vibration = parse_int_clamped(v, 0, 1, 1) != 0;
+        else if (iequals_ascii(k, "VibrationStrength")) s.vibration_strength = parse_vibration_strength(v);
         else if (iequals_ascii(k, "BackgroundAudio"))  s.background_audio = parse_int_clamped(v, 0, 1, 1) != 0;
         else if (iequals_ascii(k, "WindowWidth"))      s.window_width = parse_int_clamped(v, 320, 7680, 1280);
         else if (iequals_ascii(k, "WindowHeight"))     s.window_height = parse_int_clamped(v, 240, 4320, 720);
         else if (iequals_ascii(k, "UnlockedFPS"))      s.unlocked_fps = parse_int_clamped(v, 0, 1, 0) != 0;
         else if (iequals_ascii(k, "MaxFPS"))           s.max_fps = parse_int_clamped(v, 0, 1000, 0);
         else if (iequals_ascii(k, "RenderScale"))      s.render_scale = parse_int_clamped(v, 1, 3, 1);
+        else if (iequals_ascii(k, "RenderHeight"))     s.render_height = parse_int_clamped(v, 0, 4320, 0);
         else if (iequals_ascii(k, "VSync"))            s.vsync = parse_int_clamped(v, 0, 1, 1) != 0;
         else if (iequals_ascii(k, "AntiAliasing"))     s.anti_aliasing = parse_int_clamped(v, 0, 1, 0) != 0;
         else if (iequals_ascii(k, "Upscaler"))         s.upscaler = parse_upscaler(v);
         else if (iequals_ascii(k, "UpscaleMode"))      s.upscale_mode = parse_upscale_mode(v);
         else if (iequals_ascii(k, "Sharpness"))        s.sharpness = parse_int_clamped(v, 0, 10, 3);
+        else if (iequals_ascii(k, "ShowFPS"))          s.show_fps = parse_int_clamped(v, 0, 1, 0) != 0;
+        else if (iequals_ascii(k, "FPSCounterSize"))   s.fps_counter_size = parse_fps_counter_size(v);
+        else if (iequals_ascii(k, "CameraFov"))        s.camera_fov = parse_int_clamped(v, 75, 150, 100);
+        else if (iequals_ascii(k, "CameraDistance"))   s.camera_distance = parse_int_clamped(v, 80, 130, 100);
+        else if (iequals_ascii(k, "PhotoMode"))        s.photo_mode = parse_int_clamped(v, 0, 1, 0) != 0;
+        else if (iequals_ascii(k, "ExperimentalCameraWarned")) s.experimental_warned = parse_int_clamped(v, 0, 1, 0) != 0;
+        else if (iequals_ascii(k, "ControlPreset"))    s.control_preset = parse_control_preset(v);
         else if (iequals_ascii(k, "ButtonIcons")) {
             int bi = parse_int_clamped(v, -1, 1000, 0);
             // Match upstream input_bindings.cpp: out-of-range values reset to 0 (Auto), not clamped to 3.
@@ -291,7 +353,8 @@ bool apply_settings_patch_impl(
         out_lines.emplace_back("; God of War Collection PC settings");
     }
 
-    // Insert any missing keys right before "; controls (PC)" if present, else append.
+    // Insert missing non-control settings right before "; controls (PC)" if present,
+    // and append missing control keys (ButtonIcons, ControlsKey, Bind.*) at the end.
     size_t insert_pos = out_lines.size();
     for (size_t i = 0; i < out_lines.size(); ++i) {
         std::string_view sv = trim_sv(out_lines[i]);
@@ -300,15 +363,24 @@ bool apply_settings_patch_impl(
             break;
         }
     }
-    std::vector<std::string> missing;
+    std::vector<std::string> missing_settings;
+    std::vector<std::string> missing_controls;
     for (size_t i = 0; i < updates.size(); ++i) {
         if (!written[i]) {
-            missing.push_back(updates[i].first + "=" + updates[i].second);
+            std::string entry = updates[i].first + "=" + updates[i].second;
+            if (is_control_section_key(updates[i].first)) {
+                missing_controls.push_back(std::move(entry));
+            } else {
+                missing_settings.push_back(std::move(entry));
+            }
         }
     }
-    if (!missing.empty()) {
+    if (!missing_settings.empty()) {
         out_lines.insert(out_lines.begin() + static_cast<std::ptrdiff_t>(insert_pos),
-                         missing.begin(), missing.end());
+                         missing_settings.begin(), missing_settings.end());
+    }
+    if (!missing_controls.empty()) {
+        out_lines.insert(out_lines.end(), missing_controls.begin(), missing_controls.end());
     }
 
     std::string payload;
@@ -335,23 +407,36 @@ bool save_game_setting_patch(const fs::path& game_dir,
 }
 
 std::vector<std::pair<std::string, std::string>> serialize_setting_row(const std::string& row_id, const GameSettings& s) {
-    if (row_id == "gs_fullscreen")   return {{"Fullscreen", s.fullscreen ? "1" : "0"}};
-    if (row_id == "gs_window_size")  return {
+    if (row_id == "gs_fullscreen")         return {{"Fullscreen", s.fullscreen ? "1" : "0"}};
+    if (row_id == "gs_window_size")        return {
         {"WindowWidth", std::to_string(std::clamp(s.window_width, 320, 7680))},
         {"WindowHeight", std::to_string(std::clamp(s.window_height, 240, 4320))},
     };
-    if (row_id == "gs_render_scale") return {{"RenderScale", std::to_string(std::clamp(s.render_scale, 1, 3))}};
-    if (row_id == "gs_upscaler")     return {{"Upscaler", kUpscalerFileNames[std::clamp(s.upscaler, 0, 2)]}};
-    if (row_id == "gs_upscale_mode") return {{"UpscaleMode", kUpscaleModeFileNames[std::clamp(s.upscale_mode, 0, 4)]}};
-    if (row_id == "gs_sharpness")    return {{"Sharpness", std::to_string(std::clamp(s.sharpness, 0, 10))}};
-    if (row_id == "gs_vsync")        return {{"VSync", s.vsync ? "1" : "0"}};
-    if (row_id == "gs_unlocked_fps") return {{"UnlockedFPS", s.unlocked_fps ? "1" : "0"}};
-    if (row_id == "gs_max_fps")      return {{"MaxFPS", std::to_string(std::clamp(s.max_fps, 0, 1000))}};
-    if (row_id == "gs_aa")           return {{"AntiAliasing", s.anti_aliasing ? "1" : "0"}};
-    if (row_id == "gs_tex_filter")   return {{"TextureFilter", std::to_string(std::clamp(s.texture_filter, 0, 2))}};
-    if (row_id == "gs_button_icons") return {{"ButtonIcons", std::to_string(std::clamp(s.button_icons, 0, 3))}};
-    if (row_id == "gs_vibration")    return {{"Vibration", s.vibration ? "1" : "0"}};
-    if (row_id == "gs_bg_audio")     return {{"BackgroundAudio", s.background_audio ? "1" : "0"}};
+    if (row_id == "gs_render_scale")       return {
+        {"RenderScale", std::to_string(std::clamp(s.render_scale, 1, 3))},
+        {"RenderHeight", std::to_string(std::clamp(s.render_height, 0, 4320))},
+    };
+    if (row_id == "gs_upscaler")           return {{"Upscaler", kUpscalerFileNames[std::clamp(s.upscaler, 0, 2)]}};
+    if (row_id == "gs_upscale_mode")       return {{"UpscaleMode", kUpscaleModeFileNames[std::clamp(s.upscale_mode, 0, 4)]}};
+    if (row_id == "gs_sharpness")          return {{"Sharpness", std::to_string(std::clamp(s.sharpness, 0, 10))}};
+    if (row_id == "gs_vsync")              return {{"VSync", s.vsync ? "1" : "0"}};
+    if (row_id == "gs_unlocked_fps")       return {{"UnlockedFPS", s.unlocked_fps ? "1" : "0"}};
+    if (row_id == "gs_max_fps")            return {{"MaxFPS", std::to_string(std::clamp(s.max_fps, 0, 1000))}};
+    if (row_id == "gs_show_fps")           return {
+        {"ShowFPS", s.show_fps ? "1" : "0"},
+        {"FPSCounterSize", kFpsCounterSizeFileNames[std::clamp(s.fps_counter_size, 0, 2)]},
+    };
+    if (row_id == "gs_aa")                 return {{"AntiAliasing", s.anti_aliasing ? "1" : "0"}};
+    if (row_id == "gs_tex_filter")         return {{"TextureFilter", std::to_string(std::clamp(s.texture_filter, 0, 2))}};
+    if (row_id == "gs_camera_fov")         return {{"CameraFov", std::to_string(std::clamp(s.camera_fov, 75, 150))}};
+    if (row_id == "gs_camera_distance")    return {{"CameraDistance", std::to_string(std::clamp(s.camera_distance, 80, 130))}};
+    if (row_id == "gs_photo_mode")         return {{"PhotoMode", s.photo_mode ? "1" : "0"}};
+    if (row_id == "gs_experimental_warned") return {{"ExperimentalCameraWarned", s.experimental_warned ? "1" : "0"}};
+    if (row_id == "gs_control_preset")     return {{"ControlPreset", kControlPresetFileNames[std::clamp(s.control_preset, 0, 4)]}};
+    if (row_id == "gs_button_icons")       return {{"ButtonIcons", std::to_string(std::clamp(s.button_icons, 0, 3))}};
+    if (row_id == "gs_vibration")          return {{"Vibration", s.vibration ? "1" : "0"}};
+    if (row_id == "gs_vibration_strength") return {{"VibrationStrength", kVibrationStrengthFileNames[std::clamp(s.vibration_strength, 0, 3)]}};
+    if (row_id == "gs_bg_audio")           return {{"BackgroundAudio", s.background_audio ? "1" : "0"}};
     return {};
 }
 
@@ -365,6 +450,37 @@ std::string format_render_scale(int scale) {
         case 2: return "1440p (2x)";
         case 3: return "2160p (3x)";
         default: return "720p (1x)";
+    }
+}
+
+std::string format_render_resolution(int scale, int render_height) {
+    if (render_height == 1080) return "1080p (1.5x)";
+    if (render_height > 0) return std::to_string(render_height) + "p";
+    return format_render_scale(scale);
+}
+
+std::string format_camera_percent(int pct) {
+    return std::to_string(pct) + "%";
+}
+
+std::string format_control_preset(int preset) {
+    switch (preset) {
+        case 0: return "Classic";
+        case 1: return "Classic+";
+        case 2: return "Modern";
+        case 3: return "Southpaw";
+        case 4: return "Custom";
+        default: return "Classic";
+    }
+}
+
+std::string format_vibration_strength(int strength) {
+    switch (strength) {
+        case 0: return "Light";
+        case 1: return "Original";
+        case 2: return "Strong";
+        case 3: return "Max";
+        default: return "Max";
     }
 }
 
@@ -446,6 +562,58 @@ void step_window_size(GameSettings& s, int delta) {
     }
     s.window_width = kResPresets[idx].w;
     s.window_height = kResPresets[idx].h;
+}
+
+void step_render_resolution(GameSettings& s, int delta) {
+    constexpr int count = static_cast<int>(std::size(kRenderHeightPresets));
+    const int cur_h = (s.render_height > 0)
+                          ? s.render_height
+                          : (720 * std::clamp(s.render_scale, 1, 3));
+    int idx = -1;
+    for (int i = 0; i < count; ++i) {
+        if (kRenderHeightPresets[i] == cur_h) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) {
+        if (delta >= 0) {
+            idx = 0;
+            for (int i = 0; i < count; ++i) {
+                if (kRenderHeightPresets[i] > cur_h) {
+                    idx = i;
+                    break;
+                }
+            }
+        } else {
+            idx = count - 1;
+            for (int i = count - 1; i >= 0; --i) {
+                if (kRenderHeightPresets[i] < cur_h) {
+                    idx = i;
+                    break;
+                }
+            }
+        }
+    } else {
+        idx = (idx + delta + count) % count;
+    }
+
+    const int target_h = kRenderHeightPresets[idx];
+    if (target_h == 1080) {
+        s.render_height = 1080;
+        s.render_scale = 1;
+    } else {
+        s.render_height = 0;
+        s.render_scale = target_h / 720;
+    }
+}
+
+void step_camera_fov(GameSettings& s, int delta) {
+    s.camera_fov = std::clamp(s.camera_fov + delta * 5, 75, 150);
+}
+
+void step_camera_distance(GameSettings& s, int delta) {
+    s.camera_distance = std::clamp(s.camera_distance + delta * 5, 80, 130);
 }
 
 void step_max_fps(GameSettings& s, int delta) {
@@ -542,6 +710,8 @@ std::string summarize_game_settings(const GameSettings& s, const UpscalerAvailab
         out += " / DLSS " + format_upscale_mode(1, s.upscale_mode);
     } else if (eff == 2) {
         out += " / FSR " + format_upscale_mode(2, s.upscale_mode);
+    } else if (s.render_height > 0) {
+        out += " / " + std::to_string(s.render_height) + "p";
     } else {
         out += (s.render_scale == 2 ? " / 1440p" : (s.render_scale == 3 ? " / 2160p" : " / 720p"));
     }
