@@ -1,44 +1,44 @@
-name: Linux AppImage
+# name: Linux AppImage
 
-on:
-  release:
-    types: [published]
-  push:
-    branches:
-      - main
-      - master
-    paths:
-      - 'launcher/**'
-      - 'res/**'
-      - 'src/platform/**'
-      - 'tools/linux/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/linux-appimage.yml'
-  pull_request:
-    paths:
-      - 'launcher/**'
-      - 'res/**'
-      - 'src/platform/**'
-      - 'tools/linux/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/linux-appimage.yml'
-  workflow_dispatch:
-    inputs:
-      release_tag:
-        description: 'GitHub release tag to bundle Windows binaries from (or "latest")'
-        required: false
-        default: 'latest'
-        type: string
-      publish_to_release:
-        description: 'Upload built AppImage, zsync, and sha256 to the GitHub Release'
-        required: false
-        default: false
-        type: boolean
-      build_windows_if_missing:
-        description: 'Build Windows binaries via MSYS2 CLANG64 if not found in the target release'
-        required: false
-        default: false
-        type: boolean
+# on:
+#   release:
+#     types: [published]
+#   push:
+#     branches:
+#       - main
+#       - master
+#     paths:
+#       - 'launcher/**'
+#       - 'res/**'
+#       - 'src/platform/**'
+#       - 'tools/linux/**'
+#       - 'CMakeLists.txt'
+#       - '.github/workflows/linux-appimage.yml'
+#   pull_request:
+#     paths:
+#       - 'launcher/**'
+#       - 'res/**'
+#       - 'src/platform/**'
+#       - 'tools/linux/**'
+#       - 'CMakeLists.txt'
+#       - '.github/workflows/linux-appimage.yml'
+#   workflow_dispatch:
+#     inputs:
+#       release_tag:
+#         description: 'GitHub release tag to bundle Windows binaries from (or "latest")'
+#         required: false
+#         default: 'latest'
+#         type: string
+#       publish_to_release:
+#         description: 'Upload built AppImage, zsync, and sha256 to the GitHub Release'
+#         required: false
+#         default: false
+#         type: boolean
+#       build_windows_if_missing:
+#         description: 'Build Windows binaries via MSYS2 CLANG64 if not found in the target release'
+#         required: false
+#         default: false
+#         type: boolean
 
 permissions:
   contents: read
