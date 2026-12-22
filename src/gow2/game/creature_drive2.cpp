@@ -563,7 +563,9 @@ engine::Mat4* frame_from_up2(engine::Mat4* out, engine::Vec4 a, engine::Vec4 b) 
 
 // @gow2 000a7684  (new in GOW2) the start of the swing / slide on a grapple point (the tie object +0x3bc, its point
 // +4): the hang move 0x71 (+0x3b0 +0xd2, +0xd8 16, +0xa4 0). A = the point's position + the template's +0x20c * 16
-// along its row 2; H = the creature's hand (+0x130 through its transform, plus row 3); T = tied_point_along2(H, A).
+// along its row 1, its up (the asm reads the matrix's +0x10..+0x1c, not row 2: with row 2 the anchor sat off the
+// pole and the swing hit the wall in Bog80); H = the creature's hand (+0x130 through its transform, plus row 3);
+// T = tied_point_along2(H, A).
 // The rope length (tie +0xc, +0x10 0) is the point data's (+8) +0x20 * 16 (kind 2 as is, else kept in the template's
 // +0x210 .. +0x214); B = A + length * the unit A -> T. Slot 13's object gets the lean (+0xfc 0x40000, +0xf4 -1, +0xf8
 // -(asin(-dir.y) * 4 / pi - 1) kept in -1..1). By the point's kind (data +0):
@@ -599,10 +601,10 @@ engine::Vec4* creature_tied_start2(engine::Vec4* out, u8* c) {
         return v + f32(f(c, 0x80 + k));
     };
     const engine::Vec4 h{hand(0), hand(4), hand(8), hand(0xc)};
-    const engine::Vec4 a{std::fmaf(reach, f(const_cast<u8*>(g2r), 0x20), pos.x),
-                         std::fmaf(reach, f(const_cast<u8*>(g2r), 0x24), pos.y),
-                         std::fmaf(reach, f(const_cast<u8*>(g2r), 0x28), pos.z),
-                         std::fmaf(reach, f(const_cast<u8*>(g2r), 0x2c), pos.w)};
+    const engine::Vec4 a{std::fmaf(reach, f(const_cast<u8*>(g2r), 0x10), pos.x),
+                         std::fmaf(reach, f(const_cast<u8*>(g2r), 0x14), pos.y),
+                         std::fmaf(reach, f(const_cast<u8*>(g2r), 0x18), pos.z),
+                         std::fmaf(reach, f(const_cast<u8*>(g2r), 0x1c), pos.w)};
     engine::Vec4 t;
     tied_point_along2(&t, c, h, a);
     u8* data = p8(w(p8(pt), 8));
@@ -713,8 +715,8 @@ engine::Vec4* creature_tied_start2(engine::Vec4* out, u8* c) {
         const engine::Vec4 p3 = vec_at(reinterpret_cast<u8*>(&g3) + 0x30);
         grapple_point_matrix2(&g4, pt);
         u8* g4r = reinterpret_cast<u8*>(&g4);
-        const f32 a3x = std::fmaf(reach, f(g4r, 0x20), p3.x), a3y = std::fmaf(reach, f(g4r, 0x24), p3.y);
-        const f32 a3z = std::fmaf(reach, f(g4r, 0x28), p3.z), a3w = std::fmaf(reach, f(g4r, 0x2c), p3.w);
+        const f32 a3x = std::fmaf(reach, f(g4r, 0x10), p3.x), a3y = std::fmaf(reach, f(g4r, 0x14), p3.y);
+        const f32 a3z = std::fmaf(reach, f(g4r, 0x18), p3.z), a3w = std::fmaf(reach, f(g4r, 0x1c), p3.w);
         f32 rows[16];
         for (int i = 0; i < 12; ++i) rows[i] = f(const_cast<u8*>(mr), i * 4);
         rows[12] = a3x, rows[13] = a3y, rows[14] = a3z, rows[15] = a3w;
@@ -758,7 +760,7 @@ void creature_turn_around2(u8* c) {
 }
 
 // @gow2 000a60b0  (new in GOW2) the let-go from a grapple point (the tie +0x3bc, its point +4, the point's data +8):
-// A = the point + the template's +0x20c * 16 along its row 2, T = tied_point_along2(b, A). It goes on only when the
+// A = the point + the template's +0x20c * 16 along its row 1 (up), T = tied_point_along2(b, A). It goes on only when the
 // point is a kind 0 / 1 with +0x3a8 bit 0, a kind 2 with the tie's length (+0xc) at or below 0, or the point's
 // instance lacks flag 4 (else the result is just b); then the facing d: kind 1 / 2 the creature's row 2, else the unit
 // A - T across the ground (w the raw difference). The velocity V: kind 2 the tie's (+0x18); else the current speed
@@ -778,8 +780,8 @@ engine::Vec4* creature_tied_release2(engine::Vec4* out, u8* c, engine::Vec4 /*a*
     const engine::Vec4 pos = vec_at(reinterpret_cast<u8*>(&g1) + 0x30);
     grapple_point_matrix2(&g2, pt);
     u8* g2r = reinterpret_cast<u8*>(&g2);
-    const f32 ax = std::fmaf(reach, f(g2r, 0x20), pos.x), ay = std::fmaf(reach, f(g2r, 0x24), pos.y);
-    const f32 az = std::fmaf(reach, f(g2r, 0x28), pos.z), aw = std::fmaf(reach, f(g2r, 0x2c), pos.w);
+    const f32 ax = std::fmaf(reach, f(g2r, 0x10), pos.x), ay = std::fmaf(reach, f(g2r, 0x14), pos.y);
+    const f32 az = std::fmaf(reach, f(g2r, 0x18), pos.z), aw = std::fmaf(reach, f(g2r, 0x1c), pos.w);
     engine::Vec4 t;
     tied_point_along2(&t, c, b, engine::Vec4{ax, ay, az, aw});
     u8* data = p8(w(p8(pt), 8));
@@ -898,7 +900,7 @@ engine::Vec4* creature_tied_release2(engine::Vec4* out, u8* c, engine::Vec4 /*a*
 //    the animation's flag 0x10 it just drops (velocity and lean cleared, +0x16c 1, +0x320 0.25, landed); the result is
 //    the hand (+0x130 through the transform).
 //  - Else from the hand H (the first frame, tie +0x14 = 0: creature_tied_start2) and the anchor A (the point + the
-//    template's +0x20c * 16 along its row 2), T = tied_point_along2(H, A). The rope length (tie +0xc): kind 2 points
+//    template's +0x20c * 16 along its row 1, up), T = tied_point_along2(H, A). The rope length (tie +0xc): kind 2 points
 //    slide (less data +0x2c * 16 per frame); else it changes by the face's y * reach * -template +0x1f4 * 16 when
 //    data +0x1c is set, kept in template +0x210 .. +0x214 (* 16). Swinging (kind 0 / 1): a strong sideways face
 //    (|x * reach| > 0.5) on a point with data +0x18 at blend 1 swaps the facing to the next side (by data +8 one or
@@ -971,8 +973,8 @@ engine::Vec4* creature_tied_step2(f32 rate, engine::Vec4* out, u8* c, engine::Ve
     const engine::Vec4 gp = vec_at(reinterpret_cast<u8*>(&g1) + 0x30);
     grapple_point_matrix2(&g2, pt);
     u8* g2r = reinterpret_cast<u8*>(&g2);
-    const f32 ax = std::fmaf(reach, f(g2r, 0x20), gp.x), ay = std::fmaf(reach, f(g2r, 0x24), gp.y);
-    const f32 az = std::fmaf(reach, f(g2r, 0x28), gp.z), aw = std::fmaf(reach, f(g2r, 0x2c), gp.w);
+    const f32 ax = std::fmaf(reach, f(g2r, 0x10), gp.x), ay = std::fmaf(reach, f(g2r, 0x14), gp.y);
+    const f32 az = std::fmaf(reach, f(g2r, 0x18), gp.z), aw = std::fmaf(reach, f(g2r, 0x1c), gp.w);
     engine::Vec4 t;
     tied_point_along2(&t, c, h, engine::Vec4{ax, ay, az, aw});
     const f32 tx = t.x, ty = t.y, tz = t.z, tw = t.w;
