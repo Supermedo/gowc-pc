@@ -87,9 +87,9 @@ between the menu's 720p / 1440p / 4K, put `RenderHeight=1080` (or any height) in
 back to the menu's choice.
 
 **Aspect ratio.** The game always renders at 16:9, with the complete image uniformly scaled to fit the window and black
-bars where needed. The **16:9 (game)** and **Fill the screen** choices remain in PC Settings, but currently have the
-same 16:9 behavior. The picture is drawn at the render resolution's width, so for a sharp image pick one at least as
-wide as your screen (for 3440x1440, 2160p or `RenderHeight=1935`).
+bars where needed. The aspect-ratio selector is temporarily hidden from PC Settings. The picture is drawn at the render
+resolution's width, so for a sharp image pick one at least as wide as your screen (for 3440x1440, 2160p or
+`RenderHeight=1935`).
 
 **Mods and texture packs.** Both games read a `mods` folder next to the exes: a file there takes the place of the
 same file in the game's archive, for example `mods/gow2/wad/r_shell.wad_ps3`. Fan translations and other edited

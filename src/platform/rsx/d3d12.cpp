@@ -2492,7 +2492,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         cl->ClearRenderTargetView(rt, black, 0, nullptr);
         if (srv != ~0u) {
             (void)sw; (void)sh_;
-            float rect[4] = {-w * 0.5f, h * 0.5f, w, h};
+            float rect[8] = {-w * 0.5f, h * 0.5f, w, h, present_ex, present_ey, 0.0f, 0.0f};
             // (PC: a display buffer whose picture is smaller than the target, use its top-left part)
             if (present_ux != 1.0f) rect[2] *= 1.0f / present_ux;
             if (present_uy != 1.0f) rect[3] *= 1.0f / present_uy;
