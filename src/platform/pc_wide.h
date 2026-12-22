@@ -1,10 +1,10 @@
-// SuperMedo God of War Collection PC - the game output stays 16:9 in both PC Settings aspect modes and is uniformly
-// fitted to the client area by the renderer. The mode selector is retained for now; neither option changes the ratio.
+// SuperMedo God of War Collection PC - Fill the screen expands the gameplay view to the client aspect. The renderer
+// scales the complete output to that aspect while projection call sites preserve fixed-element proportions.
 #pragma once
 
 namespace gowc::platform::wide {
 
-// Kept for existing projection call sites; the PC game output is fixed at 16:9 for now.
+// Window aspect relative to the game's fixed 16:9 aspect.
 float factor();
 
 }  // namespace gowc::platform::wide

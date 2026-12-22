@@ -58,7 +58,8 @@ void gs_draw_projection(const u8* cam, u32, Mat4* out) {
     const f32 near_n = -f32(*reinterpret_cast<const be<f32>*>(cam + 8));
     const f32 far_v = f32(*reinterpret_cast<const be<f32>*>(cam + 0xc));
     const f32 hyp = std::sqrt(x * x - 1.0f);
-    const f32 aspect = gfx_aspect(g_gfx.get());   // PC feature: all game draws use the fixed 16:9 output aspect
+    const f32 aspect = gfx_aspect(g_gfx.get());   // PC feature: the display remains 16:9; factor adjusts gameplay FOV
+    const f32 wide = platform::wide::factor();
     for (int i = 0; i < 16; i++) out->m[i] = 0.0f;
     out->m[11] = -1.0f;
     f32 s = (1.0f / hyp) * near_n;
@@ -67,9 +68,13 @@ void gs_draw_projection(const u8* cam, u32, Mat4* out) {
     const f32 denom = near_n - z;
     out->m[14] = (near_n * z) / denom;
     out->m[10] = z / denom;
-    out->m[0] = n2 / (s + s) / platform::wide::factor();   // PC feature: fixed 16:9 output (platform/pc_wide.h)
+    out->m[0] = n2 / (s + s);
     s = s / aspect;
     out->m[5] = n2 / (s + s);
+    if (wide < 1.0f)
+        out->m[5] = f32(out->m[5]) * wide;   // PC feature: preserve horizontal framing on taller windows
+    else
+        out->m[0] = f32(out->m[0]) / wide;   // PC feature: expand horizontal framing on wider windows
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -106,7 +111,13 @@ void view_set_projection(View* v) {
     f32 d = gfx_aspect(g_gfx) * (f32(v->vp_x1) - f32(v->vp_x0));
     ty = ty / d;
     v->tan_y = ty;
-    v->tan_x = f32(v->tan_x) * platform::wide::factor();   // PC feature: expansion disabled for fixed 16:9 output
+    const f32 wide = platform::wide::factor();
+    if (cam) {
+        if (wide < 1.0f)
+            v->tan_y = f32(v->tan_y) / wide;   // PC feature: preserve horizontal framing on taller windows
+        else
+            v->tan_x = f32(v->tan_x) * wide;   // PC feature: expand horizontal framing on wider windows
+    }
 
     f32 n = v->near_plane, f = v->far_plane;
     f32 tx = v->tan_x;

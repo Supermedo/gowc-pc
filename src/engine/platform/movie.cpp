@@ -122,10 +122,13 @@ void movie_fit_quad(be<f32>* corners, u16 width, u16 height, u8 aspect_ratio_inf
         corners[i] = f32(corners[i]) * scale_x;
         corners[i + 1] = f32(corners[i + 1]) * scale_y;
     }
-    // PC feature: undo the present blit's horizontal expansion so movies keep their aspect in Fill the screen mode.
+    // PC feature: fit the movie back into the fixed 16:9 area after the gameplay image fills the window.
     const f32 wide = platform::wide::factor();
-    if (wide != 1.0f)
+    if (wide < 1.0f) {
+        for (int i = 1; i < 8; i += 2) corners[i] = f32(corners[i]) * wide;
+    } else if (wide > 1.0f) {
         for (int i = 0; i < 8; i += 2) corners[i] = f32(corners[i]) / wide;
+    }
 }
 
 namespace {

@@ -36,9 +36,9 @@ constexpr auto kGuardMax = std::chrono::seconds(1);   // (issue #80) the close g
 // settings (PC feature, k20: what the other launcher's Game Settings page offered, here instead), the PS3
 // inputs, then the controls key, reset, close
 constexpr int kIconRow = 0, kUpsRow = 1, kUpsModeRow = 2, kDlssRow = 3, kSharpRow = 4, kFovRow = 5, kDistRow = 6,
-              kDispRow = 7, kResRow = 8, kVsyncRow = 9, kFpsRow = 10, kMaxFpsRow = 11, kAaRow = 12, kTexRow = 13,
-              kVibRow = 14, kAudioRow = 15, kFpsShowRow = 16, kHudRow = 17, kCursorRow = 18, kChimeRow = 19,
-              kQteRow = 20, kHpRow = 21, kMpRow = 22, kRageRow = 23, kOrbRow = 24, kCostumeRow = 25, kFirstAction = 26,
+              kDispRow = 7, kWideRow = 8, kResRow = 9, kVsyncRow = 10, kFpsRow = 11, kMaxFpsRow = 12, kAaRow = 13,
+              kTexRow = 14, kVibRow = 15, kAudioRow = 16, kFpsShowRow = 17, kHudRow = 18, kCursorRow = 19, kChimeRow = 20,
+              kQteRow = 21, kHpRow = 22, kMpRow = 23, kRageRow = 24, kOrbRow = 25, kCostumeRow = 26, kFirstAction = 27,
               kKeyRow = kFirstAction + bd::kActionCount,
               kResetRow = kKeyRow + 1, kCloseRow = kResetRow + 1, kExtraRow = kCloseRow + 1, kExtraMax = 4,
               kTrophyRow = kExtraRow + kExtraMax, kRows = kTrophyRow + 1;
@@ -137,6 +137,7 @@ void game_step(int row, int dir) {
     case kMpRow: toggle(st::kCheatMagic); break;
     case kRageRow: toggle(st::kCheatRage); break;
     case kOrbRow: st::set(st::kOrbMultiplier, (st::get(st::kOrbMultiplier) + dir + 4) % 4); break;
+    case kWideRow: toggle(st::kWideScreen); break;     // (requests #31 #48 #116)
     case kCostumeRow: {                                // (request #87)
         const int n = platform::pc_assist::costume_count() + 1;
         st::set(st::kCostume, (std::clamp(st::get(st::kCostume), 0, n - 1) + dir + n) % n);
@@ -153,7 +154,7 @@ std::vector<int> rows_of(int mode) {
     std::vector<int> r;
     if (mode == kModeSettings) {
         // (k20) display first, then the picture, the frame rate, the camera, the rest
-        for (int i : {kDispRow, kResRow, kUpsRow, kUpsModeRow, kDlssRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
+        for (int i : {kDispRow, kWideRow, kResRow, kUpsRow, kUpsModeRow, kDlssRow, kSharpRow, kAaRow, kTexRow, kVsyncRow, kFpsRow,
                       kMaxFpsRow, kFpsShowRow, kFovRow, kDistRow, kHudRow, kQteRow, kCostumeRow, kHpRow, kMpRow, kRageRow, kOrbRow, kVibRow, kAudioRow,
                       kChimeRow, kCursorRow})
             r.push_back(i);
@@ -668,7 +669,7 @@ void draw(ui::Canvas& c) {
             // (the note after the row's name: under Controller it ran into "<  NVIDIA DLSS  >")
             if (row == kUpsRow && !none) text(c, c_name + wn + 14 * k, y, "applies at once", 14 * k, kDim, 0);
         } else if (game_row(row)) {   // (PC feature, k20) the display and game rows
-            static const char* const kNames[] = {"Display mode", "Resolution", "VSync", "Frame rate",
+            static const char* const kNames[] = {"Display mode", "Aspect ratio", "Resolution", "VSync", "Frame rate",
                                                  "Max FPS", "Anti-aliasing", "Texture filtering", "Vibration",
                                                  "Background audio", "FPS counter", "HUD opacity", "Mouse pointer",
                                                  "Trophy sound", "Auto QTE", "Infinite health", "Infinite magic",
@@ -681,6 +682,7 @@ void draw(ui::Canvas& c) {
             char v[64];
             switch (row) {
             case kDispRow: std::snprintf(v, sizeof v, "<  %s  >", full ? "Fullscreen" : "Windowed"); break;
+            case kWideRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kWideScreen) ? "Fill the screen" : "16:9 (game)"); break;
             case kResRow: std::snprintf(v, sizeof v, "<  %dp  >", res_lines()); break;
             case kVsyncRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kVSync) ? "On" : "Off"); break;
             case kFpsRow: std::snprintf(v, sizeof v, "<  %s  >", unlocked ? "Unlocked" : "60 FPS"); break;
@@ -731,6 +733,7 @@ void draw(ui::Canvas& c) {
                              : row == kHudRow                ? "in play"
                              : row == kQteRow                ? "button prompts done for you"
                              : row >= kHpRow && row <= kOrbRow ? "cheat"
+                             : row == kWideRow               ? "3D gameplay only"
                              : row == kCostumeRow            ? "any mode, its effects stay"
                              : nullptr;
             if (note) text(c, c_name + wn + 14 * k, y, note, 14 * k, kDim, 0);
