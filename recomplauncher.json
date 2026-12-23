@@ -1,0 +1,56 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "God of War Collection PC",
+  "repo": "Supermedo/gowc-pc",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your God of War Collection, the US PS3 disc (BCUS98229)",
+      "help": "The folder with PS3_GAME in it, or a decrypted .iso of the disc. Encrypted dumps don't work.",
+      "formats": [
+        { "type": "folder" },
+        { "type": "file", "extensions": ["iso"] }
+      ],
+      "check": { "ids": ["BCUS98229"] }
+    }
+  ],
+  "start": {
+    "program": ["gamesel.exe", "God_of_War_Collection-x86_64.AppImage"],
+    "args": ["--game={input:game}"]
+  },
+  "games": [
+    {
+      "id": "gow1",
+      "name": "God of War",
+      "console": "ps3",
+      "args": ["--launch", "gow1"],
+      "saves": [
+        "{data}/userdata/dev_hdd0/home/00000001/savedata/BCUS98229_GOW1",
+        "{data}/userdata/trophies/NPWR00950_00.txt"
+      ]
+    },
+    {
+      "id": "gow2",
+      "name": "God of War II",
+      "console": "ps3",
+      "args": ["--launch", "gow2"],
+      "saves": [
+        "{data}/userdata/dev_hdd0/home/00000001/savedata/BCUS98229_GOW2",
+        "{data}/userdata/trophies/NPWR00951_00.txt"
+      ]
+    }
+  ],
+  "folders": {
+    "logs": [{ "path": "{data}" }],
+    "mods": [{ "path": "{data}/mods" }]
+  },
+  "actions": [
+    { "id": "mods", "label": "Open Mods Folder", "open": "mods" }
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d12": "12" } },
+    "linux": { "glibc": "2.35", "graphics": { "vulkan": "1.3" } }
+  }
+}
