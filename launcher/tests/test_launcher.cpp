@@ -1235,6 +1235,43 @@ void test_native_migration_prompt_and_prefs() {
 #endif
 }
 
+void test_recomplauncher_paths() {
+#ifndef _WIN32
+    TempDir td("gowc_rl");
+    const fs::path data = td.path / "recompdata", native = td.path / "native";
+    fs::create_directories(native);
+    for (const char* n : {"gow1", "gow2"}) {
+        write_bytes(native / n, {'#', '!'});
+        ::chmod((native / n).c_str(), 0755);
+    }
+    ::setenv("GOWC_NATIVE_DIR", native.c_str(), 1);
+    ::setenv("RECOMPLAUNCHER", "1", 1);
+    ::setenv("RECOMPLAUNCHER_DATA", data.c_str(), 1);
+    const auto p = gowc::get_paths();
+    const auto sync = gowc::sync_bundled_files(p, true);
+    const auto bin_dir = gowc::native_binary_dir(p);
+    const auto runners = gowc::detect_runtime_runners(bin_dir);
+    const bool proton = !gowc::detect_proton_runners().empty() || gowc::detect_umu_run().has_value();
+    const bool steam = !gowc::detect_steam_installations().empty();
+    const auto lc = gowc::build_launch_command(bin_dir / "gow1", gowc::make_native_linux_runner(bin_dir), p.prefix_dir,
+                                               std::nullopt, std::nullopt, std::nullopt);
+    ::unsetenv("GOWC_NATIVE_DIR");
+    ::unsetenv("RECOMPLAUNCHER");
+    ::unsetenv("RECOMPLAUNCHER_DATA");
+
+    CHECK(p.game_dir == data && p.config_dir == data && p.cache_dir == data / "cache");
+    CHECK(bin_dir == native);
+    CHECK(sync.ok && sync.files_copied.empty() && !fs::exists(data));
+    CHECK(runners.size() == 1 && runners[0].kind == "native");
+    CHECK(!proton && !steam);
+    CHECK(lc.env.count("GOWC_VK_SHADER_CACHE") == 0 && lc.env.at("RECOMPLAUNCHER_DATA") == data.string());
+
+    // without it: the usual folders
+    const auto q = gowc::get_paths();
+    CHECK(q.game_dir != data && gowc::native_binary_dir(q) == q.game_dir);
+#endif
+}
+
 }  // namespace
 
 int main() {
@@ -1259,6 +1296,7 @@ int main() {
     RUN_TEST(test_native_linux_binaries_and_sync);
     RUN_TEST(test_native_linux_runtime_launch_and_steam);
     RUN_TEST(test_native_migration_prompt_and_prefs);
+    RUN_TEST(test_recomplauncher_paths);
 
     std::cout << "Summary: " << (g_tests_run - g_tests_failed) << "/" << g_tests_run << " passed.\n";
     return g_tests_failed == 0 ? 0 : 1;

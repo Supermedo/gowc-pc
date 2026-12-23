@@ -416,6 +416,12 @@ fs::path get_home_dir() {
 #endif
 }
 
+bool under_recomplauncher() { return !get_env_sv("RECOMPLAUNCHER").empty(); }
+
+fs::path native_binary_dir(const AppPaths& paths) {
+    return under_recomplauncher() && paths.bundled_native_dir ? *paths.bundled_native_dir : paths.game_dir;
+}
+
 AppPaths get_paths() {
     AppPaths p;
     fs::path exe_path = get_executable_path();
@@ -558,6 +564,15 @@ AppPaths get_paths() {
             fs::path cwd = fs::current_path(ec);
             p.assets_dir = find_first_dir({cwd / "assets", cwd / "launcher" / "assets"});
         }
+    }
+
+    // RecompLauncher keeps the game's files in a folder of its own; the games write into it too (platform/data_dir.h).
+    if (auto rd = get_env_sv("RECOMPLAUNCHER_DATA"); !rd.empty()) {
+        p.data_dir = p.config_dir = p.game_dir = fs::path(rd);
+        p.cache_dir = p.data_dir / "cache";
+        p.prefix_dir = p.data_dir / "prefix";
+        p.icons_dir = p.data_dir / "icons";
+        p.umu_dir = p.data_dir / "umu";
     }
 #endif
     return p;
@@ -937,6 +952,13 @@ bool atomic_copy_file(const fs::path& src, const fs::path& dst) {
 SyncResult sync_bundled_files(const AppPaths& paths, bool force) {
     SyncResult res;
     res.game_dir = paths.game_dir;
+    if (under_recomplauncher()) {
+        res.has_native_binaries = has_native_binaries(native_binary_dir(paths));
+        res.has_binaries = has_windows_binaries(paths.game_dir);
+        res.ok = res.has_native_binaries || res.has_binaries;
+        res.message = res.ok ? "Started by RecompLauncher: nothing to sync." : "No bundled game binaries found.";
+        return res;
+    }
     std::error_code ec;
     if (!path_is_dir(paths.game_dir)) {
         fs::create_directories(paths.game_dir, ec);

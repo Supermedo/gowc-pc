@@ -627,7 +627,7 @@ std::string LauncherUI::controller_kind_from_sdl(SDL_GameController* ctrl) const
 
 void LauncherUI::refresh_disc_state() {
     has_binaries_ = has_windows_binaries(paths_.game_dir);
-    has_native_binaries_ = has_native_binaries(paths_.game_dir);
+    has_native_binaries_ = has_native_binaries(native_binary_dir(paths_));
     configured_disc_ = get_configured_disc(paths_.game_dir);
     game_settings_ = load_game_settings(paths_.game_dir);
     upscaler_avail_ = detect_upscaler_availability(paths_.game_dir);
@@ -707,7 +707,7 @@ void LauncherUI::apply_discovery_result(AsyncDiscoveryResult&& res) {
 
 void LauncherUI::refresh_discovery_sync() {
     AsyncDiscoveryResult res;
-    res.runners = detect_runtime_runners(paths_.game_dir);
+    res.runners = detect_runtime_runners(native_binary_dir(paths_));
     res.protonplus = detect_protonplus();
     res.steam_installs = detect_steam_installations();
     apply_discovery_result(std::move(res));
@@ -723,7 +723,7 @@ void LauncherUI::start_async_discovery() {
     join_async_discovery();
     discovery_ready_.store(false, std::memory_order_release);
     const Uint32 ev_type = discovery_event_type_;
-    const fs::path game_dir = paths_.game_dir;
+    const fs::path game_dir = native_binary_dir(paths_);
     discovery_thread_ = std::thread([this, ev_type, game_dir]() {
         AsyncDiscoveryResult res;
         res.runners = detect_runtime_runners(game_dir);
@@ -1217,7 +1217,7 @@ void LauncherUI::on_launch(const std::string& target) {
     const ProtonRunner& chosen = r ? *r : fallback;
     const bool is_native_linux = false;
 #else
-    ProtonRunner fallback = make_native_linux_runner(paths_.game_dir);
+    ProtonRunner fallback = make_native_linux_runner(native_binary_dir(paths_));
     const ProtonRunner& chosen = r ? *r : fallback;
     const bool is_native_linux = (chosen.kind == "native");
 #endif
@@ -1227,7 +1227,7 @@ void LauncherUI::on_launch(const std::string& target) {
     } else {
         exe_name = (target == "gow1") ? "gow1.exe" : (target == "gow2" ? "gow2.exe" : "gamesel.exe");
     }
-    fs::path exe_path = paths_.game_dir / exe_name;
+    fs::path exe_path = (is_native_linux ? native_binary_dir(paths_) : paths_.game_dir) / exe_name;
     SpawnedProcess proc = spawn_exe(exe_path, chosen, paths_.prefix_dir,
                                     configured_disc_, paths_.cache_dir / "last-launch.log");
     if (!proc.valid()) {

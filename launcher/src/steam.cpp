@@ -1161,6 +1161,8 @@ std::vector<SteamInstallation> detect_steam_installations(
     std::vector<std::pair<fs::path, bool>> cands;
     if (search_roots) {
         cands = *search_roots;
+    } else if (under_recomplauncher()) {
+        return {};   // it makes the shortcuts itself
     } else {
 #ifdef _WIN32
         HKEY hkey = nullptr;

@@ -43,6 +43,7 @@ void print_help() {
         "  --sync [--force]          Sync bundled Native Linux / Windows binaries and icons\n"
         "  --setup <path>            Validate and configure a PS3 folder or .iso in gowc.ini\n"
         "  --launch [target]         Launch gow1, gow2, or gamesel (default: gow1 if native, else gamesel)\n"
+        "  --game <path>             Use this PS3 folder or .iso for this --launch (nothing is saved)\n"
         "  --native                  Force Native Linux runtime when launching\n"
         "  --proton <name>           Force Proton runner name or compat tool ID\n"
         "  --add-steam <mode>        Add Steam shortcuts (separate | launcher | appimage | self)\n"
@@ -57,7 +58,7 @@ void print_help() {
 
 int cmd_status(const gowc::AppPaths& paths, bool as_json) {
     bool has_bins = gowc::has_windows_binaries(paths.game_dir);
-    bool has_native = gowc::has_native_binaries(paths.game_dir);
+    bool has_native = gowc::has_native_binaries(gowc::native_binary_dir(paths));
     auto disc = gowc::get_configured_disc(paths.game_dir);
     std::optional<gowc::ValidationResult> val;
     if (disc) val = gowc::validate_pick(*disc);
@@ -200,6 +201,7 @@ int main(int argc, char* argv[]) {
     bool flag_native = false;
     std::optional<std::string> setup_path;
     std::optional<std::string> launch_target;
+    std::optional<std::string> game_path;
     bool launch_target_explicit = false;
     std::optional<std::string> proton_req;
     std::optional<std::string> steam_mode;
@@ -220,6 +222,8 @@ int main(int argc, char* argv[]) {
         else if (a == "--demo-ready") flag_demo_ready = true;
         else if (a == "--native") flag_native = true;
         else if (a == "--setup" && i + 1 < argc) setup_path = argv[++i];
+        else if (a == "--game" && i + 1 < argc) game_path = argv[++i];
+        else if (a.rfind("--game=", 0) == 0) game_path = a.substr(7);
         else if (a == "--proton" && i + 1 < argc) proton_req = argv[++i];
         else if (a == "--add-steam" && i + 1 < argc) steam_mode = argv[++i];
         else if (a == "--screenshot" && i + 1 < argc) screenshot_path = fs::path(argv[++i]);
@@ -259,6 +263,11 @@ int main(int argc, char* argv[]) {
     if (flag_version) {
         std::printf("gowc-launcher %s\n", gowc::kAppVersion);
         return 0;
+    }
+
+    if (game_path && !launch_target) {
+        std::fprintf(stderr, "--game needs --launch (use --setup <path> to keep a copy)\n");
+        return 2;
     }
 
     gowc::AppPaths paths = gowc::get_paths();
@@ -302,7 +311,8 @@ int main(int argc, char* argv[]) {
             std::fprintf(stderr, "Error: %s\n", sr.message.c_str());
             return 1;
         }
-        const bool has_native = gowc::has_native_binaries(paths.game_dir);
+        const fs::path native_dir = gowc::native_binary_dir(paths);
+        const bool has_native = gowc::has_native_binaries(native_dir);
         const bool has_win = gowc::has_windows_binaries(paths.game_dir);
         const auto prefs = gowc::load_launcher_prefs(paths.config_dir);
         const bool prefer_proton = (!flag_native && !proton_req && has_win &&
@@ -318,18 +328,31 @@ int main(int argc, char* argv[]) {
         const bool use_native = flag_native || (has_native && !proton_req && !prefer_proton && target_supports_native);
 
         auto disc = gowc::get_configured_disc(paths.game_dir);
+        if (game_path) {
+            auto res = gowc::validate_pick(fs::absolute(fs::path(*game_path)));
+            if (!res.ok || !res.location) {
+                std::fprintf(stderr, "Error: %s\n", res.problem.c_str());
+                return 1;
+            }
+            disc = res.location->root;
+#ifdef _WIN32
+            _wputenv_s(L"GOWC_DISC", disc->c_str());
+#else
+            if (!use_native) ::setenv("GOWC_DISC", gowc::linux_to_wine_path(*disc).c_str(), 1);
+#endif
+        }
         if (use_native) {
             if (!target_supports_native) {
                 std::fprintf(stderr, "Error: Native Linux runtime supports 'gow1' or 'gow2' (not '%s').\n", target.c_str());
                 return 1;
             }
-            fs::path bin = paths.game_dir / target;
+            fs::path bin = native_dir / target;
             if (!fs::is_regular_file(bin)) {
-                std::string gdir = paths.game_dir.string();
+                std::string gdir = native_dir.string();
                 std::fprintf(stderr, "Error: Native binary %s not found in %s\n", target.c_str(), gdir.c_str());
                 return 1;
             }
-            auto runner = gowc::make_native_linux_runner(paths.game_dir);
+            auto runner = gowc::make_native_linux_runner(native_dir);
             std::printf("Launching %s with %s...\n", target.c_str(), runner.name.c_str());
             return gowc::launch_exe(bin, runner, paths.prefix_dir, true, disc, paths.cache_dir / "last-launch.log");
         }

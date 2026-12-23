@@ -983,6 +983,7 @@ std::vector<ProtonRunner> detect_proton_runners(
         "Native Windows", "native", fs::path("."), "native", true, "Windows", std::nullopt, false,
     }};
 #else
+    if (!steam_roots && under_recomplauncher()) return {};
     std::vector<ProtonRunner> discovered;
     discovered.reserve(16);
     std::vector<std::pair<fs::path, bool>> roots_with_flags;
@@ -1141,6 +1142,7 @@ std::optional<fs::path> detect_umu_run() {
 #ifdef _WIN32
     return std::nullopt;
 #else
+    if (under_recomplauncher()) return std::nullopt;
     if (const char* dis = std::getenv("GOWC_DISABLE_UMU"); dis && dis[0] == '1' && dis[1] == '\0') {
         return std::nullopt;
     }
@@ -1180,6 +1182,7 @@ std::optional<fs::path> detect_umu_run() {
 ProtonPlusInfo detect_protonplus() {
     ProtonPlusInfo info;
 #ifndef _WIN32
+    if (under_recomplauncher()) return info;
     std::string path_env = get_clean_host_path();
     if (auto native_bin = find_in_path_sv("protonplus", path_env)) {
         info.installed = true;
@@ -1229,7 +1232,8 @@ LaunchCommand build_launch_command(
         if (disc_path && !disc_path->empty()) {
             lc.env["GOWC_DISC"] = disc_path->string();
         }
-        if (lc.env.find("GOWC_VK_SHADER_CACHE") == lc.env.end()) {
+        // (under RecompLauncher the game keeps it in RECOMPLAUNCHER_DATA itself)
+        if (lc.env.find("GOWC_VK_SHADER_CACHE") == lc.env.end() && lc.env.find("RECOMPLAUNCHER_DATA") == lc.env.end()) {
             std::string cache_home;
             if (auto it = lc.env.find("XDG_CACHE_HOME"); it != lc.env.end() && !it->second.empty()) {
                 cache_home = it->second;
@@ -1459,6 +1463,7 @@ bool open_protonplus(const ProtonPlusInfo& info) {
     (void)info;
     return false;
 #else
+    if (under_recomplauncher()) return false;
     std::string path_env = get_clean_host_path();
     std::string_view psv = path_env.empty() ? std::string_view("/usr/bin:/bin") : std::string_view(path_env);
     std::vector<std::string> cmd = info.installed && !info.launch_cmd.empty()

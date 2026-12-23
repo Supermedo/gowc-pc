@@ -483,7 +483,7 @@ ReleaseInfo g_release;
 std::once_flag g_started;
 
 bool updates_disabled(const fs::path& game_dir) {
-    if (!get_win_env(L"GOWC_NO_UPDATE").empty()) return true;
+    if (!get_win_env(L"GOWC_NO_UPDATE").empty() || under_recomplauncher()) return true;
     auto kv = read_gowc_ini(game_dir);
     auto it = kv.find("updates");
     if (it != kv.end() && iequals_ascii(trim_sv(it->second), "off")) return true;

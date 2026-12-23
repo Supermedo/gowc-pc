@@ -130,6 +130,8 @@ All user data stays outside the AppImage so updates never wipe your progress:
 
 When the AppImage updates, only the port's `.exe` and bundled `.dll` files are refreshed (never downgrading a newer local install). `userdata/`, `gowc.ini`, `settings.ini`, `gowc.log`, and any user-added DLLs (such as `nvngx_dlss.dll`) are preserved.
 
+Started by RecompLauncher (`RECOMPLAUNCHER=1`), everything goes into the folder it names in `RECOMPLAUNCHER_DATA` instead. The bundled native games run straight from the AppImage, nothing is copied, and Proton and Steam are left alone.
+
 ---
 
 ## 7. CLI Quick Reference
@@ -141,6 +143,7 @@ When the AppImage updates, only the port's `.exe` and bundled `.dll` files are r
 ./God_of_War_Collection-*.AppImage --launch gow1
 ./God_of_War_Collection-*.AppImage --launch gow1 --native
 ./God_of_War_Collection-*.AppImage --launch gow1 --proton GE-Proton
+./God_of_War_Collection-*.AppImage --launch gow2 --game=/path/to/BCUS98229   # this copy, for this run only
 ./God_of_War_Collection-*.AppImage --add-steam appimage
 ./God_of_War_Collection-*.AppImage --add-steam separate
 ./God_of_War_Collection-*.AppImage --smoke-test-gui
