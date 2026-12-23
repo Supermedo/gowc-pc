@@ -71,7 +71,14 @@ void c13_obj_construct(C13Obj* o, u8* p) {
     o->level = level;
     o->_74 = 0;
     o->scale = 1.0f;
-    std::strcpy(o->name, reinterpret_cast<char*>(p + 0x54));
+    // (issue #118) the PS3 strcpy: a 24-character name (64 in 9 levels, particleFireHeat0Shape20 ...) fills name[0x18]
+    // and the copy goes on into _40.. with the record's +0x6c.. bytes up to their first 0, the same bytes just stored
+    // there. Copied through the object's bytes (name at +0x28), so the native Linux build's fortified strcpy does
+    // not stop the game on it.
+    {
+        const char* src = reinterpret_cast<const char*>(p + 0x54);
+        std::memcpy(reinterpret_cast<u8*>(o) + 0x28, src, std::strlen(src) + 1);
+    }
     auto* w = static_cast<WorldLevel*>(level);
     const char* wad = w->def->name;
     if (sdk::stricmp(wad, "WAD_pand02a") == 0 && std::strcmp(o->name, "stairPart0Shape1") == 0) {

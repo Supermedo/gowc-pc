@@ -92,7 +92,13 @@ void c13_obj_construct2(C13Obj2* o, u8* p) {
     ObjClass* world = world_class();
     o->level = ptr<void>(world->vt->slot_48(world));
     o->_74 = 0;
-    std::strcpy(o->name, reinterpret_cast<char*>(p + 0x54));
+    // (issue #118, as GOW1 c13_obj_construct) the PS3 strcpy: a 24-character name fills name[0x18] and the copy goes
+    // on into _40.. with the record's +0x6c.. bytes, the same bytes just stored there; through the object's bytes so
+    // the native Linux build's fortified strcpy does not stop the game (no GOW2 level has such a name)
+    {
+        const char* src = reinterpret_cast<const char*>(p + 0x54);
+        std::memcpy(reinterpret_cast<u8*>(o) + 0x28, src, std::strlen(src) + 1);
+    }
     const u32 size = u32(*reinterpret_cast<be<u32>*>(p + 0x50)) - 0x98;
     u8* copy = static_cast<u8*>(mem::heap_alloc(mem::heap_current(), size, 0x10));
     o->data = copy;

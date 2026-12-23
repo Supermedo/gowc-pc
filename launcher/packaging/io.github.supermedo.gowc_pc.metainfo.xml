@@ -25,7 +25,8 @@
       your saves or settings, launches the Native Linux port directly
       or falls back to Proton-GE / Proton-CachyOS (managed via ProtonPlus),
       creates Steam shortcuts for Desktop and Steam Deck Gaming Mode, and
-      supports automatic zsync delta updates through Gear Lever.
+      updates itself from the project's GitHub releases (zsync delta updates
+      through Gear Lever work too).
     </p>
   </description>
   <url type="homepage">https://github.com/Supermedo/gowc-pc</url>

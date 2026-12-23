@@ -20,7 +20,9 @@ This guide covers running **God of War Collection PC** on Linux desktops and the
 
 > **Updating when launching from Steam:** Gear Lever updates the AppImage itself automatically via `zsync`. If you normally launch the games directly from separate Steam shortcuts, open the AppImage once after a Gear Lever update so it syncs the new Windows binaries into `~/.local/share/gowc-pc/game/` (your saves, settings, and game copy are preserved).
 
-*(Prefer not to use Gear Lever? Make the file executable with `chmod +x God_of_War_Collection-*.AppImage` and run it directly.)*
+*(Prefer not to use Gear Lever? Make the file executable with `chmod +x God_of_War_Collection-*.AppImage` and run it directly. The launcher's own update, below, keeps it current.)*
+
+> **Built-in updates:** the launcher also checks [GitHub Releases](https://github.com/Supermedo/gowc-pc/releases) each time it starts. When a newer version is out, the main menu shows **Update to v...** (or press `Backspace`): the launcher downloads the new AppImage, checks its SHA-256 against the release, puts it in place of its own file (same name and folder, so menu entries and Steam shortcuts keep working) and restarts into it. If a game is running it waits until the game closes. It needs `curl` or `wget` and a folder it can write to. To turn it off, add `appimage_updates=off` to `~/.local/share/gowc-pc/game/gowc.ini` or set `GOWC_NO_UPDATE=1`. (The `updates=off` line the launcher writes there only quiets the Windows game picker's own updater.)
 
 ---
 
@@ -84,7 +86,7 @@ Because the launcher is fully navigable with a controller, Steam Deck users can 
 
 Open **Options** (`Y` / `△` or `I`) and choose a **Steam Shortcut** mode. **Close Steam before adding shortcuts** so Steam does not overwrite `CompatToolMapping` when it exits:
 
-- **This Launcher (AppImage)** *(recommended for Steam Deck Gaming Mode and native Steam installs)* — adds the native Linux `.AppImage` directly to Steam (no Proton wrapper on the launcher itself) so you get controller-driven game selection, automatic binary syncing after Gear Lever updates, and Options right inside Gaming Mode. *(Flatpak Steam users should use **GoW I & II Separate** or **Collection (`gamesel.exe`)** below because Flatpak Steam's sandbox cannot execute arbitrary host AppImages cleanly.)*
+- **This Launcher (AppImage)** *(recommended for Steam Deck Gaming Mode and native Steam installs)* — adds the native Linux `.AppImage` directly to Steam (no Proton wrapper on the launcher itself) so you get controller-driven game selection, built-in updates with automatic binary syncing, and Options right inside Gaming Mode. *(Flatpak Steam users should use **GoW I & II Separate** or **Collection (`gamesel.exe`)** below because Flatpak Steam's sandbox cannot execute arbitrary host AppImages cleanly.)*
 - **GoW I & II Separate** — adds two standalone Steam library entries (`gow1.exe` and `gow2.exe`) with their own icons.
 - **Collection (`gamesel.exe`)** — adds a single **God of War Collection** entry that opens the classic PS3 game-select menu.
 

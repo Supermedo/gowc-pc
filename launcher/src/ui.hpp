@@ -267,6 +267,9 @@ private:
     bool controls_status_is_error_ = false;
 
     std::string available_update_version_;
+#ifndef _WIN32
+    int update_stage_shown_ = 0;  // Linux self-update: last updater::InstallProgress stage shown
+#endif
 
     std::vector<HitBox> hitboxes_;
     int last_axis_y_ = 0;
