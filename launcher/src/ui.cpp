@@ -1415,6 +1415,16 @@ void LauncherUI::on_open_controls() {
 
 void LauncherUI::on_install_update() {
     if (game_is_running() || available_update_version_.empty()) return;
+#ifndef _WIN32
+    // Downloads in the background; the main loop shows the progress and restarts into the new AppImage.
+    std::string start_err;
+    if (!updater::begin_install(&start_err)) {
+        status_whisper_ = "Update failed: " + start_err;
+        status_is_error_ = true;
+    }
+    dirty_ = true;
+    return;
+#endif
     modal_open_ = true;
 #ifdef _WIN32
     void* owner = win32_window_hwnd(window_);
@@ -2854,10 +2864,13 @@ int LauncherUI::run() {
     }
 
     // Now launch Proton/Steam discovery asynchronously on a worker thread.
-    // (No update check here: the game picker's updater (gamesel.exe, Supermedo/gowc-pc releases) is the only one;
-    // on Linux the AppImage updates through zsync from the same releases.)
     discovery_event_type_ = SDL_RegisterEvents(1);
     start_async_discovery();
+#ifndef _WIN32
+    // Linux: the AppImage looks for a newer release of Supermedo/gowc-pc and can replace itself (the
+    // "Update to v..." row). On Windows the game picker's updater (gamesel.exe) is the only one, so no check here.
+    updater::start_check(paths_.game_dir);
+#endif
 
     while (running_) {
         SDL_Event ev;
@@ -3235,6 +3248,38 @@ int LauncherUI::run() {
                 dirty_ = true;
             }
         }
+#ifndef _WIN32
+        if (!available_update_version_.empty()) {
+            const updater::InstallProgress ip = updater::install_progress();
+            if (ip.stage == 1 || ip.stage == 2) {
+                std::string text;
+                if (ip.stage == 2) {
+                    text = "Checking the update...";
+                } else if (ip.total > 0) {
+                    char buf[96];
+                    std::snprintf(buf, sizeof(buf), "Downloading v%s: %.1f of %.1f MB",
+                                  available_update_version_.c_str(), double(ip.got) / 1048576.0,
+                                  double(ip.total) / 1048576.0);
+                    text = buf;
+                } else {
+                    text = "Downloading v" + available_update_version_ + "...";
+                }
+                if (text != status_whisper_ || status_is_error_) {
+                    status_whisper_ = std::move(text);
+                    status_is_error_ = false;
+                    dirty_ = true;
+                }
+            } else if ((ip.stage == 3 || ip.stage == 4) && ip.stage != update_stage_shown_) {
+                status_whisper_ = (ip.stage == 3) ? "Update installed. Restarting when the game closes..."
+                                                  : "Update failed: " + ip.error;
+                status_is_error_ = (ip.stage == 4);
+                dirty_ = true;
+            }
+            update_stage_shown_ = ip.stage;
+            // Installed: close (main() starts the new AppImage in this process), but never under a running game.
+            if (ip.stage == 3 && !game_is_running()) running_ = false;
+        }
+#endif
         poll_active_game();
         if (game_is_running()) {
             const uint64_t elapsed = SDL_GetTicks64() - active_game_started_ms_;

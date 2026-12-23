@@ -49,6 +49,21 @@
 #ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
 #define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3 0x00002000
 #endif
+#else
+#include "proton.hpp"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <chrono>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #endif
 
 namespace fs = std::filesystem;
@@ -657,7 +672,480 @@ void show_update_failure(HWND owner, const UpdateJob& j) {
 
 #endif
 
+// ---- SHA-256 (FIPS 180-4), used to check the Linux AppImage download ----
+
+struct Sha256 {
+    uint32_t h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+                     0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+    uint8_t buf[64] = {};
+    size_t fill = 0;
+    uint64_t bits = 0;
+
+    static uint32_t rotr(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+
+    void block(const uint8_t* p) {
+        static const uint32_t k[64] = {
+            0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+            0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+            0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+            0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+            0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+            0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+            0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+            0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u,
+        };
+        uint32_t w[64];
+        for (int i = 0; i < 16; ++i) {
+            w[i] = (uint32_t(p[4 * i]) << 24) | (uint32_t(p[4 * i + 1]) << 16) | (uint32_t(p[4 * i + 2]) << 8) |
+                   uint32_t(p[4 * i + 3]);
+        }
+        for (int i = 16; i < 64; ++i) {
+            const uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            const uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 64; ++i) {
+            const uint32_t t1 = hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + w[i];
+            const uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+            hh = g;
+            g = f;
+            f = e;
+            e = d + t1;
+            d = c;
+            c = b;
+            b = a;
+            a = t1 + t2;
+        }
+        h[0] += a;
+        h[1] += b;
+        h[2] += c;
+        h[3] += d;
+        h[4] += e;
+        h[5] += f;
+        h[6] += g;
+        h[7] += hh;
+    }
+
+    void update(const void* data, size_t n) {
+        const uint8_t* p = static_cast<const uint8_t*>(data);
+        bits += uint64_t(n) * 8u;
+        while (n > 0) {
+            if (fill == 0 && n >= 64) {
+                block(p);
+                p += 64;
+                n -= 64;
+                continue;
+            }
+            const size_t take = std::min(n, size_t(64) - fill);
+            std::memcpy(buf + fill, p, take);
+            fill += take;
+            p += take;
+            n -= take;
+            if (fill == 64) {
+                block(buf);
+                fill = 0;
+            }
+        }
+    }
+
+    std::string hex() {
+        const uint64_t total = bits;
+        const uint8_t one = 0x80, zero = 0;
+        update(&one, 1);
+        while (fill != 56) update(&zero, 1);
+        uint8_t len[8];
+        for (int i = 0; i < 8; ++i) len[i] = uint8_t(total >> (56 - 8 * i));
+        update(len, 8);
+        static const char* digits = "0123456789abcdef";
+        std::string out;
+        out.reserve(64);
+        for (uint32_t v : h) {
+            for (int s = 28; s >= 0; s -= 4) out.push_back(digits[(v >> s) & 15u]);
+        }
+        return out;
+    }
+};
+
+#ifndef _WIN32
+
+// ---- Linux: the AppImage replaces itself from the same GitHub releases ----
+
+constexpr const char* kLatestUrlLinux = "https://api.github.com/repos/Supermedo/gowc-pc/releases/latest";
+
+std::string env_str(const char* name) {
+    const char* v = std::getenv(name);
+    return v ? std::string(v) : std::string();
+}
+
+void lx_log(const std::string& s) { std::fprintf(stderr, "[updater] %s\n", s.c_str()); }
+
+uint64_t lx_now_ms() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch())
+                        .count());
+}
+
+struct LinuxUpdate {
+    std::mutex mtx;
+    ReleaseInfo rel;        // guarded by mtx
+    std::string appimage;   // real path of the running AppImage (guarded by mtx)
+    std::string error;      // last install error (guarded by mtx)
+    bool test_url = false;  // GOWC_UPDATE_URL in use (guarded by mtx)
+    std::atomic<int> state{0};  // 0 checking, 1 update offered, 2 none/off/failed
+    std::atomic<int> stage{0};  // InstallProgress::stage
+    std::atomic<uint64_t> got{0};
+    std::atomic<uint64_t> total{0};
+};
+LinuxUpdate& lx() {
+    static LinuxUpdate s;
+    return s;
+}
+std::once_flag g_lx_started;
+
+// Not gowc.ini's "updates=off": this launcher writes that line itself to keep the game picker's own updater
+// (gamesel.exe under Wine) quiet, so it says nothing about the AppImage.
+bool lx_updates_disabled(const fs::path& game_dir) {
+    if (!env_str("GOWC_NO_UPDATE").empty()) return true;
+    auto kv = read_gowc_ini(game_dir);
+    auto it = kv.find("appimage_updates");
+    return it != kv.end() && iequals_ascii(trim_sv(it->second), "off");
+}
+
+std::string lx_dir_of(const std::string& p) {
+    const size_t s = p.rfind('/');
+    if (s == std::string::npos) return ".";
+    return s == 0 ? std::string("/") : p.substr(0, s);
+}
+
+std::string lx_base_of(const std::string& p) {
+    const size_t s = p.rfind('/');
+    return s == std::string::npos ? p : p.substr(s + 1);
+}
+
+// The running AppImage, from $APPIMAGE (set by the AppImage runtime), resolved so links to it keep working.
+std::string lx_appimage_path() {
+    const std::string ai = env_str("APPIMAGE");
+    if (ai.empty() || ai[0] != '/') return {};
+    char* rp = ::realpath(ai.c_str(), nullptr);
+    if (!rp) return {};
+    std::string out(rp);
+    std::free(rp);
+    struct stat st {};
+    if (::stat(out.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return {};
+    return out;
+}
+
+// The user's own environment (the AppImage's library and PATH changes undone), so the system's curl or wget
+// runs with the system's own libraries.
+std::vector<std::string> lx_host_env() {
+    std::vector<std::string> out;
+    for (const auto& kv : clean_host_env()) out.push_back(kv.first + "=" + kv.second);
+    return out;
+}
+
+std::string lx_env_value(const std::vector<std::string>& env, std::string_view key) {
+    for (const std::string& e : env) {
+        if (e.size() > key.size() && e.compare(0, key.size(), key) == 0 && e[key.size()] == '=') {
+            return e.substr(key.size() + 1);
+        }
+    }
+    return {};
+}
+
+struct FetchTool {
+    std::string exe;
+    bool curl = false;
+};
+
+std::optional<FetchTool> lx_find_fetch_tool(const std::vector<std::string>& env) {
+    std::string path = lx_env_value(env, "PATH");
+    if (path.empty()) path = "/usr/local/bin:/usr/bin:/bin";
+    for (const char* name : {"curl", "wget"}) {
+        size_t i = 0;
+        while (i <= path.size()) {
+            const size_t c = path.find(':', i);
+            const std::string dir = path.substr(i, c == std::string::npos ? std::string::npos : c - i);
+            if (!dir.empty() && dir[0] == '/') {
+                const std::string p = dir + "/" + name;
+                struct stat st {};
+                if (::stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && ::access(p.c_str(), X_OK) == 0) {
+                    return FetchTool{p, name[0] == 'c'};
+                }
+            }
+            if (c == std::string::npos) break;
+            i = c + 1;
+        }
+    }
+    return std::nullopt;
+}
+
+// out_file empty = write to stdout. Outside test mode only https is allowed, redirects included.
+std::vector<std::string> lx_fetch_argv(const FetchTool& t, const std::string& url, const std::string& out_file,
+                                       bool api, bool test) {
+    const std::string ua = std::string("gowc-launcher/") + kAppVersion;
+    const std::string out = out_file.empty() ? std::string("-") : out_file;
+    std::vector<std::string> a{t.exe};
+    if (t.curl) {
+        a.insert(a.end(), {"--fail", "--location", "--silent", "--show-error", "--retry", "2",
+                           "--connect-timeout", "20", "--user-agent", ua});
+        if (!test) a.insert(a.end(), {"--proto", "=https", "--proto-redir", "=https"});
+        if (api) {
+            a.insert(a.end(), {"--max-time", "60", "--header", "Accept: application/vnd.github+json"});
+        } else {
+            a.insert(a.end(), {"--speed-limit", "1024", "--speed-time", "60"});
+        }
+        a.insert(a.end(), {"--output", out, url});
+    } else {
+        a.insert(a.end(), {"--quiet", "--tries=3", "--timeout=30", "--user-agent=" + ua});
+        if (!test) a.push_back("--https-only");
+        if (api) a.push_back("--header=Accept: application/vnd.github+json");
+        a.insert(a.end(), {"--output-document=" + out, url});
+    }
+    return a;
+}
+
+pid_t lx_spawn(const std::vector<std::string>& argv, const std::vector<std::string>& env, int out_fd, int err_fd) {
+    std::vector<char*> av, ev;
+    for (const std::string& s : argv) av.push_back(const_cast<char*>(s.c_str()));
+    av.push_back(nullptr);
+    for (const std::string& s : env) ev.push_back(const_cast<char*>(s.c_str()));
+    ev.push_back(nullptr);
+    const pid_t parent = ::getpid();
+    const pid_t pid = ::fork();
+    if (pid != 0) return pid;
+    // Child: only async-signal-safe calls from here on. It dies with the launcher.
+#ifdef __linux__
+    ::prctl(PR_SET_PDEATHSIG, SIGTERM);
+#endif
+    if (::getppid() != parent) ::_exit(127);
+    const int nul = ::open("/dev/null", O_RDWR);
+    if (nul >= 0) ::dup2(nul, 0);
+    ::dup2(out_fd >= 0 ? out_fd : nul, 1);
+    ::dup2(err_fd >= 0 ? err_fd : nul, 2);
+    ::execve(av[0], av.data(), ev.data());
+    ::_exit(127);
+}
+
+// Runs argv and waits for it. Its stdout goes to *out (at most out_cap bytes, more stops it) or /dev/null, the
+// first 4 KiB of its stderr to err. tick() runs about every 200 ms; false stops the child. Returns the exit
+// code, -1 when it could not start, -2 when it was stopped.
+int lx_run(const std::vector<std::string>& argv, const std::vector<std::string>& env, std::string* out,
+           size_t out_cap, std::string& err, const std::function<bool()>& tick) {
+    int ep[2] = {-1, -1}, op[2] = {-1, -1};
+    if (::pipe2(ep, O_CLOEXEC) != 0) return -1;
+    if (out && ::pipe2(op, O_CLOEXEC) != 0) {
+        ::close(ep[0]);
+        ::close(ep[1]);
+        return -1;
+    }
+    const pid_t pid = lx_spawn(argv, env, out ? op[1] : -1, ep[1]);
+    ::close(ep[1]);
+    if (out) ::close(op[1]);
+    if (pid < 0) {
+        ::close(ep[0]);
+        if (out) ::close(op[0]);
+        return -1;
+    }
+    int ofd = out ? op[0] : -1;
+    int efd = ep[0];
+    bool stopped = false;
+    auto stop = [&] {
+        if (!stopped) ::kill(pid, SIGTERM);
+        stopped = true;
+    };
+    while (ofd >= 0 || efd >= 0) {
+        struct pollfd pf[2];
+        nfds_t n = 0;
+        if (ofd >= 0) pf[n++] = pollfd{ofd, POLLIN, 0};
+        if (efd >= 0) pf[n++] = pollfd{efd, POLLIN, 0};
+        const int r = ::poll(pf, n, 200);
+        if (r < 0 && errno != EINTR) {
+            stop();
+            break;
+        }
+        for (nfds_t i = 0; r > 0 && i < n; ++i) {
+            if (!(pf[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
+            const bool is_out = (pf[i].fd == ofd);
+            char chunk[16384];
+            const ssize_t k = ::read(pf[i].fd, chunk, sizeof(chunk));
+            if (k < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+            if (k <= 0) {
+                ::close(pf[i].fd);
+                (is_out ? ofd : efd) = -1;
+                continue;
+            }
+            if (is_out) {
+                if (out->size() + size_t(k) > out_cap) {
+                    stop();
+                } else {
+                    out->append(chunk, size_t(k));
+                }
+            } else if (err.size() < 4096) {
+                err.append(chunk, std::min(size_t(k), size_t(4096) - err.size()));
+            }
+        }
+        if (!stopped && tick && !tick()) stop();
+    }
+    if (ofd >= 0) ::close(ofd);
+    if (efd >= 0) ::close(efd);
+    int st = 0;
+    while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+    }
+    if (stopped) return -2;
+    return WIFEXITED(st) ? WEXITSTATUS(st) : 128;
+}
+
+std::string lx_first_line(std::string s) {
+    const size_t e = s.find('\n');
+    if (e != std::string::npos) s.resize(e);
+    s = std::string(trim_sv(s));
+    if (s.size() > 160) s.resize(160);
+    return s;
+}
+
+std::string lx_tool_error(const FetchTool& t, int rc, const std::string& err) {
+    if (!err.empty()) return lx_first_line(err);
+    if (rc == -1) return "could not start " + t.exe;
+    if (rc == -2) return "timed out";
+    return lx_base_of(t.exe) + " exit code " + std::to_string(rc);
+}
+
+void lx_install_job() {
+    LinuxUpdate& s = lx();
+    ReleaseInfo rel;
+    std::string ai;
+    bool test = false;
+    {
+        std::lock_guard<std::mutex> lk(s.mtx);
+        rel = s.rel;
+        ai = s.appimage;
+        test = s.test_url;
+    }
+    const std::string part = ai + ".update-" + std::to_string(long(::getpid())) + ".part";
+    auto fail = [&](const std::string& why) {
+        ::unlink(part.c_str());
+        lx_log("install failed: " + why);
+        {
+            std::lock_guard<std::mutex> lk(s.mtx);
+            s.error = why;
+        }
+        s.stage.store(4, std::memory_order_release);
+    };
+    if (!rel.appimage || ai.empty()) return fail("no update is available");
+    const ReleaseAsset asset = *rel.appimage;
+    const std::vector<std::string> env = lx_host_env();
+    const std::optional<FetchTool> tool = lx_find_fetch_tool(env);
+    if (!tool) return fail("curl or wget is needed to download it");
+
+    std::string want = asset.sha256;
+    if (want.size() != 64 && rel.appimage_sha256) {
+        std::string body, err;
+        const uint64_t t0 = lx_now_ms();
+        if (lx_run(lx_fetch_argv(*tool, rel.appimage_sha256->download_url, "", false, test), env, &body, 64u << 10,
+                   err, [t0] { return lx_now_ms() - t0 < 90000u; }) == 0) {
+            want = parse_sha256_text(body);
+        }
+    }
+    if (want.size() != 64) return fail("the release has no checksum for the AppImage");
+
+    lx_log("downloading " + asset.name);
+    std::string err;
+    const int rc = lx_run(lx_fetch_argv(*tool, asset.download_url, part, false, test), env, nullptr, 0, err,
+                          [&s, &part] {
+                              struct stat st {};
+                              if (::stat(part.c_str(), &st) == 0) s.got.store(uint64_t(st.st_size));
+                              return true;
+                          });
+    if (rc != 0) return fail("download failed: " + lx_tool_error(*tool, rc, err));
+    s.stage.store(2, std::memory_order_release);
+
+    const int fd = ::open(part.c_str(), O_RDWR | O_CLOEXEC);
+    if (fd < 0) return fail("the download is missing");
+    struct stat st {};
+    if (::fstat(fd, &st) != 0) {
+        ::close(fd);
+        return fail("the download is missing");
+    }
+    s.got.store(uint64_t(st.st_size));
+    if (asset.size != 0 && uint64_t(st.st_size) != asset.size) {
+        ::close(fd);
+        return fail("the download has the wrong size");
+    }
+    Sha256 sha;
+    std::string head;
+    std::vector<char> chunk(size_t(1) << 20);
+    for (;;) {
+        const ssize_t k = ::read(fd, chunk.data(), chunk.size());
+        if (k < 0 && errno == EINTR) continue;
+        if (k < 0) {
+            ::close(fd);
+            return fail("could not read the download");
+        }
+        if (k == 0) break;
+        if (head.size() < 16) head.append(chunk.data(), std::min(size_t(k), size_t(16) - head.size()));
+        sha.update(chunk.data(), size_t(k));
+    }
+    (void)::fsync(fd);
+    ::close(fd);
+    if (sha.hex() != want) return fail("the download is damaged (checksum mismatch)");
+    if (!looks_like_appimage(head)) return fail("the download is not an AppImage");
+
+    mode_t mode = 0755;
+    struct stat old {};
+    if (::stat(ai.c_str(), &old) == 0) mode = (old.st_mode & 0777) | S_IRWXU;
+    if (::chmod(part.c_str(), mode) != 0) return fail("could not mark the download as a program");
+    // Same folder, so this is one atomic step: the running copy stays mounted until it exits, and desktop
+    // entries and Steam shortcuts that name this file start the new version.
+    if (::rename(part.c_str(), ai.c_str()) != 0) {
+        return fail("could not replace " + ai + ": " + std::strerror(errno));
+    }
+    const int dfd = ::open(lx_dir_of(ai).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dfd >= 0) {
+        (void)::fsync(dfd);
+        ::close(dfd);
+    }
+    lx_log("installed v" + rel.version + " as " + ai);
+    s.stage.store(3, std::memory_order_release);
+}
+
+#endif  // !_WIN32
+
 }  // namespace
+
+std::string sha256_hex(std::string_view data) {
+    Sha256 h;
+    h.update(data.data(), data.size());
+    return h.hex();
+}
+
+bool is_release_download_url(std::string_view url) {
+    static constexpr std::string_view kPrefix = "https://github.com/Supermedo/gowc-pc/releases/download/";
+    if (url.size() <= kPrefix.size() || url.compare(0, kPrefix.size(), kPrefix) != 0) return false;
+    const std::string_view rest = url.substr(kPrefix.size());
+    if (rest.find("..") != std::string_view::npos) return false;
+    for (char c : rest) {
+        if (c == '?' || c == '#' || c == '@' || c == '\\' || static_cast<unsigned char>(c) <= 0x20) return false;
+    }
+    return true;
+}
+
+bool looks_like_appimage(std::string_view head) {
+    return head.size() >= 11 && head.compare(0, 4, "\x7f" "ELF") == 0 && head[8] == 'A' && head[9] == 'I' &&
+           head[10] == '\x02';
+}
+
+std::string parse_sha256_text(std::string_view text) {
+    const std::string_view t = trim_sv(text);
+    size_t e = 0;
+    while (e < t.size() && t[e] != ' ' && t[e] != '\t' && t[e] != '\r' && t[e] != '\n') ++e;
+    if (e != 64) return {};
+    std::string out = to_lower_ascii(t.substr(0, 64));
+    for (char c : out) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return {};
+    }
+    return out;
+}
 
 bool is_newer_version(std::string_view tag, std::string_view current) {
     std::vector<int> a = parse_version_numbers(tag);
@@ -738,6 +1226,14 @@ std::optional<ReleaseInfo> parse_github_release_json(std::string_view json_text,
                    istarts_with_ascii(name, "God_of_War_Collection_Launcher-") &&
                    ends_with_ci_ascii(name, "-win64.exe")) {
             info.launcher_exe = extract_asset(a);
+        } else if (!info.appimage &&
+                   istarts_with_ascii(name, "God_of_War_Collection-") &&
+                   ends_with_ci_ascii(name, "-x86_64.AppImage")) {
+            info.appimage = extract_asset(a);
+        } else if (!info.appimage_sha256 &&
+                   istarts_with_ascii(name, "God_of_War_Collection-") &&
+                   ends_with_ci_ascii(name, "-x86_64.AppImage.sha256")) {
+            info.appimage_sha256 = extract_asset(a);
         }
     }
 
@@ -841,6 +1337,23 @@ void clean_old(const fs::path& game_dir) {
     }
 #else
     (void)game_dir;
+    const std::string ai = lx_appimage_path();
+    if (ai.empty()) return;
+    const std::string prefix = lx_base_of(ai) + ".update-";
+    std::error_code ec;
+    for (fs::directory_iterator it(lx_dir_of(ai), ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.size() <= prefix.size() + 5 || name.compare(0, prefix.size(), prefix) != 0 ||
+            name.compare(name.size() - 5, 5, ".part") != 0) {
+            continue;
+        }
+        const std::string pid_text = name.substr(prefix.size(), name.size() - prefix.size() - 5);
+        char* endp = nullptr;
+        const long pid = std::strtol(pid_text.c_str(), &endp, 10);
+        if (pid <= 0 || !endp || *endp != '\0') continue;
+        if (pid != long(::getpid()) && (::kill(pid_t(pid), 0) == 0 || errno == EPERM)) continue;  // still downloading
+        ::unlink(it->path().c_str());
+    }
 #endif
 }
 
@@ -877,7 +1390,54 @@ void start_check(const fs::path& game_dir) {
         }).detach();
     });
 #else
-    (void)game_dir;
+    std::call_once(g_lx_started, [game_dir] {
+        std::thread([game_dir] {
+            LinuxUpdate& s = lx();
+            auto none = [&s](const std::string& why) {
+                lx_log(why);
+                s.state.store(2, std::memory_order_release);
+            };
+            clean_old(game_dir);
+            if (lx_updates_disabled(game_dir)) return none("off (GOWC_NO_UPDATE or appimage_updates=off in gowc.ini)");
+            const std::string ai = lx_appimage_path();
+            if (ai.empty()) return none("not running from an AppImage, so no self-update");
+            const std::string dir = lx_dir_of(ai);
+            if (::access(dir.c_str(), W_OK) != 0) return none("can't write to " + dir + ", so no self-update");
+            const std::vector<std::string> env = lx_host_env();
+            const std::optional<FetchTool> tool = lx_find_fetch_tool(env);
+            if (!tool) return none("no curl or wget found, so no update check");
+            std::string url = env_str("GOWC_UPDATE_URL");
+            const bool test = !url.empty();
+            if (!test) url = kLatestUrlLinux;
+            std::string body, err;
+            const uint64_t t0 = lx_now_ms();
+            const int rc = lx_run(lx_fetch_argv(*tool, url, "", true, test), env, &body, size_t(4) << 20, err,
+                                  [t0] { return lx_now_ms() - t0 < 90000u; });
+            if (rc != 0) return none("check failed: " + lx_tool_error(*tool, rc, err));
+            std::optional<ReleaseInfo> rel = parse_github_release_json(body, kAppVersion);
+            if (!rel) return none(std::string("up to date (this is ") + kAppVersion + ")");
+            if (!rel->appimage) return none("v" + rel->version + " has no AppImage yet");
+            if (!test) {
+                if (!is_release_download_url(rel->appimage->download_url)) {
+                    return none("v" + rel->version + ": unexpected download link, ignored");
+                }
+                if (rel->appimage_sha256 && !is_release_download_url(rel->appimage_sha256->download_url)) {
+                    rel->appimage_sha256.reset();
+                }
+            }
+            if (rel->appimage->sha256.size() != 64 && !rel->appimage_sha256) {
+                return none("v" + rel->version + ": the AppImage has no checksum");
+            }
+            lx_log("v" + rel->version + " is available (this is " + kAppVersion + ")");
+            {
+                std::lock_guard<std::mutex> lk(s.mtx);
+                s.rel = std::move(*rel);
+                s.appimage = ai;
+                s.test_url = test;
+            }
+            s.state.store(1, std::memory_order_release);
+        }).detach();
+    });
 #endif
 }
 
@@ -887,7 +1447,10 @@ std::string newer_version() {
     std::lock_guard<std::mutex> lk(g_release_mtx);
     return g_release.version;
 #else
-    return {};
+    LinuxUpdate& s = lx();
+    if (s.state.load(std::memory_order_acquire) != 1) return {};
+    std::lock_guard<std::mutex> lk(s.mtx);
+    return s.rel.version;
 #endif
 }
 
@@ -949,8 +1512,99 @@ bool install(const fs::path& game_dir, void* owner_hwnd, std::string* out_status
 #else
     (void)game_dir;
     (void)owner_hwnd;
-    (void)out_status;
+    if (out_status) *out_status = "use begin_install() on Linux";
     return false;
+#endif
+}
+
+bool begin_install(std::string* out_error) {
+#ifdef _WIN32
+    if (out_error) *out_error = "not used on Windows";
+    return false;
+#else
+    LinuxUpdate& s = lx();
+    if (s.state.load(std::memory_order_acquire) != 1) {
+        if (out_error) *out_error = "no update is available";
+        return false;
+    }
+    int st = s.stage.load(std::memory_order_acquire);
+    if (st == 1 || st == 2 || st == 3) return true;  // already downloading, or installed
+    if (!s.stage.compare_exchange_strong(st, 1)) return true;
+    {
+        std::lock_guard<std::mutex> lk(s.mtx);
+        s.error.clear();
+        s.total.store(s.rel.appimage ? s.rel.appimage->size : 0);
+    }
+    s.got.store(0);
+    std::thread(lx_install_job).detach();
+    return true;
+#endif
+}
+
+InstallProgress install_progress() {
+    InstallProgress p;
+#ifndef _WIN32
+    LinuxUpdate& s = lx();
+    p.stage = s.stage.load(std::memory_order_acquire);
+    p.got = s.got.load();
+    p.total = s.total.load();
+    if (p.stage == 4) {
+        std::lock_guard<std::mutex> lk(s.mtx);
+        p.error = s.error;
+    }
+#endif
+    return p;
+}
+
+bool restart_pending() {
+#ifdef _WIN32
+    return false;
+#else
+    return lx().stage.load(std::memory_order_acquire) == 3;
+#endif
+}
+
+void exec_restart(int argc, char** argv) {
+#ifdef _WIN32
+    (void)argc;
+    (void)argv;
+#else
+    if (!restart_pending()) return;
+    std::string ai;
+    {
+        std::lock_guard<std::mutex> lk(lx().mtx);
+        ai = lx().appimage;
+    }
+    if (ai.empty()) return;
+    const std::string owd = env_str("OWD");
+    if (!owd.empty() && ::chdir(owd.c_str()) != 0) {
+        // keep the current folder
+    }
+    std::vector<std::string> args{ai};
+    for (int i = 1; i < argc; ++i) args.emplace_back(argv[i]);
+    const std::vector<std::string> env = lx_host_env();
+    std::vector<char*> av, ev;
+    for (const std::string& a : args) av.push_back(const_cast<char*>(a.c_str()));
+    av.push_back(nullptr);
+    for (const std::string& e : env) ev.push_back(const_cast<char*>(e.c_str()));
+    ev.push_back(nullptr);
+    // Hand nothing of this run to the new one (this also lets the old AppImage's mount go away).
+    if (DIR* d = ::opendir("/proc/self/fd")) {
+        const int skip = ::dirfd(d);
+        while (struct dirent* de = ::readdir(d)) {
+            char* endp = nullptr;
+            const long fd = std::strtol(de->d_name, &endp, 10);
+            if (!endp || *endp != '\0' || fd < 3 || fd == skip) continue;
+            const int fl = ::fcntl(int(fd), F_GETFD);
+            if (fl >= 0) (void)::fcntl(int(fd), F_SETFD, fl | FD_CLOEXEC);
+        }
+        ::closedir(d);
+    }
+    lx_log("starting the new version");
+    std::fflush(stderr);
+    std::fflush(stdout);
+    ::execve(ai.c_str(), av.data(), ev.data());
+    lx_log(std::string("could not start the new AppImage: ") + std::strerror(errno));
 #endif
 }
 
