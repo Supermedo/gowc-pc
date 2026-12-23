@@ -806,7 +806,7 @@ std::once_flag g_lx_started;
 // Not gowc.ini's "updates=off": this launcher writes that line itself to keep the game picker's own updater
 // (gamesel.exe under Wine) quiet, so it says nothing about the AppImage.
 bool lx_updates_disabled(const fs::path& game_dir) {
-    if (!env_str("GOWC_NO_UPDATE").empty()) return true;
+    if (!env_str("GOWC_NO_UPDATE").empty() || under_recomplauncher()) return true;
     auto kv = read_gowc_ini(game_dir);
     auto it = kv.find("appimage_updates");
     return it != kv.end() && iequals_ascii(trim_sv(it->second), "off");

@@ -132,7 +132,7 @@ All user data stays outside the AppImage so updates never wipe your progress:
 
 When the AppImage updates, only the port's `.exe` and bundled `.dll` files are refreshed (never downgrading a newer local install). `userdata/`, `gowc.ini`, `settings.ini`, `gowc.log`, and any user-added DLLs (such as `nvngx_dlss.dll`) are preserved.
 
-Started by RecompLauncher (`RECOMPLAUNCHER=1`), everything goes into the folder it names in `RECOMPLAUNCHER_DATA` instead. The bundled native games run straight from the AppImage, nothing is copied, and Proton and Steam are left alone.
+Started by RecompLauncher (`RECOMPLAUNCHER=1`), everything goes into the folder it names in `RECOMPLAUNCHER_DATA` instead. The bundled native games run straight from the AppImage, nothing is copied, the built-in update is off, and Proton and Steam are left alone.
 
 ---
 
