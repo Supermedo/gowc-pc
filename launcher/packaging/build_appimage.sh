@@ -162,6 +162,9 @@ cp "${SCRIPT_DIR}/${APP_ID}.desktop" "${OUT_APPDIR}/usr/share/applications/${APP
 sed "s/<release version=\"[^\"]*\"/<release version=\"${VERSION}\"/" \
     "${SCRIPT_DIR}/${APP_ID}.metainfo.xml" > "${OUT_APPDIR}/usr/share/metainfo/${APP_ID}.metainfo.xml"
 
+# RecompLauncher reads this from the top of the AppImage
+cp "${REPO_ROOT}/recomplauncher.json" "${OUT_APPDIR}/recomplauncher.json"
+
 # Third-party license notices (Cinzel SIL OFL 1.1; umu-launcher GPL-3.0 added below when bundled)
 mkdir -p "${OUT_APPDIR}/usr/share/licenses/gowc-pc"
 if [[ -f "${PROJ_DIR}/assets/fonts/OFL.txt" ]]; then
