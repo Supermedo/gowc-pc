@@ -398,7 +398,8 @@ void set_music_volume(float v) {   // the PS3 set SCREAM groups 1 and 6 to (1 - 
 
 // ---- starting a game (the PS3: sys_game_process_exitspawn2("/dev_bdvd/PS3_GAME/USRDIR/GOW1.self", ...))
 
-bool start_game(int which) {
+// `exit_code`: waits for the game and gives its exit code (--launch)
+bool start_game(int which, DWORD* exit_code = nullptr) {
     wchar_t exe[MAX_PATH];
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
     std::wstring path(exe);
@@ -414,6 +415,11 @@ bool start_game(int which) {
     }
     std::fprintf(stderr, "gamesel: started %ls (pid %lu)\n", path.c_str(), pi.dwProcessId);
     CloseHandle(pi.hThread);
+    if (exit_code) {
+        AllowSetForegroundWindow(pi.dwProcessId);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, exit_code);
+    }
     CloseHandle(pi.hProcess);
     return true;
 }
@@ -475,7 +481,29 @@ void flip(Display& d) {
 
 }  // namespace
 
-int main(int, char**) {
+// (PC feature) "--launch gow1" / "--launch gow2" (or --launch=gow1): that game straight away, without the menu; this
+// process ends with it and passes on its exit code. -1: not asked for, -2: no such game
+static int launch_arg(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        const char* v = std::strncmp(argv[i], "--launch=", 9) == 0                ? argv[i] + 9
+                        : std::strcmp(argv[i], "--launch") == 0 && i + 1 < argc ? argv[i + 1]
+                                                                                 : nullptr;
+        if (v) return std::strcmp(v, "gow1") == 0 ? 0 : std::strcmp(v, "gow2") == 0 ? 1 : -2;
+    }
+    return -1;
+}
+
+int main(int argc, char** argv) {
+    gowc::game_copy::read_args(argc, argv);   // (PC feature) --game <path>
+    if (const int which = launch_arg(argc, argv); which != -1) {
+        DWORD code = 1;
+        if (which < 0) {
+            std::fprintf(stderr, "gamesel: --launch takes gow1 or gow2\n");
+            return 2;
+        }
+        start_game(which, &code);
+        return int(code);
+    }
     gowc::arena::init();
     gowc::harness::start(0);   // PC harness: TCP control server when GOWC_HARNESS is set
     gowc::log("[gamesel] version %s\n", gowc::updater::version());

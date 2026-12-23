@@ -208,7 +208,7 @@ Where output goes:
 |---|---|---|---|
 | `GOWC_CP_DUMP` | gow2 | directory path | Dumps every checkpoint's 40 KB (`0xa000`) save buffer to `<dir>/cp_<zone>_<id>_<k>.bin` (logs path to stderr). |
 | `GOWC_CP_LOAD` | gow2 | `.bin` file path | Replaces the save buffer on the first step-0 checkpoint load with the contents of this file (logs to stderr). |
-| `GOWC_DISC` | gow1, gow2, gamesel | folder or `.iso` path | Overrides the PS3 God of War Collection game copy location (takes priority over `gowc.ini`). |
+| `GOWC_DISC` | gow1, gow2, gamesel | folder or `.iso` path | Overrides the PS3 God of War Collection game copy location (takes priority over `gowc.ini`). `--game=<path>` on the command line sets it. |
 
 ## Logging
 

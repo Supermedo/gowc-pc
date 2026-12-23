@@ -4,6 +4,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #else
 #include <cstdlib>
@@ -24,8 +25,8 @@
 #include <vector>
 
 #include "gowc/arena.h"
-#include "sdk/iso_image.h"
 #include "platform/data_dir.h"
+#include "sdk/iso_image.h"
 
 namespace fs = std::filesystem;
 
@@ -706,6 +707,24 @@ void log_location(const Location& l) {
 }
 
 }  // namespace
+
+void read_args(int argc, char** argv) {
+#ifdef _WIN32
+    (void)argc, (void)argv;   // (main's own are in the system code page)
+    int n = 0;
+    LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n);
+    for (int i = 1; w && i < n; ++i) {
+        if (std::wcsncmp(w[i], L"--game=", 7) == 0 && w[i][7]) SetEnvironmentVariableW(L"GOWC_DISC", w[i] + 7);
+        else if (std::wcscmp(w[i], L"--game") == 0 && i + 1 < n) SetEnvironmentVariableW(L"GOWC_DISC", w[++i]);
+    }
+    LocalFree(w);
+#else
+    for (int i = 1; i < argc; ++i) {
+        if (std::strncmp(argv[i], "--game=", 7) == 0 && argv[i][7]) ::setenv("GOWC_DISC", argv[i] + 7, 1);
+        else if (std::strcmp(argv[i], "--game") == 0 && i + 1 < argc) ::setenv("GOWC_DISC", argv[++i], 1);
+    }
+#endif
+}
 
 const Location& location() {
     std::call_once(g_once, [] {
