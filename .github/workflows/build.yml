@@ -1,0 +1,91 @@
+name: Prepare windows release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up MSYS2 CLANG64
+        uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          location: C:\msys64
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-zlib
+            zip
+            unzip
+
+      - name: Set clang path
+        shell: msys2 {0}
+        run: echo "GOWC_HARNESS_TOOLCHAIN=$(cygpath -w /clang64/bin)" >> "$GITHUB_ENV"
+
+      - name: Build gow1, gow2, and gamesel
+        shell: pwsh
+        run: .\tools\harness\gowc-harness.cmd build gow1 gow2 gamesel
+
+      - name: Download latest Supermedo/gowc-pc release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download --repo Supermedo/gowc-pc --pattern "*.zip" --dir ./downloads
+
+          ZIP_FILE=$(find ./downloads -maxdepth 1 -name '*.zip' -print -quit)
+          ZIP_FILE=$(basename "$ZIP_FILE")
+          echo "Downloaded: $ZIP_FILE"
+          echo "ZIP_FILE=$ZIP_FILE" >> "$GITHUB_ENV"
+
+      - name: Update build files
+        shell: msys2 {0}
+        run: |
+          cd downloads
+
+          unzip -o "$ZIP_FILE" -d .
+
+          rm -f "$ZIP_FILE"
+          rm -f GOWC-PC/gow1.exe
+          rm -f GOWC-PC/gow1.exe
+          rm -f GOWC-PC/gow2.exe
+          rm -f GOWC-PC/gamesel.exe
+
+          cp ../build/harness/cmake/gow1.exe GOWC-PC/
+          cp ../build/harness/cmake/gow2.exe GOWC-PC/
+          cp ../build/harness/cmake/gamesel.exe GOWC-PC/
+
+          cd GOWC-PC
+          
+          {
+            echo "This is a modified release from biologyscience/gowc-pc_16x10"
+            echo "------------------------------------------------------------"
+            cat "README.txt"
+          } > "README.txt.tmp"
+
+          mv "README.txt.tmp" "README.txt"
+
+          cd ..
+          zip -r "$ZIP_FILE" GOWC-PC/
+
+      - name: Upload to artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: GOWC-PC-${{ github.run_number }}
+          path: downloads/${{ env.ZIP_FILE }}
