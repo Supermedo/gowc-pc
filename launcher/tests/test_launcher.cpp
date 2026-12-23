@@ -1059,6 +1059,70 @@ void test_updater_version_json_and_zip() {
     CHECK(err.find("CRC32") != std::string::npos);
 }
 
+void test_updater_linux_appimage_helpers() {
+    using namespace gowc::updater;
+    CHECK(sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK(sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK(sha256_hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
+          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+    CHECK(sha256_hex(std::string(1000000, 'a')) ==
+          "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+    CHECK(sha256_hex(std::string(55, 'x')).size() == 64);  // padding edge cases
+    CHECK(sha256_hex(std::string(56, 'x')) != sha256_hex(std::string(57, 'x')));
+
+    CHECK(is_release_download_url(
+        "https://github.com/Supermedo/gowc-pc/releases/download/v0.1.16/God_of_War_Collection-0.1.16-x86_64.AppImage"));
+    CHECK(!is_release_download_url("https://github.com/Supermedo/gowc-pc/releases/download/"));
+    CHECK(!is_release_download_url("http://github.com/Supermedo/gowc-pc/releases/download/v1/x.AppImage"));
+    CHECK(!is_release_download_url("https://github.com/someone/gowc-pc/releases/download/v1/x.AppImage"));
+    CHECK(!is_release_download_url("https://github.com/Supermedo/gowc-pc/releases/download.evil.example/x"));
+    CHECK(!is_release_download_url("https://github.com/Supermedo/gowc-pc/releases/download/../../x"));
+    CHECK(!is_release_download_url("https://github.com/Supermedo/gowc-pc/releases/download/v1/x?y=1"));
+    CHECK(!is_release_download_url("https://example.invalid/x.AppImage"));
+
+    std::string elf("\x7f" "ELF\x02\x01\x01\x00" "AI\x02\x00\x00\x00\x00\x00", 16);
+    CHECK(looks_like_appimage(elf));
+    std::string plain_elf = elf;
+    plain_elf[8] = 0;
+    CHECK(!looks_like_appimage(plain_elf));
+    CHECK(!looks_like_appimage("\x7f" "ELF"));
+    CHECK(!looks_like_appimage("PK\x03\x04 not an AppImage"));
+
+    const std::string h = "93cb86f30f8de95d9fdca3eb918c611cc0992afe9612ff12ebb5ec6e75f7522f";
+    CHECK(parse_sha256_text(h + "  God_of_War_Collection-0.1.16-x86_64.AppImage\n") == h);
+    CHECK(parse_sha256_text("93CB86F30F8DE95D9FDCA3EB918C611CC0992AFE9612FF12EBB5EC6E75F7522F") == h);
+    CHECK(parse_sha256_text("93cb86f30f8de95d9fdca3eb918c611cc0992afe9612ff12ebb5ec6e75f7522") == "");
+    CHECK(parse_sha256_text("zzcb86f30f8de95d9fdca3eb918c611cc0992afe9612ff12ebb5ec6e75f7522f") == "");
+    CHECK(parse_sha256_text("") == "");
+
+    std::string release_json = R"({
+      "tag_name": "v0.1.17",
+      "html_url": "https://github.com/Supermedo/gowc-pc/releases/tag/v0.1.17",
+      "assets": [
+        {"name": "God_of_War_Collection-0.1.17-x86_64.AppImage.zsync",
+         "browser_download_url": "https://github.com/Supermedo/gowc-pc/releases/download/v0.1.17/a.zsync", "size": 3},
+        {"name": "God_of_War_Collection-0.1.17-x86_64.AppImage.sha256",
+         "browser_download_url": "https://github.com/Supermedo/gowc-pc/releases/download/v0.1.17/a.sha256", "size": 111},
+        {"name": "God_of_War_Collection-0.1.17-x86_64.AppImage",
+         "browser_download_url": "https://github.com/Supermedo/gowc-pc/releases/download/v0.1.17/a.AppImage",
+         "size": 77793784, "digest": "sha256:93CB86F30F8DE95D9FDCA3EB918C611CC0992AFE9612FF12EBB5EC6E75F7522F"},
+        {"name": "GOWC-PC-v0.1.17.zip",
+         "browser_download_url": "https://github.com/Supermedo/gowc-pc/releases/download/v0.1.17/GOWC-PC-v0.1.17.zip",
+         "size": 75071738}
+      ]
+    })";
+    auto rel = parse_github_release_json(release_json, "0.1.16");
+    CHECK(rel.has_value());
+    CHECK(rel && rel->appimage.has_value());
+    CHECK(rel && rel->appimage && rel->appimage->size == 77793784);
+    CHECK(rel && rel->appimage && rel->appimage->sha256 == h);
+    CHECK(rel && rel->appimage && rel->appimage->name == "God_of_War_Collection-0.1.17-x86_64.AppImage");
+    CHECK(rel && rel->appimage_sha256.has_value());
+    CHECK(rel && rel->appimage_sha256 && rel->appimage_sha256->size == 111);
+    CHECK(rel && !rel->launcher_exe.has_value());
+    CHECK(!parse_github_release_json(release_json, "0.1.17").has_value());
+}
+
 void test_native_linux_binaries_and_sync() {
 #ifndef _WIN32
     TempDir td("native_sync");
@@ -1293,6 +1357,7 @@ int main() {
     RUN_TEST(test_proton_posix_spawn_launch);
     RUN_TEST(test_controls_bindings_roundtrip);
     RUN_TEST(test_updater_version_json_and_zip);
+    RUN_TEST(test_updater_linux_appimage_helpers);
     RUN_TEST(test_native_linux_binaries_and_sync);
     RUN_TEST(test_native_linux_runtime_launch_and_steam);
     RUN_TEST(test_native_migration_prompt_and_prefs);

@@ -52,7 +52,7 @@ An optional standalone Windows launcher (`God_of_War_Collection_Launcher-<versio
 
 ### Linux & Steam Deck
 
-A Linux AppImage launcher is available for Linux desktop and Steam Deck users (runs the Windows port via Proton, with recommended **Proton-GE** or **Proton-CachyOS** installed through **ProtonPlus**, one-click Steam shortcuts for GoW1/GoW2 or the launcher, and automatic `zsync` updates via **Gear Lever**). See [docs/LINUX.md](docs/LINUX.md) for setup and usage.
+A Linux AppImage launcher is available for Linux desktop and Steam Deck users (runs the Windows port via Proton, with recommended **Proton-GE** or **Proton-CachyOS** installed through **ProtonPlus**, one-click Steam shortcuts for GoW1/GoW2 or the launcher, and built-in updates: the launcher replaces its own AppImage with each new release; Gear Lever's `zsync` updates work too). See [docs/LINUX.md](docs/LINUX.md) for setup and usage.
 
 ### Updates
 
@@ -60,6 +60,12 @@ From v0.1.1 on, the launcher checks this page for a newer release when it starts
 "Update to ..." at the bottom: press Select (View on an Xbox pad, Backspace on the keyboard) and it downloads,
 checks and installs it, then starts again. Only the port's own files are replaced; your saves, settings and
 game copy stay. To turn the check off, add the line `updates=off` to `gowc.ini`.
+
+On Linux the AppImage launcher does the same for itself: the main menu shows "Update to v..." when a newer
+release is out, and selecting it downloads the new AppImage from this page, checks its SHA-256, puts it in place
+of the old file (same name and folder, so menu entries and Steam shortcuts keep working) and restarts. It needs
+`curl` or `wget`. To turn it off, add `appimage_updates=off` to `~/.local/share/gowc-pc/game/gowc.ini` or set
+`GOWC_NO_UPDATE=1`.
 
 ## Controls
 

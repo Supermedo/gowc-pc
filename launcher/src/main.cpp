@@ -3,6 +3,7 @@
 #include "proton.hpp"
 #include "steam.hpp"
 #include "ui.hpp"
+#include "updater.hpp"
 #include "version.hpp"
 
 #include <SDL.h>
@@ -422,5 +423,8 @@ int main(int argc, char* argv[]) {
     gopts.demo_ready = flag_demo_ready;
     gopts.initial_width = initial_w;
     gopts.initial_height = initial_h;
-    return gowc::run_gui(paths, gopts);
+    const int gui_rc = gowc::run_gui(paths, gopts);
+    // Linux: a self-update was installed while the window was open; start the new AppImage in this process.
+    gowc::updater::exec_restart(argc, argv);
+    return gui_rc;
 }
