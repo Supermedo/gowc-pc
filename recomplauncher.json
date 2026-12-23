@@ -50,7 +50,7 @@
     { "id": "mods", "label": "Open Mods Folder", "open": "mods" }
   ],
   "system": {
-    "windows": { "version": "10", "graphics": { "d3d12": "12" } },
+    "windows": { "version": "10", "graphics": { "d3d12": "11_0" } },
     "linux": { "glibc": "2.35", "graphics": { "vulkan": "1.3" } }
   }
 }
