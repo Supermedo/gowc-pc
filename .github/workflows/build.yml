@@ -1,16 +1,18 @@
 name: Prepare windows release
 
-on:
-  workflow_dispatch:
-
 permissions:
-  contents: read
+  contents: write
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
-    steps:
 
+    steps:
       - name: Check out source
         uses: actions/checkout@v4
 
@@ -89,3 +91,11 @@ jobs:
         with:
           name: GOWC-PC-${{ github.run_number }}
           path: downloads/${{ env.ZIP_FILE }}
+
+      - name: Upload to Release
+        if: ${{ github.event_name == 'release' }}
+        uses: softprops/action-gh-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          files: downloads/${{ env.ZIP_FILE }}
