@@ -39,6 +39,7 @@
 #include "gamesel/steam_shortcut.h"
 #include "gamesel/updater.h"
 #include "gowc/arena.h"
+#include "platform/data_dir.h"
 #include "platform/game_copy.h"
 #include "platform/harness/harness.h"
 #include "platform/input_bindings.h"
@@ -414,12 +415,12 @@ bool start_game(int which, DWORD* exit_code = nullptr) {
         return false;
     }
     std::fprintf(stderr, "gamesel: started %ls (pid %lu)\n", path.c_str(), pi.dwProcessId);
-    CloseHandle(pi.hThread);
     if (exit_code) {
         AllowSetForegroundWindow(pi.dwProcessId);
         WaitForSingleObject(pi.hProcess, INFINITE);
         GetExitCodeProcess(pi.hProcess, exit_code);
     }
+    CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     return true;
 }
@@ -537,7 +538,9 @@ int main(int argc, char** argv) {
     }
 
     // (PC feature) Add to Steam, a row of the PC Settings screen (gamesel/steam_shortcut.h); no Steam here: no row
-    if (gowc::gamesel::steam::init([](const char* p, std::vector<uint8_t>& out) { return read_file(p, out); }))
+    // (not under RecompLauncher, which makes the shortcuts itself: this one writes into Steam's own folder)
+    if (!gowc::data_dir::under_launcher() &&
+        gowc::gamesel::steam::init([](const char* p, std::vector<uint8_t>& out) { return read_file(p, out); }))
         gowc::platform::pc_menu::add_extra_row({"Add to Steam", gowc::gamesel::steam::value, gowc::gamesel::steam::press});
 
     cellPadInit(4);

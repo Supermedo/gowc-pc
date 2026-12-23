@@ -11,6 +11,7 @@
 #include <thread>
 
 #include "gowc/arena.h"
+#include "platform/data_dir.h"
 #include "platform/pc_menu.h"
 #include "platform/window.h"
 
@@ -75,7 +76,8 @@ void press_desktop() { leave(false); }
 
 void install() {
 #ifdef _WIN32
-    if (!launcher_path().empty())
+    // (RecompLauncher starts the game straight from its own page: that is where the player goes back to)
+    if (!data_dir::under_launcher() && !launcher_path().empty())
         pc_menu::add_extra_row({"Exit to launcher", value, press_launcher, "Exit to launcher? Press again",
                                 "Unsaved progress lost", true});
 #endif

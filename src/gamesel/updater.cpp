@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "gowc/arena.h"
+#include "platform/data_dir.h"
 
 #ifndef GOWC_VERSION
 #define GOWC_VERSION "0.0.0"
@@ -533,6 +534,7 @@ std::once_flag g_started;
 
 bool turned_off() {
     if (!env(L"GOWC_NO_UPDATE").empty()) return true;
+    if (data_dir::under_launcher()) return true;   // RecompLauncher installs every release itself
     FILE* f = _wfopen((exe_path().parent_path() / L"gowc.ini").c_str(), L"rb");
     if (f) {
         char line[512];

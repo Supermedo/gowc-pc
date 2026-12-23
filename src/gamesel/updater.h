@@ -7,8 +7,8 @@
 // A file in use (this launcher) can't be overwritten but can be renamed, so every replaced file is renamed to
 // <name>.old first; the next start removes the .old files. Only the files in the zip are written: gowc.ini,
 // settings.ini, the saves and anything the player added (DLSS files, say) are left alone.
-// Off with GOWC_NO_UPDATE=1 or a line "updates=off" in gowc.ini. Development builds don't look unless
-// GOWC_UPDATE_URL=<url> points at a release description to read instead of GitHub's (a test aid).
+// Off with GOWC_NO_UPDATE=1, a line "updates=off" in gowc.ini, or when RecompLauncher started it. Development builds
+// don't look unless GOWC_UPDATE_URL=<url> points at a release description to read instead of GitHub's (a test aid).
 #pragma once
 #include <string>
 
