@@ -4,6 +4,7 @@
 // and some DLLs there, so the free space is fragmented). Blocks are committed on demand.
 #include "gowc/arena.h"
 #include "platform/crash_report.h"
+#include "platform/data_dir.h"
 #include "platform/exit_trace.h"
 #include "platform/harness/harness.h"
 #include "platform/window.h"
@@ -30,7 +31,14 @@ namespace gowc {
 static FILE* g_log;
 
 void log(const char* fmt, ...) {
-    if (!g_log) g_log = std::fopen("gowc.log", "w");
+    if (!g_log) {
+        const std::filesystem::path& data = data_dir::launcher_data();   // (empty: the working directory, as always)
+#ifdef _WIN32
+        g_log = _wfopen((data / L"gowc.log").c_str(), L"w");
+#else
+        g_log = std::fopen((data / "gowc.log").c_str(), "w");
+#endif
+    }
     va_list ap;
     va_start(ap, fmt);
     // PC harness: also feed log lines to the in-memory rings for log_tail and the crash report

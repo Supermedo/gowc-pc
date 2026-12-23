@@ -25,6 +25,7 @@
 
 #include "gowc/arena.h"
 #include "sdk/iso_image.h"
+#include "platform/data_dir.h"
 
 namespace fs = std::filesystem;
 
@@ -412,7 +413,7 @@ bool is_disc_line(const std::string& l, std::string* value) {
 
 std::optional<fs::path> ini_disc() {
     std::string text;
-    fs::path ini_base = exe_dir();
+    fs::path ini_base = data_dir::path();
     if (!read_whole(ini_base / L"gowc.ini", text)) {
 #ifndef _WIN32
         std::error_code ec;
@@ -484,7 +485,7 @@ std::optional<Location> resolve(std::wstring* problem) {
 // the choice kept: GOWC_DISC for the processes this one starts; gowc.ini's disc= line (the other lines kept)
 void save(const Location& loc) {
     SetEnvironmentVariableW(L"GOWC_DISC", loc.root.c_str());
-    const fs::path ini = exe_dir() / L"gowc.ini", tmp = exe_dir() / L"gowc.ini.new";
+    const fs::path ini = data_dir::path() / L"gowc.ini", tmp = data_dir::path() / L"gowc.ini.new";
     std::string text, out;
     read_whole(ini, text);
     const std::string line = "disc=" + utf8(loc.root.wstring());

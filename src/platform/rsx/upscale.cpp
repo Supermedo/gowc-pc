@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "gowc/arena.h"
+#include "platform/data_dir.h"
 #include "platform/rsx/ngx_shim_api.h"
 #include "platform/rsx/upscale.h"
 #include "platform/settings.h"
@@ -432,7 +433,7 @@ void load_ngx() {
         gowc::log("[ups] DLSS: gowc_ngx.dll is not the expected version\n");
         return;
     }
-    std::wstring data = S.exe_dir + L"\\cache\\ngx";
+    std::wstring data = (data_dir::path() / L"cache" / L"ngx").wstring();
     std::error_code ec;
     std::filesystem::create_directories(data, ec);
     if (!S.ngx.init(S.dev, S.exe_dir.c_str(), data.c_str(), ngx_log_cb)) return;   // (the reason is logged by the shim)

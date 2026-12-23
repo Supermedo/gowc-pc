@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "gowc/arena.h"
+#include "platform/data_dir.h"
 #include "platform/harness/harness.h"
 #include "platform/rsx/gcm_state.h"
 #include "platform/rsx/rsx.h"
@@ -570,11 +571,7 @@ private:
         make_blit();
         make_depth_as_color();
         make_reinterpret();
-        {
-            wchar_t exe[MAX_PATH];
-            GetModuleFileNameW(nullptr, exe, MAX_PATH);
-            cache_dir = fs::path(exe).parent_path() / "cache" / "shaders";
-        }
+        cache_dir = data_dir::path() / "cache" / "shaders";
         std::error_code ec; fs::create_directories(cache_dir, ec);
         start_compile_workers();
         if (const char* s = std::getenv("GOWC_SHOT")) { char* e; shot_at = strtoull(s, &e, 10); if (*e == 0x3a) shot_n = strtoull(e + 1, nullptr, 10); }

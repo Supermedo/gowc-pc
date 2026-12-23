@@ -14,6 +14,7 @@
 #include <zlib.h>
 
 #include "gowc/arena.h"
+#include "platform/data_dir.h"
 #include "platform/settings.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -334,8 +335,8 @@ void scan(Pack& p) {
     try { scan_files(p); } catch (...) { gowc::log("[textures] the textures folder could not be read\n"); }
 }
 void scan_files(Pack& p) {
-    p.root = exe_path().parent_path() / "textures" / game_folder();
-    p.dump_dir = exe_path().parent_path() / "textures" / "dump" / game_folder();
+    p.root = data_dir::path() / "textures" / game_folder();
+    p.dump_dir = data_dir::path() / "textures" / "dump" / game_folder();
     std::error_code ec;
     if (!fs::is_directory(p.root, ec)) return;
     for (fs::recursive_directory_iterator it(p.root, fs::directory_options::skip_permission_denied, ec), end; it != end;

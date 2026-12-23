@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "sdk/fios/fios_internal.h"
+#include "platform/data_dir.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -416,16 +417,7 @@ struct Found {
 // manifest); a member the folder does not hold is read from the archive as always.
 
 std::filesystem::path mods_root() {
-    static const std::filesystem::path root = [] {
-#ifdef _WIN32
-        wchar_t buf[MAX_PATH * 2];
-        const DWORD n = GetModuleFileNameW(nullptr, buf, DWORD(std::size(buf)));
-        std::filesystem::path exe = n ? std::filesystem::path(std::wstring(buf, n)) : std::filesystem::current_path() / "x";
-        return exe.parent_path() / "mods";
-#else
-        return gowc::linux_compat::exe_dir() / "mods";
-#endif
-    }();
+    static const std::filesystem::path root = data_dir::path() / "mods";
     return root;
 }
 

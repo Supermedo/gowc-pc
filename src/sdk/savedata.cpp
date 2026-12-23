@@ -7,6 +7,7 @@
 // answers "last". The PS3's system files are not made: the directory's PARAM.SFO is replaced by PARAM.BIN,
 // the raw CellSaveDataSystemFileParam the save set; secure files are kept unencrypted.
 #include "sdk/savedata.h"
+#include "platform/data_dir.h"
 #include "platform/game_exit.h"
 
 #ifdef _WIN32
@@ -33,15 +34,7 @@ namespace {
 
 constexpr const char* kParamFile = "PARAM.BIN";
 
-fs::path savedata_root() {
-#ifdef _WIN32
-    wchar_t buf[MAX_PATH];
-    GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    return fs::path(buf).parent_path() / "userdata" / "dev_hdd0" / "home" / "00000001" / "savedata";
-#else
-    return gowc::linux_compat::exe_dir() / "userdata" / "dev_hdd0" / "home" / "00000001" / "savedata";
-#endif
-}
+fs::path savedata_root() { return data_dir::path() / "userdata" / "dev_hdd0" / "home" / "00000001" / "savedata"; }
 
 s64 file_time(const fs::path& p) {
     std::error_code ec;
