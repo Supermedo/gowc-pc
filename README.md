@@ -44,6 +44,9 @@ More about this in [docs/GAME_COPY.md](docs/GAME_COPY.md).
 
 Saves go in `userdata` next to the exes.
 
+Optional Discord Rich Presence can show the running game and its icon. See [docs/DISCORD_RPC.md](docs/DISCORD_RPC.md)
+for setup.
+
 ### Optional Windows Launcher
 
 An optional standalone Windows launcher (`God_of_War_Collection_Launcher-<version>-win64.exe`, single file with no DLLs) is also published on the Releases page. Drop it into your `GOWC-PC` folder next to `gow1.exe` and `gow2.exe` for a controller-friendly setup, direct `settings.ini` editing, and one-click Steam shortcuts with custom grid artwork.
