@@ -510,7 +510,11 @@ bool to_screen(FlashPlayer* p, const Mat4* m, f32 x, f32 y, f32& sx, f32& sy) {
     render::mat4_mul(&t, &p->m0, m);
     if (!u32(p->packet)) return false;
     render::gs_draw_projection(ptr<u8>(u32(p->packet)), 1, &P);
-    P.m[0] = f32(P.m[0]) * platform::wide::factor();   // (wide screens) the icons are placed in the 16:9 overlay
+    const f32 wide = platform::wide::factor();
+    if (wide < 1.0f)
+        P.m[5] = f32(P.m[5]) / wide;
+    else
+        P.m[0] = f32(P.m[0]) * wide;   // PC overlay stays fitted to 16:9
     const f32 X = x * f32(t.m[0]) + y * f32(t.m[4]) + f32(t.m[12]);
     const f32 Y = x * f32(t.m[1]) + y * f32(t.m[5]) + f32(t.m[13]);
     const f32 Z = x * f32(t.m[2]) + y * f32(t.m[6]) + f32(t.m[14]);
@@ -845,7 +849,11 @@ int g2_prompt_n = 0;
 bool to_screen2(u32 p, const Mat4* mm, f32 x, f32 y, f32& sx, f32& sy) {
     Mat4 P;
     render::gs_draw_projection(ptr<u8>(u32(*ptr<be<u32>>(p + 0xc68))), 1, &P);
-    P.m[0] = f32(P.m[0]) * platform::wide::factor();   // (wide screens) the icons are placed in the 16:9 overlay
+    const f32 wide = platform::wide::factor();
+    if (wide < 1.0f)
+        P.m[5] = f32(P.m[5]) / wide;
+    else
+        P.m[0] = f32(P.m[0]) * wide;   // PC overlay stays fitted to 16:9
     const Mat4& dm = *mm;
     const f32 X = x * f32(dm.m[0]) + y * f32(dm.m[4]) + f32(dm.m[12]);
     const f32 Y = x * f32(dm.m[1]) + y * f32(dm.m[5]) + f32(dm.m[13]);

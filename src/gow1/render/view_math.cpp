@@ -8,6 +8,7 @@
 
 #include "gow1/core/trig.h"
 #include "gow1/render/gfx.h"
+#include "platform/rsx/gcm_state.h"
 
 namespace gowc::render {
 
@@ -141,7 +142,10 @@ f32 cube_root(f32 x) {
 }
 
 // @gow1 001f000c @gow2 0014964c
-f32 gfx_aspect(const Gfx* g) { return g->layout.aspect; }
+f32 gfx_aspect(const Gfx* g) {
+    const f32 window_aspect = f32(rsx::g.window_aspect.load());
+    return window_aspect > 0.0f ? window_aspect : f32(g->layout.aspect);
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // the view

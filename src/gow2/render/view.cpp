@@ -57,7 +57,7 @@ void view_set_viewport(f32 x0, f32 y0, f32 x1, f32 y1, f32 fov_scale, f32 aspect
 }
 
 // @gow2 002993f8  GOW1 0x1a2774: tan_x scaled by fov_scale (<= 0: the default; NaN is kept), tan_y from the
-// view's aspect when it is above 0
+// view's aspect when it is above 0; PC uses the fixed 16:9 display aspect below
 void view_set_projection(View* v) {
     Camera* cam = first_camera(v);
     if (cam) {
@@ -71,12 +71,15 @@ void view_set_projection(View* v) {
         v->tan_x = kDefaultTan;
     }
     const f32 ratio = (f32(v->vp_y1) - f32(v->vp_y0)) / (f32(v->vp_x1) - f32(v->vp_x0));
-    const f32 a = v->aspect;
-    if (a > 0.0f)
-        v->tan_y = (ratio * (f32(v->tan_x) * f32(v->aspect_scale))) / a;
-    else
-        v->tan_y = (ratio * (f32(v->tan_x) * f32(v->aspect_scale))) / gfx_aspect_now();
-    v->tan_x = f32(v->tan_x) * platform::wide::factor();   // PC feature (wide screens, platform/pc_wide.h): Hor+
+    const f32 a = gfx_aspect_now();   // PC feature: keep the display aspect fixed at 16:9
+    v->tan_y = (ratio * (f32(v->tan_x) * f32(v->aspect_scale))) / a;
+    const f32 wide = platform::wide::factor();
+    if (cam) {
+        if (wide < 1.0f)
+            v->tan_y = f32(v->tan_y) / wide;   // PC feature: preserve horizontal framing on taller windows
+        else
+            v->tan_x = f32(v->tan_x) * wide;   // PC feature: expand horizontal framing on wider windows
+    }
 
     f32 n = v->near_plane, f = v->far_plane;
     const f32 tx = v->tan_x, ty = v->tan_y;

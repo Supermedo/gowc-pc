@@ -85,7 +85,7 @@ s32 cellVideoOutConfigure(u32 videoOut, CellVideoOutConfiguration* config, const
     for (const Mode& m : kModes) known |= m.id == config->resolutionId;
     if (!known) return s32(CELL_VIDEO_OUT_ERROR_ILLEGAL_CONFIGURATION);
     g_config = *config;
-    gowc::rsx::g.display_aspect = config->aspect == 1 ? 4.0f / 3.0f : 16.0f / 9.0f;   // 0 (auto) = the state's 16:9
+    gowc::rsx::g.display_aspect = 16.0f / 9.0f;   // PC feature: keep the complete game output at 16:9
     gowc::log("[videoout] configured: resolution %u, format %u, aspect %u, pitch %u\n", config->resolutionId, config->format,
               config->aspect, u32(config->pitch));
     return 0;

@@ -1210,6 +1210,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         }
         win_w = ext.width;
         win_h = ext.height;
+        g.window_aspect = g.display_aspect.load();
         uint32_t img_cnt = std::max<uint32_t>(FRAMES, caps.minImageCount);
         if (caps.maxImageCount && img_cnt > caps.maxImageCount) img_cnt = caps.maxImageCount;
 
@@ -2777,10 +2778,9 @@ void VulkanBackend::flip(uint32_t id) {
     const bool want_shot = can_present && ((shot_at && fn >= shot_at && fn < shot_at + shot_n) || (shot_every && fn % shot_every == 0));
 
     if (can_present) {
-        // Letterboxed present blit clipped to exact letterbox rect (issue #53: clean ultrawide bars)
-        // (PC feature, wide screens: platform/pc_wide.h) the picture holds a wider view, stretched sideways; the
-        // overlay stays in the 16:9 rectangle
+        // Fit the game image to its selected aspect and keep the fixed-aspect PC overlay in the display-aspect region.
         const float wa = float(win_w) / float(std::max(1u, win_h));
+        g.window_aspect = g.display_aspect.load();
         auto letterbox = [&](float sa, float& w, float& h) -> VkRect2D {
             w = 2.0f; h = 2.0f;
             if (wa > sa) w = 2.0f * sa / wa; else h = 2.0f * wa / sa;
@@ -2791,8 +2791,10 @@ void VulkanBackend::flip(uint32_t id) {
             return VkRect2D{{sx0, sy0}, {uint32_t(sx1 - sx0), uint32_t(sy1 - sy0)}};
         };
         float w, h, ow, oh;
-        const VkRect2D present_sc = letterbox(g.display_aspect.load() * platform::wide::factor(), w, h);
-        const VkRect2D overlay_sc = letterbox(g.display_aspect.load(), ow, oh);
+        const float factor = platform::wide::factor();
+        const float sa = g.display_aspect.load() * factor;
+        VkRect2D present_sc = letterbox(sa, w, h);
+        VkRect2D overlay_sc = letterbox(g.display_aspect.load(), ow, oh);
         float rect[4] = {-w * 0.5f, h * 0.5f, w, h};
         const bool fxaa = platform::settings::get(platform::settings::kAntiAliasing) != 0;
         run_util_pass(dst_wrap, srv ? (fxaa ? fxaa_pso : blit_pso) : 0, rect, srv, 0, linear_sampler, win_w, win_h, true, &present_sc, false, edge);

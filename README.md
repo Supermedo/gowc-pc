@@ -1,167 +1,56 @@
-# God of War Collection PC
+### This is a fork of [Supermedo/gowc-pc](https://github.com/Supermedo/gowc-pc) which aims to support any arbitary screen size while still maintaing good useability.
 
-A native Windows port of **God of War** and **God of War II**, the versions from the PS3 God of War Collection.
+This fork would only deal with the stuff mentioned below:
 
-There's no emulator here. Both games were decompiled from the PS3 executables, one function at a time, into
-plain C++, and they run on a new Direct3D 12 renderer. The collection's game-select menu came along too, so
-you start in the same launcher the PS3 version had.
+| What? | [Supermedo/gowc-pc](https://github.com/Supermedo/gowc-pc) | This fork |
+| --- | --- | --- |
+| Aspect modes | PC Settings already had **16:9 (game)** and **Fill the screen**. Fill was designed for wider-than-16:9 displays; narrower windows effectively received no expansion. | The same modes now work against the current client aspect. Fill preserves horizontal framing and reveals more vertically on 16:10/taller windows, or reveals more horizontally on wider windows. |
+| Window size | PC Settings had a separate **Window size** row, and changing render resolution could also resize the window. | The separate window-size control and its menu logic are removed. Display mode and render resolution remain available; Fill uses the actual client dimensions. |
+| Output and presentation | The game could use the PS3-configured 4:3 aspect and the actual PC client aspect in its output/projection path. D3D12 presented the game across the client area. | The game output is kept at 16:9. The 16:9 mode fits that image with black bars as needed; Fill fits a gameplay image adapted to the client aspect. The PC overlay remains separately fitted to 16:9. |
+| Fixed content | Movies and PC button prompts had horizontal-only compensation for wide windows. | Movie geometry and prompt mapping compensate on the appropriate axis, avoiding the prior aspect mismatch on narrower/taller displays. |
+| Cutscenes | Unskippable, atleast for the regular builds | Supports holding Cross to skip. |
 
-You need your own copy of the game. Nothing from the disc is in this repo or in the release.
+The 16:9 option remains the uniform 16:9 presentation. The key framing change is that Fill no longer treats a narrower-than-16:9 client as if it were 16:9: it expands the vertical view instead of cropping the sides or zooming into the scene.
 
-![Launcher](docs/screenshots/launcher.jpg)
+## Technical Details
 
-| | |
-|---|---|
-| ![God of War, the ship](docs/screenshots/gow1_ship.jpg) | ![God of War, the cliffs](docs/screenshots/gow1_rain.jpg) |
-| ![God of War II, Rhodes](docs/screenshots/gow2_rhodes.jpg) | ![God of War II, the Colossus](docs/screenshots/gow2_colossus.jpg) |
+### Settings and window sizing
 
-## What you need
+- The starting `platform::wide::factor()` returned `1` for client aspects at or below 16:9 and only returned a larger value for wider clients, capped at `4`. It now calculates `client aspect / display aspect` in either direction when Fill is selected. Invalid/small client dimensions fall back to `1`, and the result is clamped to `0.25`–`4.0`.
+- In the starting PC Settings menu, **Window size** was a separate row with a fixed list of dimensions; selecting a render resolution could also resize the window. The row, size list, selection state, and associated update/reset calls have been removed. The aspect row is placed beside **Display mode**, while render resolution remains independent.
+- The existing `kWideScreen` setting continues to select the aspect mode; its documented meaning now covers both narrower and wider client aspects.
+- Relevant files: [pc_wide.cpp](src/platform/pc_wide.cpp), [pc_wide.h](src/platform/pc_wide.h), [pc_menu.cpp](src/platform/pc_menu.cpp), [pc_menu.h](src/platform/pc_menu.h), and [settings.h](src/platform/settings.h).
 
-- Windows 10 or 11, 64-bit
-- A GPU with Direct3D 12
-- A controller or a keyboard: Xbox / XInput pads, a DualShock 4 or DualSense (read directly, no Steam or DS4Windows needed), and DirectInput pads such as 8BitDo pads in D-input mode or a Switch Pro controller. A DirectInput pad with the wrong button layout can be fixed by putting a `gamecontrollerdb.txt` (the community SDL controller list) next to the exe
-- **Your own God of War Collection, the US PS3 disc (BCUS98229)**, dumped from your console. Either:
-  - the folder with `PS3_GAME` in it (the same kind of dump RPCS3 uses), or
-  - a decrypted `.iso` of the disc.
+### Fixed 16:9 output and renderer presentation
 
-A dump made to a FAT32 drive splits the two big game archives into `.66600`, `.66601`... pieces. That's fine,
-leave them as they are.
+- The starting `cellVideoOutConfigure` path selected 4:3 when requested by the game and otherwise 16:9. It now fixes the PC game's display aspect at 16:9. GOW1's default scene aspect is also explicitly 16:9.
+- The display-buffer aspect used for projection is no longer set to the physical client aspect. Both renderer backends calculate a presentation rectangle from the selected game aspect and the current client size:
+  - **16:9 (game):** fit the 16:9 image to the client and leave the remaining area black.
+  - **Fill the screen:** use the client aspect for the gameplay image so the image fills the client.
+- The PC overlay is still fitted separately to the centered 16:9 area. The D3D12 path also sizes its overlay rendering to that area, rather than treating the entire client as the overlay target.
+- The D3D12 blit constants now use the expected eight-float layout: the presentation rectangle plus edge-UV values for the shader. The scissor is calculated from the selected presentation rectangle. This avoids sampling outside the rendered image and prevents presentation-edge smearing/border artifacts. Vulkan uses the same selected-aspect presentation and separate overlay fit.
+- Relevant files: [videoout.cpp](src/sdk/videoout.cpp), [draw_list.cpp](src/gow1/render/draw_list.cpp), [gcm_state.h](src/platform/rsx/gcm_state.h), [d3d12.cpp](src/platform/rsx/d3d12.cpp), and [vulkan.cpp](src/platform/rsx/vulkan.cpp).
 
-Encrypted dumps won't work. Other regions can be picked but I've only tested the US disc.
+### Gameplay camera framing
 
-## Playing
+- The starting GOW1/GOW2 camera handling widened the horizontal field of view for wide clients, but did not provide the corresponding vertical expansion for 16:10 and taller clients. Some draw projections also used the per-view or 4:3 aspect rather than the fixed PC output aspect.
+- GOW1 and GOW2 now use the fixed 16:9 display aspect as their base and adjust camera-backed gameplay projections by direction:
+  - Factor below `1`: expand vertical field of view while preserving horizontal framing.
+  - Factor above `1`: expand horizontal field of view.
+- The axis-aware adjustment is also applied to GS draw projections and the GOW2 shadow-volume projection. Camera-less views do not receive the gameplay-camera adjustment. At factor `1`, the existing 16:9 framing is retained.
+- Relevant files: [GOW1 view](src/gow1/render/view.cpp), [GOW2 view](src/gow2/render/view.cpp), and [GOW2 shadow-volume projection](src/gow2/render/shadow_volume.cpp).
 
-1. Download the zip from [Releases](../../releases) and unzip it anywhere.
-2. Run `gamesel.exe`.
-3. The first time, it asks where your copy is. Point it at the folder that has `PS3_GAME` in it, or at your
-   `.iso`. It remembers this in `gowc.ini`.
-4. Pick God of War or God of War II.
+### Movies and PC button prompts
 
-<img src="docs/screenshots/first_start.png" width="460" alt="First start">
+- The starting movie and PC prompt compensation scaled horizontally for wide Fill mode only. They now apply inverse compensation on the vertical axis when the client is narrower/taller than 16:9, and on the horizontal axis when it is wider.
+- Matrix values stored in the repository's big-endian float type are read as `f32` and assigned explicitly when applying projection factors.
+- Relevant files: [movie.cpp](src/engine/platform/movie.cpp) and [pc_button_icons.cpp](src/engine/engine/pc_button_icons.cpp).
 
-To use a different copy later, press Square (X on an Xbox pad, J on the keyboard) in the launcher.
-More about this in [docs/GAME_COPY.md](docs/GAME_COPY.md).
+### GOW2 movie skipping
 
-Saves go in `userdata` next to the exes.
+- GOW2 now checks the Cross button's held duration during movie playback and ends the movie when the shared hold-to-skip helper succeeds. The timed prompt and stale-input protection match the GOW1 behavior.
+- Relevant file: [movie2.cpp](src/gow2/platform/movie2.cpp).
 
-Optional Discord Rich Presence can show the running game and its icon. See [docs/DISCORD_RPC.md](docs/DISCORD_RPC.md)
-for setup.
+---
 
-### Optional Windows Launcher
-
-An optional standalone Windows launcher (`God_of_War_Collection_Launcher-<version>-win64.exe`, single file with no DLLs) is also published on the Releases page. Drop it into your `GOWC-PC` folder next to `gow1.exe` and `gow2.exe` for a controller-friendly setup, direct `settings.ini` editing, and one-click Steam shortcuts with custom grid artwork.
-
-### Linux & Steam Deck
-
-A Linux AppImage launcher is available for Linux desktop and Steam Deck users (runs the Windows port via Proton, with recommended **Proton-GE** or **Proton-CachyOS** installed through **ProtonPlus**, one-click Steam shortcuts for GoW1/GoW2 or the launcher, and built-in updates: the launcher replaces its own AppImage with each new release; Gear Lever's `zsync` updates work too). See [docs/LINUX.md](docs/LINUX.md) for setup and usage.
-
-### Updates
-
-From v0.1.1 on, the launcher checks this page for a newer release when it starts. When there is one it shows
-"Update to ..." at the bottom: press Select (View on an Xbox pad, Backspace on the keyboard) and it downloads,
-checks and installs it, then starts again. Only the port's own files are replaced; your saves, settings and
-game copy stay. To turn the check off, add the line `updates=off` to `gowc.ini`.
-
-On Linux the AppImage launcher does the same for itself: the main menu shows "Update to v..." when a newer
-release is out, and selecting it downloads the new AppImage from this page, checks its SHA-256, puts it in place
-of the old file (same name and folder, so menu entries and Steam shortcuts keep working) and restarts. It needs
-`curl` or `wget`. To turn it off, add `appimage_updates=off` to `~/.local/share/gowc-pc/game/gowc.ini` or set
-`GOWC_NO_UPDATE=1`.
-
-## Controls
-
-Controllers just work. Keyboard defaults:
-
-| PS3 | Key |
-|---|---|
-| Left stick | W A S D |
-| Cross | Space or K |
-| Square | J |
-| Triangle | I |
-| Circle | L |
-| L1 / R1 | Q / E |
-| L2 / R2 | 1 / 3 |
-| D-pad | Arrow keys |
-| Start / Select | Enter / Backspace |
-
-Press **F1** in game (or Triangle in the launcher) to remap anything; mouse buttons and the wheel can be bound too. The button icons follow whatever you used
-last, Xbox, PlayStation or keyboard, or you can pin one in the same screen. **Alt+Enter** or **F11** switches
-fullscreen. **F3** shows or hides a frame rate counter.
-
-## Settings
-
-Most things are in each game's own Options menu (V-Sync, anti-aliasing, unlocked frame rate, resolution) and in
-the F1 screen (upscaler, sharpness). They're saved to `settings.ini` next to the exes if you'd rather edit by hand. For a render resolution
-between the menu's 720p / 1440p / 4K, put `RenderHeight=1080` (or any height) in `settings.ini`; `RenderHeight=0` goes
-back to the menu's choice.
-
-**Wide screens.** On the F1 screen set **Aspect ratio** to *Fill the screen*: a 21:9 or 32:9 screen shows a wider
-view instead of black bars, while the HUD, menus and movies stay 16:9 in the middle. The picture is drawn at the
-render resolution's width, so for a sharp image pick one at least as wide as your screen (for 3440x1440, 2160p or
-`RenderHeight=1935`).
-
-**Mods and texture packs.** Both games read a `mods` folder next to the exes: a file there takes the place of the
-same file in the game's archive, for example `mods/gow2/wad/r_shell.wad_ps3`. Fan translations and other edited
-game files go there. Texture packs go in `textures/gow1/` or `textures/gow2/` (subfolders are fine) as DDS or PNG
-files whose names end with the texture's 16-digit code. To get the textures and their codes, put `TextureDump=1`
-in `settings.ini`: every texture the game shows is written to `textures/dump/gow1/` or `textures/dump/gow2/`.
-
-The release has NVIDIA DLSS (GeForce RTX cards) and AMD FSR (any card). Pick one on the F1 screen, under
-Upscaler. Building it yourself? See [third_party/README.md](third_party/README.md).
-
-This game uses NVIDIA DLSS. NVIDIA, NVIDIA RTX and DLSS are trademarks of NVIDIA Corporation.
-
-## How far it goes
-
-Both games boot, play and save. I've played GOW1 from the start up to Pandora's Temple, and GOW2 through Rhodes,
-the Colossus, the Pegasus flights and into the Island of Creation. Neither has been played start to finish on
-this port yet, so expect bugs, especially later on.
-
-Things I know about:
-
-- GOW1: some shadows are wrong, far-away scenery can look off, and the red orbs don't look quite like the PS3.
-- A couple of GOW1 close-up menus in Pandora's Temple show Kratos with a low-detail model.
-
-If something breaks, open an issue and attach `gowc.log` from the game folder. A save from right before the
-problem helps a lot.
-
-## Building
-
-You need [MSYS2](https://www.msys2.org/). In the **CLANG64** shell:
-
-```sh
-pacman -S mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-cmake mingw-w64-clang-x86_64-ninja mingw-w64-clang-x86_64-zlib
-cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
-cmake --build build --target gow1 gow2 gamesel
-```
-
-The three exes end up in `build/`. A plain `cmake --build build` builds `gow1` only.
-
-FSR and DLSS are optional. Put the DLLs where [third_party/README.md](third_party/README.md) says and CMake copies
-them next to the exes. Without them the game runs fine, the upscaler option just isn't there.
-
-`src/gow1/gen` and `src/gow2/gen` are generated by the scripts in `tools/` from the decrypted executables. They're
-checked in so you can build without those.
-
-## Agent harness (development)
-
-An opt-in control channel (`GOWC_HARNESS`) lets scripts and coding agents build the games, launch them off-screen, pause and step them tick by tick, press pad buttons, take pictures, and read or change game state and memory. The host side is in `tools/harness/` (Python 3.9+, standard library only): a JSON command line tool (`tools/harness/gowc-harness`) and an MCP server (`tools/harness/gowc-harness-mcp`, set up in `.mcp.json`). It builds and runs under `build/harness/` and never touches your installed copy, saves or Wine prefix. Run `tools/harness/gowc-harness doctor` (or `tools\harness\gowc-harness.cmd doctor` on Windows) first to verify your setup before building or launching. See [docs/AGENT_HARNESS.md](docs/AGENT_HARNESS.md).
-
-## How it's put together
-
-- `src/engine`: code both games share (most of the engine is the same between GOW1 and GOW2)
-- `src/gow1`, `src/gow2`: the per-game code
-- `src/sdk`: PC versions of the PS3 libraries the games linked in (file system, pads, audio, SPU jobs, GCM)
-- `src/platform`: the Windows side, D3D12 renderer, window, input, settings, the PC menus
-- `src/gamesel`: the launcher
-- `tools`: the Python scripts I used while decompiling (they need the decrypted ELFs, which aren't here)
-
-Every decompiled function has a tag with its PS3 address, like `// @gow1 0016670c @gow2 001a2b10`, so you can
-find the original. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DECOMP_GUIDE.md](docs/DECOMP_GUIDE.md)
-have the details.
-
-## Legal
-
-This is a fan project. It isn't made by or connected to Sony, Santa Monica Studio or Bluepoint Games. God of War
-is a trademark of Sony Interactive Entertainment. No game files, art, audio or video are included. You have to
-own the game to play it.
+> #### Vibed ? Yes.

@@ -10,6 +10,7 @@
 #include "engine/mem/heap.h"
 #include "gow1/engine/object.h"
 #include "gow1/mem/frame_arena.h"
+#include "gow1/render/gfx.h"
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
 #include "gow2/engine/flash_player2.h"
@@ -653,7 +654,7 @@ void player_frame_input2(FlashPlayer2* p) {
     const u32 l = w32(head);
     const u32 cam = l != head ? w32(l + 8) : 0;
     if (w32(v + 0x3a0) != 0 || (cam && (w32(cam + 0x100) & 3) != 0)) render::view_update(ptr<render::View>(v));
-    const f32 r = (f32(u32(hr(mv + 0x34))) / f32(h)) / 1.33333337f;
+    const f32 r = (f32(u32(hr(mv + 0x34))) / f32(h)) / render::gfx_aspect(render::g_gfx.get());
     const f32 tan_x = fr(v + 0x380);
     auto row = [&](u32 i, f32 a, f32 bb, f32 c, f32 d) {
         p->m0.m[i * 4 + 0] = a;

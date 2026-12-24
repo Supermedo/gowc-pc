@@ -57,7 +57,7 @@ enum Key {
     kCheatMagic,      // 1: magic kept full
     kCheatRage,       // 1: the rage meter kept full (once the game has given the rage)
     kOrbMultiplier,   // red orbs picked up count 0: x1, 1: x2, 2: x5, 3: x10
-    kWideScreen,      // (requests #31, #48, #116) 1: a window wider than 16:9 filled with a wider view (platform/pc_wide.h)
+    kWideScreen,      // 1: Fill the screen by expanding gameplay to the client aspect; 0: fit the game at 16:9
     kTextureDump,     // (request #19, file only) 1: each texture written to textures/dump/<game>/ (platform/rsx/tex_pack.h)
     kCostume,         // (request #87) a new game's costume: 0 the game's choice, 1.. the game's costumes (pc_assist.h)
     kKeyCount

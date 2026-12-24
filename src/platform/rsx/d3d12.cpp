@@ -503,6 +503,7 @@ private:
         if (SUCCEEDED(factory.As(&f5))) f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof allow);
         tearing = allow;
         window_size(win_w, win_h);
+        g.window_aspect = g.display_aspect.load();
         DXGI_SWAP_CHAIN_DESC1 sd{};
         sd.Width = win_w; sd.Height = win_h; sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1;
         sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = FRAMES; sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
@@ -2477,23 +2478,24 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     void present_surface(ID3D12Resource* bb, uint32_t bbi, uint32_t srv, uint32_t sw, uint32_t sh_) {
         uint32_t ww, wh;
         window_size(ww, wh);
+        const float wa = ww && wh ? float(ww) / float(wh) : 16.0f / 9.0f;
+        g.window_aspect = g.display_aspect.load();
+        const float factor = platform::wide::factor();
+        const float sa = g.display_aspect.load() * factor;
+        float w = 2.0f, h = 2.0f;
+        if (wa > sa) w = 2.0f * sa / wa;
+        else h = 2.0f * wa / sa;
         (void)bb;
         D3D12_CPU_DESCRIPTOR_HANDLE rt = rtv_heap.at(bb_rtv[bbi]);
         float black[4] = {0, 0, 0, 1};
         cl->OMSetRenderTargets(1, &rt, FALSE, nullptr);
         cl->ClearRenderTargetView(rt, black, 0, nullptr);
         if (srv != ~0u) {
-            // letterbox to the video output's aspect ratio: the PS3 scaled display buffers to the output mode
-            // (GOW1 renders 960x1080 for 1080p), so the buffer's own size does not give the shape
-            // (PC feature, wide screens: platform/pc_wide.h, the picture holds a wider view, stretched sideways)
             (void)sw; (void)sh_;
-            float sa = g.display_aspect.load() * platform::wide::factor(), wa = float(ww) / float(wh);
-            float w = 2, h = 2;
-            if (wa > sa) w = 2 * sa / wa; else h = 2 * wa / sa;
-            float rect[8] = {-w / 2, h / 2, w, h, present_ex, present_ey, 0, 0};   // uv 0..1 spans the letterboxed rectangle
-            // (PC: a display buffer whose picture is smaller than the target, the top-left part: uv 0..ux)
-            const bool part = present_ux != 1.0f || present_uy != 1.0f;
-            if (part) { rect[2] = w / present_ux; rect[3] = h / present_uy; }
+            float rect[8] = {-w * 0.5f, h * 0.5f, w, h, present_ex, present_ey, 0.0f, 0.0f};
+            // (PC: a display buffer whose picture is smaller than the target, use its top-left part)
+            if (present_ux != 1.0f) rect[2] *= 1.0f / present_ux;
+            if (present_uy != 1.0f) rect[3] *= 1.0f / present_uy;
             uint32_t t = srv_table_alloc(1);
             dev->CopyDescriptorsSimple(1, srv_gpu_cpu(t), srv_cpu.at(srv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             rec_valid = false; cl->SetGraphicsRootSignature(blit_root.Get());
@@ -2502,9 +2504,8 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             cl->SetGraphicsRoot32BitConstants(0, 8, rect, 0);
             cl->SetGraphicsRootDescriptorTable(1, srv_gpu_gpu(t));
             D3D12_VIEWPORT vp{0, 0, float(ww), float(wh), 0, 1};
-            // PC (issue #53): the scissor is always the letterboxed rectangle. The blit is one triangle twice the
-            // rectangle's size (uv 0..2, clamped); in a window wider (or narrower) than the picture its overflow
-            // showed right of (or below) it: the last column smeared out and a black wedge (ultrawide screens)
+            // PC (issue #53): clip the blit triangle to the exact presentation rectangle. Its overflow used to
+            // smear the last pixel column or row and leave a black wedge in ultrawide/ultratall windows.
             const D3D12_RECT sc{LONG((1 - w / 2) / 2 * ww), LONG((1 - h / 2) / 2 * wh), LONG((1 + w / 2) / 2 * ww), LONG((1 + h / 2) / 2 * wh)};
             cl->RSSetViewports(1, &vp);
             cl->RSSetScissorRects(1, &sc);
@@ -2899,10 +2900,13 @@ float4 ps(V v) : SV_Target {
         uint32_t ww, wh;
         window_size(ww, wh);
         if (!ww || !wh) return;
-        float sa = g.display_aspect.load(), wa = float(ww) / float(wh);
-        float w = 2, h = 2;
-        if (wa > sa) w = 2 * sa / wa; else h = 2 * wa / sa;
-        const uint32_t pw = std::max(1u, uint32_t(w * 0.5f * float(ww) + 0.5f)), ph = std::max(1u, uint32_t(h * 0.5f * float(wh) + 0.5f));
+        const float wa = float(ww) / float(wh);
+        const float sa = g.display_aspect.load();
+        float w = 2.0f, h = 2.0f;
+        if (wa > sa) w = 2.0f * sa / wa;
+        else h = 2.0f * wa / sa;
+        const uint32_t pw = std::max(1u, uint32_t(w * 0.5f * float(ww) + 0.5f));
+        const uint32_t ph = std::max(1u, uint32_t(h * 0.5f * float(wh) + 0.5f));
         draw_icons(ww, wh, pw, ph);
         // (issue #36) the CPU picture is at most 3840x2160 worth of pixels and stretched over a larger image: a whole
         // 7680x4320 picture (126 MB) did not fit the frame's upload space (FATAL at start on 8K screens)
@@ -3115,6 +3119,7 @@ void D3D12Backend::flip(uint32_t id) {
         HR(swap->ResizeBuffers(FRAMES, ww, wh, DXGI_FORMAT_B8G8R8A8_UNORM, tearing ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0));
         for (int i = 0; i < FRAMES; i++) { HR(swap->GetBuffer(i, IID_PPV_ARGS(&backbuf[i]))); dev->CreateRenderTargetView(backbuf[i].Get(), nullptr, rtv_heap.at(bb_rtv[i])); }
         win_w = ww; win_h = wh;
+        g.window_aspect = g.display_aspect.load();
         HR(alloc[frame]->Reset());
         upload_pos = 0; srv_pos = 0; srv_gen++;
         list_open = false;

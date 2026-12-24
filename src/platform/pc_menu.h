@@ -1,6 +1,6 @@
 // SuperMedo God of War Collection PC - PC feature (no PS3 counterpart): the PC's own screens, drawn on the PC overlay
 // (pc_overlay.h) in the games' stone-and-gold look, in two modes:
-//   - PC Settings: display mode, window size, resolution, the upscaler (DLSS / FSR) and sharpness, anti-aliasing,
+//   - PC Settings: display mode, aspect ratio, resolution, the upscaler (DLSS / FSR) and sharpness, anti-aliasing,
 //     texture filtering, VSync, frame rate and its limit, the field of view and camera distance, vibration,
 //     background audio. Opened with F1 (bindable: ControlsKey in settings.ini), Select + Start together on a
 //     controller, the Options lists' "PC Settings" row and the launcher's SETTINGS item.
@@ -48,7 +48,7 @@ struct ExtraRow {
 void add_extra_row(const ExtraRow& row);
 
 // (issue #85) the render resolution as the Resolution row's step (0 720p, 1 1080p, 2 1440p, 3 4K; the nearest), and
-// set the way that row sets it (the window goes to the size too). The games' Options lists use these.
+// set the way that row sets it. The games' Options lists use these.
 int resolution_step();
 void set_resolution_step(int step);
 
