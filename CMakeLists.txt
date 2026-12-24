@@ -80,7 +80,7 @@ if(EXISTS ${CMAKE_SOURCE_DIR}/src/gow2/shared_files.txt)
 endif()
 
 add_library(gowc_platform STATIC ${PLATFORM_SRC} ${SDK_SRC})
-target_include_directories(gowc_platform PUBLIC include src)
+target_include_directories(gowc_platform PUBLIC include src PRIVATE third_party)
 if(WIN32)
   # xinput1_4: the XInput every Windows 8/10/11 has (plain "xinput" is 1_3, which needs the old DirectX runtime);
   # hid + setupapi: PlayStation controllers read directly (src/platform/ps_pad.cpp); ws2_32: the agent harness's
