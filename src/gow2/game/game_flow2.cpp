@@ -157,6 +157,7 @@ namespace gowc::engine {
 void c26_obj_stop2(u8* o);   // 0x2a4280 (c26_server2.cpp)
 // PC feature (src/engine/engine/pc_button_icons.cpp): a level movie's button sprite by its name
 void pc_button_named_sprite2(u32 def, const char* name);
+void pc_hud_register_prompt_def2(u32 def, const char* name);   // src/gow2/engine/flash_display2.cpp
 }  // namespace gowc::engine
 namespace gowc::snd {
 void sound_groups_fade2(s32 in, u32 mask);   // 0x2a7b90 (sound_banks.cpp)
@@ -294,6 +295,7 @@ void game_movie_sprites_register2(u32, u32 inst) {
             if (engine::frame_has(engine::current_frame(), buf)) engine::frame_set(engine::current_frame(), buf, def);
             else engine::frame_register(engine::current_frame(), buf, def);
             engine::pc_button_named_sprite2(def, ptr<const char>(name));   // PC feature: button icons
+            engine::pc_hud_register_prompt_def2(def, ptr<const char>(name));   // PC feature: HUD anchoring
         }
     }
 }

@@ -11,12 +11,18 @@
 #include "gow1/engine/camera.h"
 #include "gow1/engine/flash_movie.h"
 #include "gow1/engine/flash_player.h"
+#include "gow1/engine/model_obj.h"
 #include "gow1/engine/view_packet.h"
 #include "gow1/mem/heap.h"
+#include "gow1/render/draw_context.h"
+#include "gow1/render/gfx.h"
+#include "gow1/render/mesh.h"
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
+#include "platform/settings.h"
 
 extern "C" {
+extern gowc::u8 g_0053b060[];             // flow state (+0x20: 11 playing, 12 pause, 13 power_up, 14 death, 15/17 save)
 extern gowc::u8 g_006d0754[];             // the pads (0x7c each from +0x20: +0xa buttons, +0x50.. the sticks)
 extern gowc::u8 g_0069e7e8[0x40];         // +0x30 the variable tables' pool, +0x34 / +0x38 two movies
 extern gowc::be<gowc::f32> g_0052b744;    // the video frame time (1/60)
@@ -355,7 +361,144 @@ void button_update(const FlashButtonDef* def, FlashButton* b, FlashPlayer* p, u3
     timeline_update(def->states.get(), b, b->slots.get(), p, u16(depth), m, cx, held ? 2 : 0);
 }
 
+// PC feature: GOW1 4:3 Flash HUD aspect correction & 16:9 corner anchoring (settings.ini HudAspect)
+bool is_flp_hud(const FlashPlayer* p) {
+    return addr_of(p->movie.get()) == u32(*reinterpret_cast<const be<u32>*>(g_0069e7e8 + 0x38));
+}
+
+bool is_flp_shell(const FlashPlayer* p) {
+    return addr_of(p->movie.get()) == u32(*reinterpret_cast<const be<u32>*>(g_0069e7e8 + 0x34));
+}
+
+f32 shell_root_anchor1(const FlashPlayer* p, f32 orig_nx) {
+    if (platform::settings::get(platform::settings::kHudAspect) != 2) return 0.0f;
+    if (!is_flp_shell(p)) return 0.0f;
+    const s32 flow = s32(*reinterpret_cast<const be<s32>*>(g_0053b060 + 0x20));
+    if (flow != 3) return 0.0f;
+    return orig_nx < -0.12f ? -1.0f : 0.0f;
+}
+
+f32 hud_aspect_scale() {
+    if (platform::settings::get(platform::settings::kHudAspect) == 0) return 1.0f;
+    const f32 disp = render::gfx_aspect(render::g_gfx.get());
+    constexpr f32 k43 = 4.0f / 3.0f;
+    if (disp <= k43 + 1e-4f) return 1.0f;
+    return k43 / disp;
+}
+
+bool is_split_menu1(const FlashPlayer* p, const char* name) {
+    if (platform::settings::get(platform::settings::kHudAspect) != 2) return false;
+    if (!name || !is_flp_hud(p)) return false;
+    return std::strcmp(name, "PowerUpMenu") == 0 || std::strcmp(name, "StatusMenu") == 0;
+}
+
+f32 split_menu_child_anchor1(const char* parent_name, const char* child_name, u32 kind, u32 idx, f32 orig_nx) {
+    if (!parent_name) return 0.0f;
+    if (kind == 1 && idx == 9) return 0.0f;   // full-screen black backdrop
+    if (std::strcmp(parent_name, "PowerUpMenu") == 0) {
+        if (child_name && (std::strcmp(child_name, "FirstTimeScreen") == 0 || std::strcmp(child_name, "LevelUpScreen") == 0))
+            return 0.0f;
+        if (kind == 1 && (idx == 141 || idx == 128)) return -1.0f;
+        if (child_name && (std::strcmp(child_name, "MainMeter") == 0 || std::strcmp(child_name, "ChainMain") == 0 ||
+                           std::strcmp(child_name, "Medallions") == 0 || std::strcmp(child_name, "Scroll") == 0 ||
+                           std::strcmp(child_name, "PowerOrbMult") == 0 || std::strcmp(child_name, "OrbCount") == 0 ||
+                           std::strcmp(child_name, "PowerUpEmpty") == 0))
+            return -1.0f;
+        if (orig_nx < -0.05f) return -1.0f;
+        if (orig_nx > 0.05f) return 1.0f;
+        return 0.0f;
+    }
+    if (std::strcmp(parent_name, "StatusMenu") == 0) {
+        if (kind == 1 && (idx == 124 || idx == 128)) return 1.0f;   // right-side stone column
+        if (child_name && (std::strcmp(child_name, "MainMeter") == 0 || std::strcmp(child_name, "ChainMain") == 0 ||
+                           std::strcmp(child_name, "Medallions") == 0 || std::strcmp(child_name, "Scroll") == 0))
+            return 1.0f;
+        if (orig_nx < -0.05f) return -1.0f;
+        if (orig_nx > 0.05f) return 1.0f;
+        return 0.0f;
+    }
+    return 0.0f;
+}
+
+f32 hud_sprite_anchor(const FlashPlayer* p, const char* name) {
+    if (platform::settings::get(platform::settings::kHudAspect) != 2) return 0.0f;
+    if (!name || !is_flp_hud(p)) return 0.0f;
+    // Loading indicator is always right-anchored even when flow != 11 (loading screen).
+    if (std::strcmp(name, "Loading") == 0) return 1.0f;
+    // Only anchor gameplay HUD corners during active gameplay (flow 11) so they never peek past 4:3 menu backdrops.
+    const s32 flow = s32(*reinterpret_cast<const be<s32>*>(g_0053b060 + 0x20));
+    if (flow != 11) return 0.0f;
+    if (std::strcmp(name, "MainMeter") == 0 || std::strcmp(name, "HourGlassMeter") == 0) return -1.0f;
+    if (std::strcmp(name, "CoolMeter") == 0 || std::strcmp(name, "HitCounter") == 0 ||
+        std::strcmp(name, "HitCounterFX") == 0 || std::strcmp(name, "Commend") == 0 ||
+        std::strcmp(name, "ComboMilestone") == 0 || std::strcmp(name, "ComboEXP") == 0)
+        return 1.0f;
+    return 0.0f;
+}
+
+f32 hud_extra_anchor1(FlashPlayer* p, const FlashSpriteDef* def) {
+    if (platform::settings::get(platform::settings::kHudAspect) != 2) return 0.0f;
+    const s32 flow = s32(*reinterpret_cast<const be<s32>*>(g_0053b060 + 0x20));
+    if (flow != 11) return 0.0f;
+    // Bottom-left R2 context interact prompts (R2ButtonStatic / R2ButtonPress) anchor left.
+    static u32 s_movie = 0;
+    static const void* s_r2_static = nullptr;
+    static const void* s_r2_press = nullptr;
+    const u32 mv = addr_of(p->movie.get());
+    if (mv != s_movie) {
+        s_movie = mv;
+        s_r2_static = flash_sprite_find(p, "R2ButtonStatic");
+        s_r2_press = flash_sprite_find(p, "R2ButtonPress");
+    }
+    if (def && (def == s_r2_static || def == s_r2_press)) return -1.0f;
+    return 0.0f;
+}
+
+bool g_hud_cur_scaled = false;
+f32 g_hud_cur_anchor = 0.0f;
+
+void apply_hud_aspect_x(Mat4& m, const FlashPlayer* p, f32 s, f32 anchor) {
+    const f32 half_v = 0.5f * f32(u32(p->movie->c)) * 0.1f;
+    const f32 shift = anchor * (1.0f - s) * half_v;
+    m.m[0] = f32(m.m[0]) * s;
+    m.m[4] = f32(m.m[4]) * s;
+    m.m[8] = f32(m.m[8]) * s;
+    m.m[12] = f32(m.m[12]) * s + shift;
+}
+
 }  // namespace
+
+// PC feature: cull Flash shapes that lay completely outside the original 4:3 stage (called from flash_text.cpp)
+bool hud_shape_offscreen(const u8* shape, FlashPlayer* p, const Mat4* m) {
+    if (!g_hud_cur_scaled) return false;
+    const f32 hs = hud_aspect_scale();
+    if (hs >= 1.0f) return false;
+    const u16 idx = *reinterpret_cast<const be<u16>*>(shape);
+    if (is_flp_hud(p) && idx == 87) return false;   // full-screen dark veil
+    auto* model = reinterpret_cast<ModelObj*>(p->model.get());
+    if (!model || !model->draw_state) return false;
+    const u32 h = mesh_handle(model, 0, s32(idx), 0, 0);
+    render::RenderNode* rn = render::draw_context_node(render::g_draw_context.get(), h);
+    if (!rn || !u32(rn->_10)) return false;
+    const render::Mesh* mesh = ptr<render::MeshNode>(u32(rn->_10))->mesh.get();
+    if (!mesh) return false;
+    const f32 x0 = f32(mesh->bounds.min[0]), x1 = f32(mesh->bounds.max[0]);
+    const f32 y0 = f32(mesh->bounds.min[1]), y1 = f32(mesh->bounds.max[1]);
+    if (!(x1 > x0 && y1 > y0 && std::fabs(x0) < 1e6f && std::fabs(x1) < 1e6f)) return false;
+    const f32 m0 = f32(m->m[0]) * 16.0f, m4 = f32(m->m[4]) * 16.0f, m12 = f32(m->m[12]);
+    const f32 vx0 = x0 * m0 + y0 * m4 + m12;
+    const f32 vx1 = x1 * m0 + y0 * m4 + m12;
+    const f32 vx2 = x0 * m0 + y1 * m4 + m12;
+    const f32 vx3 = x1 * m0 + y1 * m4 + m12;
+    const f32 vmin = std::fmin(std::fmin(vx0, vx1), std::fmin(vx2, vx3));
+    const f32 vmax = std::fmax(std::fmax(vx0, vx1), std::fmax(vx2, vx3));
+    const f32 half_v = 0.5f * f32(u32(p->movie->c)) * 0.1f;
+    const f32 shift = g_hud_cur_anchor * (1.0f - hs) * half_v;
+    const f32 orig_min = (vmin - shift) / hs;
+    const f32 orig_max = (vmax - shift) / hs;
+    return std::isfinite(orig_min) && std::isfinite(orig_max) &&
+           (orig_max <= -half_v * 1.001f || orig_min >= half_v * 1.001f);
+}
 
 // a sprite instance as the timelines make it (inlined at 0x182188 and 0x17a5a8)
 FlashSprite* flash_sprite_new(FlashObj* parent, const char* name, const FlashSpriteDef* def, FlashPlayer* p) {
@@ -486,9 +629,47 @@ void flash_sprite_update(const FlashSpriteDef* def, FlashSprite* s, u32 depth, c
         const f32 a = alpha * f32(s32(s16(u16(cx[3]))));
         c[3] = u16(s32(a));
     }
-    if (pc_button_sprite(p, def, &world, c)) return;   // PC feature (not PS3 code): the PC's button icon
+    const bool prev_scaled = g_hud_cur_scaled;
+    const f32 prev_anchor = g_hud_cur_anchor;
+    if (!g_hud_cur_scaled && p->root.get() != nullptr) {
+        if (s->parent.get() == p->root.get()) {
+            const char* sn = s->name.get();
+            if (!is_split_menu1(p, sn)) {
+                if (const f32 hs = hud_aspect_scale(); hs < 1.0f) {
+                    f32 a = hud_sprite_anchor(p, sn);
+                    if (a == 0.0f && is_flp_shell(p)) {
+                        const f32 half_v = 0.5f * f32(u32(p->movie->c)) * 0.1f;
+                        const f32 orig_nx = half_v > 0.0f ? f32(world.m[12]) / half_v : 0.0f;
+                        a = shell_root_anchor1(p, orig_nx);
+                    }
+                    apply_hud_aspect_x(world, p, hs, a);
+                    g_hud_cur_scaled = true;
+                    g_hud_cur_anchor = a;
+                }
+            }
+        } else if (s->parent.get() && s->parent.get()->parent.get() == p->root.get()) {
+            auto* ps = static_cast<FlashSprite*>(s->parent.get());
+            if (is_split_menu1(p, ps->name.get())) {
+                if (const f32 hs = hud_aspect_scale(); hs < 1.0f) {
+                    const f32 half_v = 0.5f * f32(u32(p->movie->c)) * 0.1f;
+                    const f32 orig_nx = half_v > 0.0f ? f32(world.m[12]) / half_v : 0.0f;
+                    const f32 a = split_menu_child_anchor1(ps->name.get(), s->name.get(), 7, 0, orig_nx);
+                    apply_hud_aspect_x(world, p, hs, a);
+                    g_hud_cur_scaled = true;
+                    g_hud_cur_anchor = a;
+                }
+            }
+        }
+    }
+    if (pc_button_sprite(p, def, &world, c)) {
+        g_hud_cur_scaled = prev_scaled;
+        g_hud_cur_anchor = prev_anchor;
+        return;
+    }   // PC feature (not PS3 code): the PC's button icon
     timeline_update(def, s, s->slots.get(), p, depth, &world, c, u16(u32(s->frame)));
     pc_button_sprite_done(p, def);   // PC feature: a HUD button prompt's sprite ends
+    g_hud_cur_scaled = prev_scaled;
+    g_hud_cur_anchor = prev_anchor;
 }
 
 namespace {
@@ -563,6 +744,44 @@ void timeline_update(const FlashSpriteDef* def, FlashObj* parent, FlashSlot* slo
         const u8* ch = table(0x10) + chr * 4;
         const u32 kind = *reinterpret_cast<const be<u16>*>(ch);
         const u32 idx = *reinterpret_cast<const be<u16>*>(ch + 2);
+        const bool on_root = (parent == p->root.get() && p->root.get() != nullptr);
+        const bool on_split = (!g_hud_cur_scaled && parent && parent->parent.get() == p->root.get() &&
+                               p->root.get() != nullptr &&
+                               is_split_menu1(p, static_cast<FlashSprite*>(parent)->name.get()));
+        const f32 hs = hud_aspect_scale();
+        const bool is_hud = is_flp_hud(p);
+        const bool is_hud_veil = is_hud && (idx == 87 || idx == 9);
+        const bool is_pause_corners = is_hud && idx == 11 && platform::settings::get(platform::settings::kHudAspect) == 2;
+        const bool prev_scaled = g_hud_cur_scaled;
+        const f32 prev_anchor = g_hud_cur_anchor;
+        if (hs < 1.0f && kind != 7) {
+            if (on_root && !(kind == 1 && is_hud_veil)) {
+                f32 a = 0.0f;
+                if (is_flp_shell(p) && kind != 6) {
+                    const f32 half_v = 0.5f * f32(u32(p->movie->c)) * 0.1f;
+                    const f32 orig_nx = half_v > 0.0f ? f32(pm.m[12]) / half_v : 0.0f;
+                    a = shell_root_anchor1(p, orig_nx);
+                }
+                apply_hud_aspect_x(pm, p, hs, a);
+                g_hud_cur_scaled = true;
+                g_hud_cur_anchor = a;
+            } else if (on_split && !(kind == 1 && is_hud_veil)) {
+                const f32 half_v = 0.5f * f32(u32(p->movie->c)) * 0.1f;
+                const f32 orig_nx = half_v > 0.0f ? f32(pm.m[12]) / half_v : 0.0f;
+                const f32 a = split_menu_child_anchor1(static_cast<FlashSprite*>(parent)->name.get(), nullptr, kind, idx, orig_nx);
+                apply_hud_aspect_x(pm, p, hs, a);
+                g_hud_cur_scaled = true;
+                g_hud_cur_anchor = a;
+            } else if (!on_root && !on_split && kind == 1 && (is_hud_veil || is_pause_corners)) {
+                // Keep full-screen dark veil/backdrop and PauseMenu 4-corner frame spanning 100% of 16:9 width
+                const f32 inv = 1.0f / hs;
+                pm.m[0] = f32(pm.m[0]) * inv;
+                pm.m[4] = f32(pm.m[4]) * inv;
+                pm.m[8] = f32(pm.m[8]) * inv;
+                pm.m[12] = f32(pm.m[12]) * inv;
+                g_hud_cur_scaled = false;
+            }
+        }
         switch (kind) {
             case 1:
                 if (addr_of(mv) == u32(*reinterpret_cast<be<u32>*>(g_0069e7e8 + 0x38)) && idx == 0xc2) break;
@@ -628,6 +847,8 @@ void timeline_update(const FlashSpriteDef* def, FlashObj* parent, FlashSlot* slo
             default:
                 break;
         }
+        g_hud_cur_scaled = prev_scaled;
+        g_hud_cur_anchor = prev_anchor;
     }
 }
 
@@ -672,8 +893,23 @@ void flash_inst_advance(FlashInst* f) {
     sources_frame(p);
     player_frame_input(p);
     flash_sprite_update(reinterpret_cast<const FlashSpriteDef*>(p->movie->p7.get()), p->root.get(), 0, &p->m1, p->cx);
+    const f32 extra_hs = hud_aspect_scale();
     for (auto& o : f->objs) {
-        if (FlashSprite* s = o.get()) flash_sprite_update(s->def.get(), s, 0, &p->m1, p->cx);
+        if (FlashSprite* s = o.get()) {
+            Mat4 em = p->m1;
+            const bool prev_scaled = g_hud_cur_scaled;
+            const f32 prev_anchor = g_hud_cur_anchor;
+            if (extra_hs < 1.0f) {
+                f32 a = hud_sprite_anchor(p, s->name.get());
+                if (a == 0.0f) a = hud_extra_anchor1(p, s->def.get());
+                apply_hud_aspect_x(em, p, extra_hs, a);
+                g_hud_cur_scaled = true;
+                g_hud_cur_anchor = a;
+            }
+            flash_sprite_update(s->def.get(), s, 0, &em, p->cx);
+            g_hud_cur_scaled = prev_scaled;
+            g_hud_cur_anchor = prev_anchor;
+        }
     }
     player_clear_edges(p);
     player_run_actions(p);
