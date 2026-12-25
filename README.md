@@ -92,6 +92,10 @@ the F1 screen (upscaler, sharpness). They're saved to `settings.ini` next to the
 between the menu's 720p / 1440p / 4K, put `RenderHeight=1080` (or any height) in `settings.ini`; `RenderHeight=0` goes
 back to the menu's choice.
 
+**Faster 4K.** The games' own anti-aliasing draws the 3D scene twice as wide (7680x2160 at 2160p). On Windows, set
+**Anti-aliasing** to *Off (faster)* or *FXAA only (faster)* on the F1 screen (`GameAA=0` in `settings.ini`) to draw it
+at the plain resolution, with see-through effects shaded at a lower rate on GPUs that can.
+
 **Wide screens.** On the F1 screen set **Aspect ratio** to *Fill the screen*: a 21:9 or 32:9 screen shows a wider
 view instead of black bars, while the HUD, menus and movies stay 16:9 in the middle. The picture is drawn at the
 render resolution's width, so for a sharp image pick one at least as wide as your screen (for 3440x1440, 2160p or

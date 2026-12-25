@@ -61,6 +61,7 @@ constexpr Def kDefs[kKeyCount] = {
     {"WideScreen", 0, 0, 1},          // (requests #31, #48, #116)
     {"TextureDump", 0, 0, 1},         // (request #19)
     {"Costume", 0, 0, 7},             // (request #87; GOW1 has 5)
+    {"GameAA", 1, 0, 1},              // (PC feature) 0: the scene without the games' own 2x antialiasing (faster)
 };
 
 // values written by name
