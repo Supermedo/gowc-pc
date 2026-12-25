@@ -31,6 +31,7 @@ namespace gowc::engine {
 
 void pc_stick_label_drawn(const u8* entry, FlpMovie* flp);   // PC feature (flash_movie.cpp)
 void pc_res_label_drawn(const u8* entry, FlpMovie* flp);     // issue #85 (flash_movie.cpp)
+bool hud_shape_offscreen(const u8* shape, FlashPlayer* p, const Mat4* m);   // PC feature (flash_display.cpp)
 
 void part_shader_hook(u32);   // 0x19fac8 (c13_frame.cpp, empty)
 
@@ -364,6 +365,9 @@ void flash_shape_draw(const u8* shape, FlashPlayer* p, u32 depth, const Mat4* m,
     (void)depth;
     const u16 idx = *reinterpret_cast<const be<u16>*>(shape);
     if (idx == 0xffff || s16(u16(cx[3])) == 0) return;
+#if GOWC_GAME == 1
+    if (hud_shape_offscreen(shape, p, m)) return;
+#endif
     if (pc_button_shape(p, shape, m, cx)) return;   // PC feature (not PS3 code): drawn as the PC's button icon
     if (u16(p->_d28[0]) != u16(cx[0]) || u16(p->_d28[1]) != u16(cx[1]) || u16(p->_d28[2]) != u16(cx[2]) ||
         u16(p->_d28[3]) != u16(cx[3])) {

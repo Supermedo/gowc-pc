@@ -61,6 +61,7 @@ constexpr Def kDefs[kKeyCount] = {
     {"WideScreen", 0, 0, 1},          // (requests #31, #48, #116)
     {"TextureDump", 0, 0, 1},         // (request #19)
     {"Costume", 0, 0, 7},             // (request #87; GOW1 has 5)
+    {"HudAspect", 0, 0, 2},           // GOW1 HUD aspect: 0 Original, 1 Centered, 2 Anchored
 };
 
 // values written by name
@@ -70,7 +71,9 @@ const char* const kControlPresetNames[] = {"Classic", "ClassicPlus", "Modern", "
 const char* const kVibrationStrengthNames[] = {"Light", "Original", "Strong", "Max"};
 const char* const kDlssModelNames[] = {"Auto", "K", "M", "L"};
 const char* const kFpsCounterSizeNames[] = {"Small", "Medium", "Large"};
+const char* const kHudAspectNames[] = {"Original", "Centered", "Anchored"};
 int value_count(Key k, const char* const** names) {
+    if (k == kHudAspect) { *names = kHudAspectNames; return 3; }
     if (k == kFpsCounterSize) { *names = kFpsCounterSizeNames; return 3; }
     if (k == kUpscaler) { *names = kUpscalerNames; return 3; }
     if (k == kUpscaleMode) { *names = kUpscaleModeNames; return 5; }

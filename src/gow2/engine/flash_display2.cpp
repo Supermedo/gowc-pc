@@ -6,15 +6,21 @@
 // view (*0x7f2e4c), and no view of its own: it takes the drawn view's packet word (+0x3b8).
 #include <cmath>
 #include <cstring>
+#include <unordered_set>
 
 #include "engine/mem/heap.h"
+#include "gow1/engine/model_obj.h"
 #include "gow1/engine/object.h"
 #include "gow1/mem/frame_arena.h"
+#include "gow1/render/draw_context.h"
+#include "gow1/render/mesh.h"
 #include "gow1/render/video.h"
 #include "gow1/render/view.h"
 #include "gow2/engine/flash_player2.h"
+#include "platform/settings.h"
 
 extern "C" {
+extern gowc::be<gowc::s32> g_00577de8;   // GOW2 flow state (11 playing, 12 pause, 13 power_up, 14 death, 15/17 save)
 extern gowc::be<gowc::u32> g_007f2e4c;   // the view the frame is drawn in (render_view2.cpp)
 extern gowc::be<gowc::u32> g_007f437c;   // the slot lists (draw_system.cpp slot_lists2)
 extern gowc::be<gowc::u32> g_007f2e50;   // which pair of slot lists this frame fills (0 / 1)
@@ -24,10 +30,17 @@ extern gowc::u8 g_00822544[];   // (no size: at 0x82253c + 8, not 16-byte aligne
 
 }
 
+namespace gowc::render {
+f32 gfx_aspect_now();   // src/gow2/render/shadow_volume.cpp
+}
+
 namespace gowc::engine {
 
 void pc_flash_start(const void* player);         // src/engine/engine/pc_options.cpp (PC: unlocked frame rate)
 s32 pc_flash_ticks(const void* player, s32 ticks);
+u32 mesh_handle2(ModelObj* o, s32 part, s32 group, s32 level, s32 entry);   // src/gow2/engine/model_draw2.cpp
+extern u32 g_pc_flp_hud2;                        // src/gow2/engine/flp_load2.cpp
+extern u32 g_pc_flp_shell2;                      // src/gow2/engine/flp_load2.cpp
 
 namespace {
 
@@ -242,6 +255,21 @@ void pc_button_shape2(u32 p, u32 shape, u32 parts, const Mat4* mm, const be<u16>
 void pc_button_sprite2(u32 def, u32 p, const Mat4* world, const be<u16>* cx);
 void pc_button_sprite2_done(u32 def);
 
+namespace {
+f32 hud_aspect_scale2();
+bool g_hud_cur_scaled2 = false;
+f32 g_hud_cur_anchor2 = 0.0f;
+std::unordered_set<u32> g_hud_left_prompt_defs2;
+}
+
+// PC feature (called from game_flow2.cpp game_movie_sprites_register2): note R1/R2 bottom-left context prompts
+void pc_hud_register_prompt_def2(u32 def, const char* name) {
+    if (!def || !name) return;
+    if (std::strncmp(name, "R1Btn", 5) == 0 || std::strncmp(name, "R2Btn", 5) == 0) {
+        g_hud_left_prompt_defs2.insert(def);
+    }
+}
+
 // @gow2 0026cb8c  (GOW1 flash_shape_draw 0x1781a4) a shape (+0 its parts, 8 bytes: +4 the shader; +4 its model shape)
 // queued for drawing on slot list `list` (0 / 1) under the matrix (its first two rows scaled by 16): a colour entry
 // first when the colour transform differs from the last one queued on that list (the player's +0xca4 / +0xcac); the
@@ -250,6 +278,34 @@ void flash_shape_draw2(u32 shape, u32 parent, u32 depth, const Mat4* m, const be
     (void)depth;
     if (u16(hr(shape + 4)) == 0xffff || u16(cx[3]) == 0) return;
     const u32 p = w32(sprite_of2(parent) + 0x20);
+    // PC feature: cull Flash shapes that lay completely outside the original 4:3 stage (e.g. off-stage RGB swatches)
+    if (g_hud_cur_scaled2) {
+        if (const f32 hs = hud_aspect_scale2(); hs < 1.0f) {
+            const u32 h = mesh_handle2(ptr<ModelObj>(w32(p + 0xc64)), 0, s32(u32(hr(shape + 4))), 0, 0);
+            if (render::RenderNode* rn = render::draw_context_node(render::g_draw_context.get(), h); rn && u32(rn->_10)) {
+                if (const render::Mesh* mesh = ptr<render::MeshNode>(u32(rn->_10))->mesh.get()) {
+                    const f32 x0 = f32(mesh->bounds.min[0]), x1 = f32(mesh->bounds.max[0]);
+                    const f32 y0 = f32(mesh->bounds.min[1]), y1 = f32(mesh->bounds.max[1]);
+                    if (x1 > x0 && y1 > y0 && std::fabs(x0) < 1e6f && std::fabs(x1) < 1e6f) {
+                        const f32 m0 = f32(m->m[0]) * 16.0f, m4 = f32(m->m[4]) * 16.0f, m12 = f32(m->m[12]);
+                        const f32 vx0 = x0 * m0 + y0 * m4 + m12;
+                        const f32 vx1 = x1 * m0 + y0 * m4 + m12;
+                        const f32 vx2 = x0 * m0 + y1 * m4 + m12;
+                        const f32 vx3 = x1 * m0 + y1 * m4 + m12;
+                        const f32 vmin = std::fmin(std::fmin(vx0, vx1), std::fmin(vx2, vx3));
+                        const f32 vmax = std::fmax(std::fmax(vx0, vx1), std::fmax(vx2, vx3));
+                        const f32 half_v = 0.5f * f32(u32(hr(w32(p + 0xc50) + 0x34))) * 0.1f;
+                        const f32 shift = g_hud_cur_anchor2 * (1.0f - hs) * half_v;
+                        const f32 orig_min = (vmin - shift) / hs;
+                        const f32 orig_max = (vmax - shift) / hs;
+                        if (std::isfinite(orig_min) && std::isfinite(orig_max) &&
+                            (orig_max <= -half_v * 1.001f || orig_min >= half_v * 1.001f))
+                            return;
+                    }
+                }
+            }
+        }
+    }
     const u32 cache = p + 0xca4 + u32(list) * 8;
     if (s16(u16(hr(cache))) != s16(u16(cx[0])) || s16(u16(hr(cache + 2))) != s16(u16(cx[1])) ||
         s16(u16(hr(cache + 4))) != s16(u16(cx[2])) || s16(u16(hr(cache + 6))) != s16(u16(cx[3]))) {
@@ -276,6 +332,32 @@ void flash_shape_draw2(u32 shape, u32 parent, u32 depth, const Mat4* m, const be
     const u32 rec = base + w32(base + 0x18 + u32(hr(shape + 4)) * 4);
     const u32 n = hr(rec + w32(rec + 4) + 4);
     wr(g_007f437c + 0x30) = w32(g_007f437c + 0x30) + n;
+    // PC feature: keep full-screen dark menu backdrops/veils (both FLP_HUDA and FLP_ShellA) spanning 100% of 16:9 width
+    if (n == 1 && s32(g_00577de8) != 11) {
+        if (const f32 hs = hud_aspect_scale2(); hs < 1.0f) {
+            const u32 pp = w32(shape);
+            if (pp && w32(pp + 4) == 0) {
+                const u32 col = w32(pp);
+                if (((col >> 16) & 0xff) < 0x30 && ((col >> 8) & 0xff) < 0x30 && (col & 0xff) < 0x30) {
+                    const u32 h = mesh_handle2(ptr<ModelObj>(w32(p + 0xc64)), 0, s32(u32(hr(shape + 4))), 0, 0);
+                    if (render::RenderNode* rn = render::draw_context_node(render::g_draw_context.get(), h); rn && u32(rn->_10)) {
+                        if (const render::Mesh* mesh = ptr<render::MeshNode>(u32(rn->_10))->mesh.get()) {
+                            const f32 bw = f32(mesh->bounds.max[0]) - f32(mesh->bounds.min[0]);
+                            const f32 span_v = std::fabs(bw * f32(mm->m[0]));
+                            const f32 full_v = f32(u32(hr(w32(p + 0xc50) + 0x34))) * 0.1f * hs;
+                            if (span_v >= full_v * 0.85f) {
+                                const f32 inv = 1.0f / hs;
+                                mm->m[0] = f32(mm->m[0]) * inv;
+                                mm->m[4] = f32(mm->m[4]) * inv;
+                                mm->m[8] = f32(mm->m[8]) * inv;
+                                mm->m[12] = f32(mm->m[12]) * inv;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     // each part's shader goes to an empty function (0x2973e8; GOW1 part_shader_hook)
     pc_button_shape2(p, shape, n, mm, cx, e);   // PC feature: PS button icons shown as the PC's (pc_button_icons.cpp)
 }
@@ -375,6 +457,90 @@ namespace {
 
 void button_update2(u32 def, u32 b, u32 p, u32 depth, const Mat4* m, const be<u16>* cx, s32 flag);
 
+// PC feature: GOW2 4:3 Flash HUD aspect correction & 16:9 corner anchoring (settings.ini HudAspect)
+f32 hud_aspect_scale2() {
+    if (platform::settings::get(platform::settings::kHudAspect) == 0) return 1.0f;
+    const f32 disp = render::gfx_aspect_now();
+    constexpr f32 k43 = 4.0f / 3.0f;
+    if (disp <= k43 + 1e-4f) return 1.0f;
+    return k43 / disp;
+}
+
+bool is_full_width_sprite2(const char* name) {
+    if (!name) return false;
+    return std::strcmp(name, "FadeOutBlk") == 0 || std::strcmp(name, "FadeOut") == 0 ||
+           std::strcmp(name, "DrkCorners") == 0;
+}
+
+bool is_split_menu2(u32 p, const char* name) {
+    if (platform::settings::get(platform::settings::kHudAspect) != 2) return false;
+    if (!name || w32(p + 0xc50) != g_pc_flp_hud2) return false;
+    return std::strcmp(name, "PowerUpMenu") == 0 || std::strcmp(name, "StatusMenu") == 0;
+}
+
+f32 split_menu_child_anchor2(const char* parent_name, const char* child_name, u32 kind, u32 idx, f32 orig_nx) {
+    if (!parent_name) return 0.0f;
+    if (child_name && (std::strcmp(child_name, "BG") == 0 || std::strcmp(child_name, "LevelUpScreen") == 0 ||
+                       std::strcmp(child_name, "FirstTimeScreen") == 0))
+        return 0.0f;
+    if (std::strcmp(parent_name, "PowerUpMenu") == 0) {
+        if (kind == 1 && idx == 132) return -1.0f;   // Spartan helmet art
+        if (child_name && (std::strcmp(child_name, "Overlay") == 0 || std::strcmp(child_name, "MainFill") == 0 ||
+                           std::strcmp(child_name, "Chain") == 0 || std::strcmp(child_name, "ChainDS") == 0 ||
+                           std::strcmp(child_name, "Medallions") == 0 || std::strcmp(child_name, "CheatLoop") == 0 ||
+                           std::strcmp(child_name, "PowerUpEmpty") == 0))
+            return -1.0f;
+        if (kind == 5 && idx == 518) return 1.0f;
+        if (orig_nx < -0.05f) return -1.0f;
+        if (orig_nx > 0.05f) return 1.0f;
+        return 0.0f;
+    }
+    if (std::strcmp(parent_name, "StatusMenu") == 0) {
+        if (kind == 1 && idx == 132) return 1.0f;    // mirrored Spartan helmet art
+        if (child_name && (std::strcmp(child_name, "Overlay") == 0 || std::strcmp(child_name, "MainFill") == 0 ||
+                           std::strcmp(child_name, "Chain") == 0 || std::strcmp(child_name, "ChainDS") == 0 ||
+                           std::strcmp(child_name, "Medallions") == 0 || std::strcmp(child_name, "Cannot") == 0))
+            return 1.0f;
+        if (child_name && (std::strcmp(child_name, "Plate") == 0 || std::strcmp(child_name, "UpgradeInfo") == 0))
+            return -1.0f;
+        if (orig_nx < -0.05f) return -1.0f;
+        if (orig_nx > 0.05f) return 1.0f;
+        return 0.0f;
+    }
+    return 0.0f;
+}
+
+f32 shell_root_anchor2(u32 p, f32 orig_nx) {
+    if (platform::settings::get(platform::settings::kHudAspect) != 2) return 0.0f;
+    if (w32(p + 0xc50) != g_pc_flp_shell2 || s32(g_00577de8) != 3) return 0.0f;
+    return orig_nx < -0.12f ? -1.0f : 0.0f;
+}
+
+f32 hud_sprite_anchor2(u32 p, const char* name) {
+    if (platform::settings::get(platform::settings::kHudAspect) != 2) return 0.0f;
+    if (!name || w32(p + 0xc50) != g_pc_flp_hud2) return 0.0f;
+    // Loading indicator is always right-anchored even when flow != 11 (loading screen).
+    if (std::strcmp(name, "Loading") == 0) return 1.0f;
+    // Only anchor gameplay HUD corners during active gameplay (flow 11) so they never peek past 4:3 menu backdrops.
+    if (s32(g_00577de8) != 11) return 0.0f;
+    if (std::strcmp(name, "MainMeterT") == 0) return -1.0f;
+    if (std::strcmp(name, "TMA") == 0 || std::strcmp(name, "HourGlassMeter") == 0 ||
+        std::strcmp(name, "HitCounter") == 0 || std::strcmp(name, "HitCounterFX") == 0 ||
+        std::strcmp(name, "ComboMilestone") == 0 || std::strcmp(name, "ComboEXP") == 0)
+        return 1.0f;
+    return 0.0f;
+}
+
+void apply_hud_aspect_x2(Mat4& m, u32 p, f32 s, f32 anchor) {
+    const u32 mv = w32(p + 0xc50);
+    const f32 half_v = 0.5f * f32(u32(hr(mv + 0x34))) * 0.1f;
+    const f32 shift = anchor * (1.0f - s) * half_v;
+    m.m[0] = f32(m.m[0]) * s;
+    m.m[4] = f32(m.m[4]) * s;
+    m.m[8] = f32(m.m[8]) * s;
+    m.m[12] = f32(m.m[12]) * s + shift;
+}
+
 // @gow2 0026f640  (GOW1 timeline_update 0x17a5a8) a timeline at a frame: per depth (the def's tracks at +0, 8 bytes:
 // +0 the placements, +4 the depth, +6 their count; a placement is 10 bytes: +0 frame, +2 character, +4 matrix, +6
 // colour transform, +8 name) the placement shown (stepping forward from the one shown, or back when the frame went
@@ -440,7 +606,39 @@ void timeline_update2(u32 def, u32 parent, u32 slots, u32 p, u32 depth, const Ma
         }
         const u32 ch = w32(mv + 4) + chr * 4;
         const u32 idx = hr(ch + 2);
-        switch (u32(hr(ch))) {
+        const u32 kind = u32(hr(ch));
+        const u32 root = w32(p + 0xc54);
+        const bool prev_scaled = g_hud_cur_scaled2;
+        const f32 prev_anchor = g_hud_cur_anchor2;
+        if (!g_hud_cur_scaled2 && kind != 7 && root != 0) {
+            if (parent == root) {
+                if (const f32 hs = hud_aspect_scale2(); hs < 1.0f) {
+                    f32 a = 0.0f;
+                    if (w32(p + 0xc50) == g_pc_flp_shell2 && kind != 6) {
+                        const f32 half_v = 0.5f * f32(u32(hr(mv + 0x34))) * 0.1f;
+                        const f32 orig_nx = half_v > 0.0f ? f32(pm.m[12]) / half_v : 0.0f;
+                        a = shell_root_anchor2(p, orig_nx);
+                    }
+                    apply_hud_aspect_x2(pm, p, hs, a);
+                    g_hud_cur_scaled2 = true;
+                    g_hud_cur_anchor2 = a;
+                }
+            } else if (parent != 0 && w32(parent + 4) == root) {
+                const u32 pna = w32(parent + 8);
+                const char* pn = pna ? ptr<const char>(pna) : nullptr;
+                if (is_split_menu2(p, pn)) {
+                    if (const f32 hs = hud_aspect_scale2(); hs < 1.0f) {
+                        const f32 half_v = 0.5f * f32(u32(hr(mv + 0x34))) * 0.1f;
+                        const f32 orig_nx = half_v > 0.0f ? f32(pm.m[12]) / half_v : 0.0f;
+                        const f32 a = split_menu_child_anchor2(pn, nullptr, kind, idx, orig_nx);
+                        apply_hud_aspect_x2(pm, p, hs, a);
+                        g_hud_cur_scaled2 = true;
+                        g_hud_cur_anchor2 = a;
+                    }
+                }
+            }
+        }
+        switch (kind) {
             case 1:
                 if (u32(c[3]) != 0) flash_shape_draw2(w32(mv + 8) + idx * 8, parent, u16(at), &pm, c, flag, 0);
                 break;
@@ -498,6 +696,8 @@ void timeline_update2(u32 def, u32 parent, u32 slots, u32 p, u32 depth, const Ma
             default:
                 break;
         }
+        g_hud_cur_scaled2 = prev_scaled;
+        g_hud_cur_anchor2 = prev_anchor;
     }
 }
 
@@ -622,9 +822,49 @@ void flash_sprite_update2(u32 def, u32 s, u32 depth, const Mat4* m, const be<u16
     const f32 alpha = fr(s + 0x54);
     if (alpha != 100.0f) c[3] = u16(s32((alpha / 100.0f) * f32(s32(s16(u16(cx[3]))))));
     if (auto hook = *ptr<bfn<void(u32, u32, Mat4*)>>(s + 0x5c)) hook(s, 0, &local);
+    const u32 root = w32(p + 0xc54);
+    const bool prev_scaled = g_hud_cur_scaled2;
+    const f32 prev_anchor = g_hud_cur_anchor2;
+    if (!g_hud_cur_scaled2 && root != 0) {
+        const u32 par = w32(s + 4);
+        const u32 sna = w32(s + 8);
+        const char* sn = sna ? ptr<const char>(sna) : nullptr;
+        if (par == root) {
+            if (!is_full_width_sprite2(sn) && !is_split_menu2(p, sn)) {
+                if (const f32 hs = hud_aspect_scale2(); hs < 1.0f) {
+                    f32 a = hud_sprite_anchor2(p, sn);
+                    if (a == 0.0f && w32(p + 0xc50) == g_pc_flp_shell2) {
+                        const u32 mv = w32(p + 0xc50);
+                        const f32 half_v = 0.5f * f32(u32(hr(mv + 0x34))) * 0.1f;
+                        const f32 orig_nx = half_v > 0.0f ? f32(local.m[12]) / half_v : 0.0f;
+                        a = shell_root_anchor2(p, orig_nx);
+                    }
+                    apply_hud_aspect_x2(local, p, hs, a);
+                    g_hud_cur_scaled2 = true;
+                    g_hud_cur_anchor2 = a;
+                }
+            }
+        } else if (par != 0 && w32(par + 4) == root) {
+            const u32 pna = w32(par + 8);
+            const char* pn = pna ? ptr<const char>(pna) : nullptr;
+            if (is_split_menu2(p, pn)) {
+                if (const f32 hs = hud_aspect_scale2(); hs < 1.0f) {
+                    const u32 mv = w32(p + 0xc50);
+                    const f32 half_v = 0.5f * f32(u32(hr(mv + 0x34))) * 0.1f;
+                    const f32 orig_nx = half_v > 0.0f ? f32(local.m[12]) / half_v : 0.0f;
+                    const f32 a = split_menu_child_anchor2(pn, sn, 7, 0, orig_nx);
+                    apply_hud_aspect_x2(local, p, hs, a);
+                    g_hud_cur_scaled2 = true;
+                    g_hud_cur_anchor2 = a;
+                }
+            }
+        }
+    }
     pc_button_sprite2(def, p, &local, c);   // PC feature: a level movie's button sprite starts
     timeline_update2(def, s, w32(s + 0x28), p, u16(depth), &local, c, flag, hr(s + 0x12));
     pc_button_sprite2_done(def);            // PC feature
+    g_hud_cur_scaled2 = prev_scaled;
+    g_hud_cur_anchor2 = prev_anchor;
 }
 
 namespace {
@@ -734,11 +974,29 @@ void flash_inst_advance2(FlashInst* f) {
     player_frame_input2(p);
     p = player2(f);
     flash_sprite_update2(w32(addr_of(p->movie.get()) + 0x20), addr_of(p->root.get()), 0, &p->m0, p->cx, 0);
+    const f32 extra_hs = hud_aspect_scale2();
     for (u32 i = 0; i < 4; ++i) {
         const u32 o = w32(addr_of(f) + 0xe0 + 4 * i);
         if (!o) continue;
         FlashPlayer2* pl = player2(f);
-        flash_sprite_update2(w32(o + 0x1c), o, 0, &pl->m0, pl->cx, 0);
+        Mat4 em = pl->m0;
+        const u32 sna = w32(o + 8);
+        const char* sn = sna ? ptr<const char>(sna) : nullptr;
+        const bool prev_scaled = g_hud_cur_scaled2;
+        const f32 prev_anchor = g_hud_cur_anchor2;
+        if (extra_hs < 1.0f && !is_full_width_sprite2(sn)) {
+            f32 a = hud_sprite_anchor2(addr_of(pl), sn);
+            if (a == 0.0f && platform::settings::get(platform::settings::kHudAspect) == 2 &&
+                s32(g_00577de8) == 11 && g_hud_left_prompt_defs2.count(w32(o + 0x1c))) {
+                a = -1.0f;
+            }
+            apply_hud_aspect_x2(em, addr_of(pl), extra_hs, a);
+            g_hud_cur_scaled2 = true;
+            g_hud_cur_anchor2 = a;
+        }
+        flash_sprite_update2(w32(o + 0x1c), o, 0, &em, pl->cx, 0);
+        g_hud_cur_scaled2 = prev_scaled;
+        g_hud_cur_anchor2 = prev_anchor;
     }
     player_clear_edges2(player2(f));
     player_run_actions2(player2(f));

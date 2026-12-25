@@ -68,6 +68,9 @@ GOWC_OFFSET(FlpMovie2, n8, 0x54);
 #pragma clang diagnostic pop
 GOWC_SIZE(FlpMovie2, 0x5c);
 
+u32 g_pc_flp_hud2 = 0;     // PC feature: address of loaded FLP_HUDA (flash_display2.cpp)
+u32 g_pc_flp_shell2 = 0;   // PC feature: address of loaded FLP_ShellA (flash_display2.cpp)
+
 namespace {
 
 be<u32>& state_word(u32 off) { return *reinterpret_cast<be<u32>*>(g_007f0e38 + off); }
@@ -843,6 +846,7 @@ bool add_controls_row2(FlpMovie2* flp, const PcControlsList2& L) {
 // @gow2 00275dc0  the FLP_ShellA / FLP_HUDA patches: a list's rows spread evenly between the first and last
 // (6 steps; 0xea84 = off screen), and jumps / constants in their actions
 void flp_patch2(ObjClass*, RecordHeader* rec, FlpMovie2* flp) {
+    if (std::strcmp("FLP_ShellA", rec->name) == 0) g_pc_flp_shell2 = addr_of(flp);
     if (std::strcmp("FLP_ShellA", rec->name) == 0 && flp_patch_pc_shell2(flp)) {   // PC: all ten rows (above)
         add_controls_row2(flp, kShellControls2);   // PC: and the Controls row
         return;
@@ -876,6 +880,7 @@ void flp_patch2(ObjClass*, RecordHeader* rec, FlpMovie2* flp) {
         return;
     }
     if (std::strcmp("FLP_HUDA", rec->name) != 0) return;
+    g_pc_flp_hud2 = addr_of(flp);
     state_word(0x18) = u32(state_word(0x18)) + 1;
     if (flp_patch_pc_hud2(flp)) {   // PC: all the pause menu's Options rows (above)
         add_controls_row2(flp, kHudControls2);   // PC: and the Controls row
