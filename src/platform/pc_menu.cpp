@@ -134,7 +134,16 @@ void game_step(int row, int dir, int& win_idx) {
     case kVsyncRow: toggle(st::kVSync); break;
     case kFpsRow: toggle(st::kUnlockedFps); break;
     case kMaxFpsRow: st::set(st::kMaxFps, kMaxFpsSteps[(max_fps_index() + dir + kMaxFpsCount) % kMaxFpsCount]); break;
-    case kAaRow: toggle(st::kAntiAliasing); break;
+    case kAaRow: {   // (PC feature) the game's own, with FXAA too; on D3D12 also off, FXAA only
+#ifdef _WIN32
+        const int cur = (st::get(st::kGameAA) ? 0 : 2) + (st::get(st::kAntiAliasing) ? 1 : 0), next = (cur + dir + 4) % 4;
+        st::set(st::kGameAA, next < 2);
+        st::set(st::kAntiAliasing, next & 1);
+#else
+        toggle(st::kAntiAliasing);
+#endif
+        break;
+    }
     case kTexRow: st::set(st::kTextureFilter, (st::get(st::kTextureFilter) + dir + 3) % 3); break;
     case kVibRow: {   // (PC feature) one row: Off, then the strengths (Vibration on)
         const int cur = st::get(st::kVibration) ? 1 + st::get(st::kVibrationStrength) : 0, next = (cur + dir + 5) % 5;
@@ -452,7 +461,7 @@ void run(const bd::RawPad* p, bool focused) {
                                         st::kAntiAliasing, st::kTextureFilter, st::kVibration, st::kVibrationStrength, st::kBackgroundAudio,
                                         st::kShowFps, st::kFpsCounterSize, st::kHudOpacity, st::kHideCursor, st::kTrophySound, st::kAutoQte,
                                         st::kCheatHealth, st::kCheatMagic, st::kCheatRage, st::kOrbMultiplier,
-                                        st::kWideScreen, st::kCostume,
+                                        st::kWideScreen, st::kCostume, st::kGameAA,
                                         st::kFullscreen})
                         st::set(key, st::default_value(key));
                     window::set_window_size(uint32_t(st::default_value(st::kWindowWidth)),
@@ -724,7 +733,15 @@ void draw(ui::Canvas& c) {
                 else std::snprintf(v, sizeof v, "<  Refresh rate  >");
                 break;
             }
-            case kAaRow: std::snprintf(v, sizeof v, "<  %s  >", st::get(st::kAntiAliasing) ? "FXAA" : "Game's own"); break;
+            case kAaRow: {
+                static const char* const kAa[4] = {"Game's own", "Game's own + FXAA", "Off (faster)", "FXAA only (faster)"};
+                bool own = true;
+#ifdef _WIN32
+                own = st::get(st::kGameAA) != 0;
+#endif
+                std::snprintf(v, sizeof v, "<  %s  >", kAa[(own ? 0 : 2) + (st::get(st::kAntiAliasing) ? 1 : 0)]);
+                break;
+            }
             case kTexRow: std::snprintf(v, sizeof v, "<  %s  >", kTex[std::clamp(st::get(st::kTextureFilter), 0, 2)]); break;
             case kVibRow: {
                 static const char* const kVib[4] = {"Light", "Original", "Strong", "Max"};

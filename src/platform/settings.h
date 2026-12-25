@@ -60,6 +60,9 @@ enum Key {
     kWideScreen,      // (requests #31, #48, #116) 1: a window wider than 16:9 filled with a wider view (platform/pc_wide.h)
     kTextureDump,     // (request #19, file only) 1: each texture written to textures/dump/<game>/ (platform/rsx/tex_pack.h)
     kCostume,         // (request #87) a new game's costume: 0 the game's choice, 1.. the game's costumes (pc_assist.h)
+    kGameAA,          // PC feature: 1 the games' own antialiasing (the 3D scene drawn twice as wide), 0 without it: half the
+                      // pixels, and see-through effects shaded every 2x2 pixels where the GPU can (D3D12 only; not with an
+                      // upscaler on)
     kKeyCount
 };
 

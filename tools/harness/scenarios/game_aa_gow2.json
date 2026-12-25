@@ -1,0 +1,51 @@
+{
+  "name": "game aa gow2",
+  "description": "GOW2 with GameAA on and off at 2160p: the default keeps the scene's targets twice as wide (7680x2160), GameAA=0 draws them at 3840x2160, and both show the title menu.",
+  "game": "gow2",
+  "launch": {
+    "game": "gow2",
+    "fixed_step": true,
+    "restart": true,
+    "size": "1280x720",
+    "timeout": 180
+  },
+  "defaults": {
+    "timeout_ms": 30000
+  },
+  "steps": [
+    {
+      "until": { "cmd": "status", "expect": { "can_shoot": true } },
+      "timeout_ms": 60000,
+      "every_ms": 250
+    },
+    {
+      "label": "title menu",
+      "until": { "cmd": "game_state", "expect": { "flow_state_name": "menu" }, "allow_error": true },
+      "timeout_ms": 90000,
+      "every_ms": 200
+    },
+    {
+      "label": "on by default",
+      "cmd": "settings_get",
+      "args": { "name": "GameAA" },
+      "expect": { "settings.GameAA": 1 }
+    },
+    { "log": "mark" },
+    { "set": { "Upscaler": "Off" } },
+    { "set": { "RenderHeight": 0 } },
+    { "set": { "RenderScale": 3 } },
+    { "wait": { "frames": 120 } },
+    { "log": "contains", "text": "7680x2160", "since_last": true },
+    { "shot": "gow2_game_aa_on", "not_black": true, "retry": { "times": 3, "wait_frames": 10 } },
+    { "log": "mark" },
+    { "set": { "GameAA": 0 } },
+    { "wait": { "frames": 60 } },
+    { "log": "regex", "pattern": "surface color \\w+ 3840x2160", "since_last": true },
+    { "shot": "gow2_game_aa_off", "not_black": true, "retry": { "times": 3, "wait_frames": 10 } },
+    { "log": "mark" },
+    { "set": { "GameAA": 1 } },
+    { "wait": { "frames": 60 } },
+    { "log": "contains", "text": "7680x2160", "since_last": true }
+  ],
+  "stop": true
+}

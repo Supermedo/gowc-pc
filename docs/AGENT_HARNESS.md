@@ -631,6 +631,7 @@ Included examples under `tools/harness/scenarios/`:
 - `gow1_new_game.json` — launch GOW1 with `fixed_step`, navigate the title screen into New Game, skip intro movies with frame waits, verify gameplay (`hero_health > 0`), capture a screenshot, and stop.
 - `gow1_tour.json` — launch GOW1, `level_load` through all six chapters from the title menu, play each chapter's story movie with `movie_play` and skip it, open the pause menu, cast Poseidon's Rage while frame-stepping, with a screenshot at every stop (~66 s).
 - `ultrawide_gow1.json`, `ultrawide_gow2.json` — parameterized ultrawide sets (`vars.size` defaults to `3440x1440`; pass `--set size=5120x1440` for 32:9, and `--set all_chapters=false` on GOW1 for the 2-chapter subset). Launch with `size`, set `AspectRatio=Auto`, and shoot titles, gameplay, the Power Up menu and cutscenes with `size` and `not_black` checks (`AspectRatio` is skipped on builds without it).
+- `game_aa_gow2.json` — launch GOW2, set 2160p, and switch `GameAA` on, off and on again at the title menu, checking the default, the scene's target size in the log, and a non-black shot of each.
 - `gow1_step_walk.json` — attach to GOW1 in gameplay, pause, save `hero_pos`, step 60 ticks holding `ls_up`, verify `hero_pos` moved, and resume in `finally`.
 
 ### The edit-build-run loop

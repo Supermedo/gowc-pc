@@ -435,6 +435,8 @@ private:
     // tex_surf / tex_fx / fy: the draw's sampled surfaces and their texture coordinate factors (content / scale);
     // frame_start: draw_serial when the frame began; vp_var / fp_var: program -> motion-vector variant text hash
     uint32_t bound_aa = 1;
+    ComPtr<ID3D12GraphicsCommandList5> cl5;   // PC: variable rate shading (null: not on this GPU)
+    static bool game_aa_off() { return platform::settings::get(platform::settings::kGameAA) == 0 && !ups::active(); }
     bool bound_large = false, mv_bound = false, vconst_kept = false;
     uint64_t mv_rtv = 0, frame_start = 0;
     Surface* tex_surf[16]{};
@@ -526,6 +528,11 @@ private:
         }
         HR(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc[0].Get(), nullptr, IID_PPV_ARGS(&cl)));
         HR(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
+        {
+            D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6{};
+            if (SUCCEEDED(dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof o6)) && o6.VariableShadingRateTier >= D3D12_VARIABLE_SHADING_RATE_TIER_1) cl.As(&cl5);
+            gowc::log("[d3d12] variable rate shading: tier %d\n", int(o6.VariableShadingRateTier));
+        }
         fence_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         // upload ring (FRAMES arenas)
         D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_UPLOAD};
@@ -1099,7 +1106,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
     // (gw, gh: the game's size; PC: scales need not be whole numbers, the resource is scaled(gw, scale) wide)
     static uint32_t scaled(uint32_t n, float s) { return s == 1.0f ? n : uint32_t(std::ceil(double(n) * s - 0.01)); }
     Surface* get_surface(uint32_t addr, uint32_t pitch, uint32_t fmt, bool depth, uint32_t gw, uint32_t gh, float scale = 1) {
-        const uint32_t setting = ups::scale_gen(platform::settings::render_scale_gen());
+        const uint32_t setting = ups::scale_gen(platform::settings::render_scale_gen()) ^ (game_aa_off() ? 0x40000000u : 0u);
         const uint32_t w = scaled(gw, scale), h = scaled(gh, scale);
         auto key = std::make_pair(addr, depth);
         auto it = surfaces.find(key);
@@ -1231,8 +1238,10 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         // output's after it)
         const bool large = w >= 600 && h >= 300;
         const float rs = large ? ups::target_scale(platform::settings::render_scale()) : 1.0f;
+        const uint32_t game_aa = sx * sy;
+        if (large && game_aa_off()) sx = sy = 1;   // PC setting GameAA=0: one sample a pixel
         bound_lw = w; bound_lh = h; bound_sx = float(sx) * rs; bound_sy = float(sy) * rs; bound_rs = rs;
-        bound_aa = sx * sy; bound_large = large;
+        bound_aa = game_aa; bound_large = large;
         const uint32_t gw = w * sx, gh = h * sy;
         w = scaled(gw, rs); h = scaled(gh, rs);
         static const uint32_t offs[4] = {M_COLOR_AOFFSET, M_COLOR_BOFFSET, M_COLOR_COFFSET, M_COLOR_DOFFSET};
@@ -2278,6 +2287,11 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
                 for (uint32_t i = 0; i < nrt; i++) if (bound_color[i]) cl->ClearRenderTargetView(rtv_heap.at(bound_color[i]->view), zero, 0, nullptr);
             }
         }
+        // PC setting GameAA=0: the scene's see-through draws (blended, no depth write: particles, glows, trails) shaded once
+        // every 2x2 pixels when the picture is at least twice the game's 720p; stacked over the screen they are most of the GPU's time
+        const bool coarse = cl5 && bound_large && bound_aa > 1 && bound_rs >= 2.0f && game_aa_off() &&
+                            (reg(M_BLEND_ENABLE) & 1) && !((reg(M_DEPTH_TEST) & 1) && (reg(M_DEPTH_MASK) & 1));
+        if (coarse) cl5->RSSetShadingRate(D3D12_SHADING_RATE_2X2, nullptr);
         if (use_index && idx_gpu) {
             D3D12_INDEX_BUFFER_VIEW ib{idx_gpu, UINT(idx_count * 4), DXGI_FORMAT_R32_UINT};
             cl->IASetIndexBuffer(&ib);
@@ -2293,6 +2307,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         } else {
             cl->DrawInstanced(vcount, 1, 0, 0);   // one range from vertex 0, no base index (else drawn indexed)
         }
+        if (coarse) cl5->RSSetShadingRate(D3D12_SHADING_RATE_1X1, nullptr);
         for (uint32_t i = 0; i < nrt; i++) if (bound_color[i]) { bound_color[i]->last_write = draw_serial; bound_color[i]->last_fp = fph; }
         if (bound_depth) bound_depth->last_write = draw_serial;
         const uint32_t* cap = g_cap;
