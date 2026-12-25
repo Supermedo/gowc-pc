@@ -27,6 +27,7 @@
 #include <algorithm>
 
 #include "platform/pc_assist.h"
+#include "platform/settings.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_005761f4;   // the game object (game_init.cpp)
@@ -1049,8 +1050,14 @@ void game_flow_shell_frame2() {
         g_00577de8 = 2;
     } else {
         game_play_mode2();
-        fade_colour_set2(0.0f, 0.0f, 0.0f, 1.0f);   // TOC 0x53ae94, 0x53ae8c
-        g_00577e18 = 1.0f;
+        // PC feature: SkipIntro skips the 1 s fade-in from black on initial title screen entry.
+        if (u32(first) && platform::settings::get(platform::settings::kSkipIntro)) {
+            fade_colour_set2(0.0f, 0.0f, 0.0f, 0.0f);
+            g_00577e18 = 0.0f;
+        } else {
+            fade_colour_set2(0.0f, 0.0f, 0.0f, 1.0f);   // TOC 0x53ae94, 0x53ae8c
+            g_00577e18 = 1.0f;
+        }
         *ptr<be<u32>>(u32(g_005761f4) + 0x394) = 0u;
         g_00577de8 = 3;
     }
