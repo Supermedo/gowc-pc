@@ -29,7 +29,8 @@
       "saves": [
         "{data}/userdata/dev_hdd0/home/00000001/savedata/BCUS98229_GOW1",
         "{data}/userdata/trophies/NPWR00950_00.txt"
-      ]
+      ],
+      "opens": "game"
     },
     {
       "id": "gow2",
@@ -39,7 +40,8 @@
       "saves": [
         "{data}/userdata/dev_hdd0/home/00000001/savedata/BCUS98229_GOW2",
         "{data}/userdata/trophies/NPWR00951_00.txt"
-      ]
+      ],
+      "opens": "game"
     }
   ],
   "folders": {
@@ -50,7 +52,18 @@
     { "id": "mods", "label": "Open Mods Folder", "open": "mods" }
   ],
   "system": {
-    "windows": { "version": "10", "graphics": { "d3d12": "11_0" } },
-    "linux": { "glibc": "2.35", "graphics": { "vulkan": "1.3" } }
+    "windows": {
+      "version": "10",
+      "graphics": { "d3d12": "11_0" },
+      "minimum": { "os": "Windows 10 or 11, 64-bit", "gpu": "A GPU with Direct3D 12" }
+    },
+    "linux": {
+      "glibc": "2.35",
+      "graphics": { "vulkan": "1.3" },
+      "minimum": {
+        "os": "x86_64 Linux with glibc 2.35+ (Ubuntu 22.04+, SteamOS 3+, Fedora 36+, Arch, Debian 12+, or newer)",
+        "gpu": "A Vulkan 1.3-capable GPU (for Native Linux Vulkan or Proton/VKD3D-Proton)"
+      }
+    }
   }
 }
