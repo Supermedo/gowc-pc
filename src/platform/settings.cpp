@@ -1,5 +1,6 @@
 // SuperMedo God of War Collection PC - the PC settings, see settings.h.
 #include "platform/settings.h"
+#include "platform/data_dir.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -99,15 +100,9 @@ std::once_flag g_once;
 std::mutex g_file_lock;
 
 #ifdef _WIN32
-std::wstring file_path() {
-    wchar_t exe[MAX_PATH];
-    const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    std::wstring p(exe, n);
-    const size_t slash = p.find_last_of(L"\\/");
-    return (slash == std::wstring::npos ? std::wstring() : p.substr(0, slash + 1)) + L"settings.ini";
-}
+std::wstring file_path() { return (data_dir::path() / L"settings.ini").wstring(); }
 #else
-std::string file_path() { return (gowc::linux_compat::exe_dir() / "settings.ini").string(); }
+std::string file_path() { return (data_dir::path() / "settings.ini").string(); }
 #endif
 
 int clamp(Key k, int v) { return v < kDefs[k].lo ? kDefs[k].lo : v > kDefs[k].hi ? kDefs[k].hi : v; }

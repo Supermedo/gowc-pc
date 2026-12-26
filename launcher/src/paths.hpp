@@ -58,6 +58,12 @@ std::filesystem::path get_executable_path();
 std::filesystem::path get_home_dir();
 AppPaths get_paths();
 
+// Started by RecompLauncher (RECOMPLAUNCHER is set): it does the updates and the shortcuts, and only the bundled native
+// games are used (no Proton).
+bool under_recomplauncher();
+// Where gow1 / gow2 are started from: game_dir, or the bundled folder itself under RecompLauncher (nothing is copied).
+std::filesystem::path native_binary_dir(const AppPaths& paths);
+
 // Linux <-> Wine Z:\ path conversion (pass-through on Windows or existing drive paths).
 std::string linux_to_wine_path(const std::filesystem::path& p);
 std::filesystem::path wine_to_linux_path(const std::string& raw);

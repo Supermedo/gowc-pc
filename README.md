@@ -1,5 +1,7 @@
 # God of War Collection PC
 
+<a href="https://recomplauncher.com/game/gowc-pc"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native Windows port of **God of War** and **God of War II**, the versions from the PS3 God of War Collection.
 
 There's no emulator here. Both games were decompiled from the PS3 executables, one function at a time, into

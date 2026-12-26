@@ -16,7 +16,8 @@ namespace gowc::boot { int game_main2(int argc, char** argv); }   // boot/main.c
 extern "C" void gowc_run_main_on_arena_stack(int (*fn)(int, char**), int argc, char** argv, int* out_rc);
 #endif
 
-int main(int, char**) {
+int main(int host_argc, char** host_argv) {
+    gowc::game_copy::read_args(host_argc, host_argv);   // (PC feature) --game <path>
     gowc::arena::init();
     gowc::harness::register_game_commands();
     gowc::harness::start(2);   // PC harness: TCP control server when GOWC_HARNESS is set

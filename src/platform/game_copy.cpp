@@ -4,6 +4,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #else
 #include <cstdlib>
@@ -24,6 +25,7 @@
 #include <vector>
 
 #include "gowc/arena.h"
+#include "platform/data_dir.h"
 #include "sdk/iso_image.h"
 
 namespace fs = std::filesystem;
@@ -412,7 +414,7 @@ bool is_disc_line(const std::string& l, std::string* value) {
 
 std::optional<fs::path> ini_disc() {
     std::string text;
-    fs::path ini_base = exe_dir();
+    fs::path ini_base = data_dir::path();
     if (!read_whole(ini_base / L"gowc.ini", text)) {
 #ifndef _WIN32
         std::error_code ec;
@@ -484,7 +486,7 @@ std::optional<Location> resolve(std::wstring* problem) {
 // the choice kept: GOWC_DISC for the processes this one starts; gowc.ini's disc= line (the other lines kept)
 void save(const Location& loc) {
     SetEnvironmentVariableW(L"GOWC_DISC", loc.root.c_str());
-    const fs::path ini = exe_dir() / L"gowc.ini", tmp = exe_dir() / L"gowc.ini.new";
+    const fs::path ini = data_dir::path() / L"gowc.ini", tmp = data_dir::path() / L"gowc.ini.new";
     std::string text, out;
     read_whole(ini, text);
     const std::string line = "disc=" + utf8(loc.root.wstring());
@@ -705,6 +707,24 @@ void log_location(const Location& l) {
 }
 
 }  // namespace
+
+void read_args(int argc, char** argv) {
+#ifdef _WIN32
+    (void)argc, (void)argv;   // (main's own are in the system code page)
+    int n = 0;
+    LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n);
+    for (int i = 1; w && i < n; ++i) {
+        if (std::wcsncmp(w[i], L"--game=", 7) == 0 && w[i][7]) SetEnvironmentVariableW(L"GOWC_DISC", w[i] + 7);
+        else if (std::wcscmp(w[i], L"--game") == 0 && i + 1 < n) SetEnvironmentVariableW(L"GOWC_DISC", w[++i]);
+    }
+    LocalFree(w);
+#else
+    for (int i = 1; i < argc; ++i) {
+        if (std::strncmp(argv[i], "--game=", 7) == 0 && argv[i][7]) ::setenv("GOWC_DISC", argv[i] + 7, 1);
+        else if (std::strcmp(argv[i], "--game") == 0 && i + 1 < argc) ::setenv("GOWC_DISC", argv[++i], 1);
+    }
+#endif
+}
 
 const Location& location() {
     std::call_once(g_once, [] {

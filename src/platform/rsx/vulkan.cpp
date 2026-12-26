@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "gowc/arena.h"
+#include "platform/data_dir.h"
 #include "platform/linux_compat.h"
 #include "platform/pc_overlay.h"
 #include "platform/pc_wide.h"
@@ -933,7 +934,9 @@ private:
 
         // Shader disk cache directory (in build/ or next to exe, never touching ~/.local/share/gowc-pc)
         const char* cenv = std::getenv("GOWC_VK_SHADER_CACHE");
-        cache_dir = (cenv && *cenv) ? fs::path(cenv) : (fs::path(gowc::linux_compat::exe_dir()) / "vk_shader_cache");
+        cache_dir = (cenv && *cenv) ? fs::path(cenv)
+                    : !data_dir::launcher_data().empty() ? data_dir::launcher_data() / "cache" / "vk_shader_cache"
+                                                         : (fs::path(gowc::linux_compat::exe_dir()) / "vk_shader_cache");
         std::error_code ec;
         fs::create_directories(cache_dir, ec);
 

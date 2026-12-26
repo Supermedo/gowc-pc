@@ -19,6 +19,9 @@ Start `gamesel.exe` (or `gow1.exe` / `gow2.exe`). If the port doesn't find your 
 Your choice is kept in `gowc.ini` next to the exe (`disc=<path>`). You can also write that line yourself. A path
 relative to the exe's folder works too, for example `disc=GOWC` or `disc=GOWC.iso`.
 
+`--game=<path>` (or `--game <path>`) on the command line uses that copy for one run and saves nothing. It works with
+`gamesel.exe`, `gow1.exe` and `gow2.exe`. `gamesel.exe --launch gow1` (or `gow2`) goes straight into that game.
+
 A copy placed next to the exe (in the exe's folder or one folder below) is found without asking.
 
 ## Changing it later
