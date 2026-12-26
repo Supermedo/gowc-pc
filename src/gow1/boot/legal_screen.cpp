@@ -12,6 +12,7 @@
 #include "gow1/render/font.h"
 #include "gow1/render/gfx.h"
 #include "gow1/render/video.h"
+#include "platform/settings.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_006d0864;   // the frame's length so far
@@ -44,6 +45,8 @@ GOWC_OFFSET(ScreenQuad, shader, 0x44);
 void loading_frame() {
     g_loading_frames = u32(g_loading_frames) + 1;
     if (u32(g_loading_hidden)) return;
+    // PC feature: SkipIntro skips drawing boot legal screen frames so R_Perm / R_Shell load at full speed.
+    if (platform::settings::get(platform::settings::kSkipIntro)) return;
     render::draw_context_begin_frame(render::g_draw_context);
     // the frame's length so far, on the 512-cycle clock (the clock_ticks of system_class.cpp, inlined)
     const u32 t = u32(ps2clock::cycles() >> 9);
@@ -86,10 +89,13 @@ u32 loading_frames_off();   // main.cpp
 void legal_screen_end() {
     if (loading_frames_off()) return;
     g_loading_no_overlay = 1;
-    loading_frame();
-    // PS3: `while (frames <= 359);` on a value read once (a hang if it were short; the boot's loading frames
-    // have always passed 360 by now). Here the remaining frames are drawn.
-    while (u32(g_loading_frames) <= 0x167) loading_frame();
+    // PC feature: SkipIntro skips the 6-second (360-frame) legal screen hold once R_Shell is loaded.
+    if (!platform::settings::get(platform::settings::kSkipIntro)) {
+        loading_frame();
+        // PS3: `while (frames <= 359);` on a value read once (a hang if it were short; the boot's loading frames
+        // have always passed 360 by now). Here the remaining frames are drawn.
+        while (u32(g_loading_frames) <= 0x167) loading_frame();
+    }
     if (assets::AssetHandle* h = g_legal_screen.get()) h->vt->destroy(h);
     g_legal_screen = nullptr;
 }

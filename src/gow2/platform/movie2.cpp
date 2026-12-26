@@ -30,6 +30,7 @@
 #include "gow1/scream/stream.h"
 #include "gow2/harness/harness_gow2.h"
 #include "gow1/sound/sound_init.h"
+#include "platform/settings.h"
 #include "sdk/libc.h"
 #include "sdk/ps3_api.h"
 
@@ -236,11 +237,14 @@ void movie_run2() {
         movie_draw_pictures2();
         if (g_mt_on) mt = mt_now();
         // PC harness (no PS3 counterpart): also honour runtime var movie_skip (off by default, no PS3 change when 0).
-        if ((m.skippable || bool(gowc::harness::g_var_movie_skip)) && --skip_wait < 0) {
+        // PC feature (request #127): SkipMovies allows skipping any FMV / intro movie with face buttons or Start.
+        const bool pc_skip = platform::settings::get(platform::settings::kSkipMovies) != 0;
+        if ((m.skippable || bool(gowc::harness::g_var_movie_skip) || pc_skip) && --skip_wait < 0) {
             const auto* pad = reinterpret_cast<const be<u32>*>(g_00822544 + 0x28);   // pad 0: held, held before
             const u32 held = pad[0];
             const u32 released = (held ^ u32(pad[1])) & ~held & ~stale;
-            if (released & (0x40 | 0x20 | 0x80)) {   // cross, circle, square
+            const u32 skip_mask = pc_skip ? (0x40u | 0x20u | 0x80u | 0x800u) : (0x40u | 0x20u | 0x80u);
+            if (released & skip_mask) {   // cross, circle, square (and start with SkipMovies)
                 if (released & 0x10) m.skip_requested = 1;
                 return movie_end2();
             }

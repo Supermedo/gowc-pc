@@ -45,6 +45,7 @@
 #include "platform/pc_menu.h"
 #include "platform/pc_overlay.h"
 #include "platform/pc_ui.h"
+#include "platform/settings.h"
 #include "platform/window.h"
 #include "sdk/gcm_inline.h"
 #include "sdk/libc.h"
@@ -150,7 +151,13 @@ void update(Menu& m, const Input& in) {
         } else if (in.cross) {
             if (m.index == 2) m.overlay = kTiny;
             else if (m.index == 3) gowc::platform::pc_menu::open(gowc::platform::pc_menu::kSettings);   // (PC feature, k20) SETTINGS, in place of the credits movie
-            else m.leave = kTiny;   // 0, 1: start a game
+            else if (gowc::platform::settings::get(gowc::platform::settings::kSkipIntro)) {
+                // PC feature: SkipIntro launches the selected game immediately without the 1.5 s fade-out
+                m.launch = m.index;
+                m.quit = true;
+            } else {
+                m.leave = kTiny;   // 0, 1: start a game
+            }
         } else if (in.circle || in.quit_key) {
             m.quit = true;          // (PC) circle / Esc on the menu quits; the PS3 menu had no way out
         }
@@ -521,6 +528,7 @@ int main(int, char**) {
     start_music();
 
     Menu m;
+    if (gowc::platform::settings::get(gowc::platform::settings::kSkipIntro)) m.black = 0.0f;   // PC feature: SkipIntro skips launcher fade-in
     LARGE_INTEGER freq, t0, now;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t0);

@@ -38,6 +38,7 @@ namespace gowc::snd { void sound_groups_fade2(s32 in, u32 mask); }   // 0x2a7b90
 #include "sdk/ps3_api.h"
 #include "engine/platform/movie.h"
 #include "platform/pc_wide.h"
+#include "platform/settings.h"
 
 extern "C" {
 extern gowc::u8 g_006cfe0c[0x194];   // the sound settings (level_sets.cpp): +0x34 the class 24 manager
@@ -391,11 +392,14 @@ void movie_run() {
         }
         movie_clock();
         movie_draw_pictures();
-        if (m.skippable && --skip_wait < 0) {
+        // PC feature (request #127): SkipMovies allows skipping any FMV / intro movie (including Semo01) with face buttons or Start.
+        const bool pc_skip = platform::settings::get(platform::settings::kSkipMovies) != 0;
+        if ((m.skippable || pc_skip) && --skip_wait < 0) {
             const auto* pad = reinterpret_cast<const be<u32>*>(g_006d074c + 8 + 0x28);   // pad 0: held, held before
             const u32 held = pad[0];
             const u32 released = (held ^ u32(pad[1])) & ~held & ~stale;
-            if (released & (0x40 | 0x20 | 0x80)) {   // cross, circle, square
+            const u32 skip_mask = pc_skip ? (0x40u | 0x20u | 0x80u | 0x800u) : (0x40u | 0x20u | 0x80u);
+            if (released & skip_mask) {   // cross, circle, square (and start with SkipMovies)
                 if (released & 0x10) m.skip_requested = 1;
                 return movie_end();
             }

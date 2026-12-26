@@ -14,6 +14,7 @@
 #include "gow1/render/font.h"
 #include "gow1/render/gfx.h"
 #include "gow1/render/video.h"
+#include "platform/settings.h"
 
 extern "C" {
 extern gowc::be<gowc::u32> g_00822658;   // the frame's length so far (GOW1 0x6d0864)
@@ -59,6 +60,8 @@ struct ScreenQuad {
 void legal_frame_draw(s32 /*gfx*/, s32 /*pal*/) {
     LegalScreens& s = S();
     if (u32(s.hidden)) return;
+    // PC feature: SkipIntro skips drawing boot legal screen frames while R_Perm / R_Shell load.
+    if (platform::settings::get(platform::settings::kSkipIntro)) return;
     render::draw_context_begin_frame(render::g_draw_context);
     const u32 t = u32(ps2clock::cycles() >> 9);
     auto& clock = ps2clock::g_clock;
@@ -197,6 +200,11 @@ void legal_screens_frame() {
 void legal_screens_finish2() {
     if (u32(g_00543694) == 1) return;
     g_00543694 = 1;
+    // PC feature: SkipIntro skips waiting out the legal screens' display delays once R_Shell is loaded.
+    if (platform::settings::get(platform::settings::kSkipIntro)) {
+        g_00543698 = s32(S().count) - 1;
+        return;
+    }
     while (s32(S().count) - 1 > s32(g_00543698)) legal_screens_frame();
 }
 
