@@ -1,8 +1,10 @@
 # third_party
 
-Upscaler SDK files. Both upscalers are optional: the exes load their DLLs at run time, and if the DLLs aren't next
-to the exes the upscaler option simply doesn't show up. CMake copies whatever DLLs it finds below into the build
-folder.
+This folder contains the nlohmann JSON single header (version 3.12.0), used by Discord RPC, and upscaler SDK files.
+The nlohmann JSON library is MIT licensed; see [nlohmann/LICENSE.MIT](nlohmann/LICENSE.MIT).
+
+Both upscalers are optional: the exes load their DLLs at run time, and if the DLLs aren't next to the exes the
+upscaler option simply doesn't show up. CMake copies whatever DLLs it finds below into the build folder.
 
 ## AMD FSR (FidelityFX SDK)
 

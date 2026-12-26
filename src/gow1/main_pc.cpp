@@ -5,6 +5,7 @@
 // call the decompiled main() with the arguments the PS3 passed (argv[0] is the executable's disc path).
 #include "gow1/boot/boot.h"
 #include "gowc/arena.h"
+#include "platform/discord_rpc.h"
 #include "platform/game_copy.h"
 #include "platform/game_exit.h"
 #include "platform/harness/harness.h"
@@ -24,11 +25,13 @@ int main(int, char**) {
     gowc::boot::run_static_initializers();
     static char arg0[] = "/dev_bdvd/PS3_GAME/USRDIR/GOW1.self";
     static char* argv[] = {arg0, nullptr};
+    gowc::platform::discord_rpc::start(1);
 #ifdef _WIN32
-    return gowc::boot::game_main(1, argv);
+    const int rc = gowc::boot::game_main(1, argv);
 #else
     int rc = 0;
     gowc_run_main_on_arena_stack(gowc::boot::game_main, 1, argv, &rc);
-    return rc;
 #endif
+    gowc::platform::discord_rpc::stop();
+    return rc;
 }
