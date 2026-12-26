@@ -56,7 +56,7 @@
 #include "gow1/foe/fight_grid.h"
 #include "gow1/harness/harness_gow1.h"
 
-extern "C" { extern gowc::bep<gowc::vfs::TweakTemplate> g_0053b63c; }   // the OrbEmitter template (PC k11 orbs aid)
+extern "C" { extern gowc::bep<gowc::vfs::TweakTemplate> g_0053b63c; }   // the OrbEmitter template (orbs aid)
 namespace gowc::game { void player_ctl_destruct(PlayerCtl* p); }
 namespace gowc::game { void player_ctl_destroy(PlayerCtl* p); }
 namespace gowc::game { struct PlayerBrain; void player_brain_destruct(PlayerBrain* b); }
@@ -1309,7 +1309,13 @@ void player_rage_add(PlayerCtl* p, f32 v) {
 // and rage (+0x3f4: filled through player_rage_add, so the game's own checks hold, and kept full while it is on)
 void pc_cheats_frame(PlayerCtl* p) {
     namespace pa = platform::pc_assist;
-    if (pa::cheat(pa::kCheatHealth))
+    // (issue #132) no health refill in the last Ares fight: while the Blade of the Gods is out (+0xc bit 8,
+    // athena_blade_give / athena_blade_remove) Ares's health is set to Kratos's missing health every frame
+    // (player_soldier_sync), so a full Kratos left Ares at 0: Ares died as the fight began, his death movie's
+    // warp came before the next level had loaded and the screen stayed white (the checkpoint just before
+    // brought it back each time)
+    const bool health_shared = (u32(p->_0c) & 8) != 0;
+    if (pa::cheat(pa::kCheatHealth) && !health_shared)
         if (rope::Creature* c = p->creature.get()) engine::actor_set_164(reinterpret_cast<engine::Actor*>(c), f32(c->_168));
     if (pa::cheat(pa::kCheatMagic)) st<be<f32>>(0x3f0) = f32(st<be<f32>>(0x14 + u32(st<u8>(0x40b)) * 4));
     if (pa::cheat(pa::kCheatRage)) {

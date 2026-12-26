@@ -22,6 +22,11 @@ bool auto_qte();
 // (the game thread, the prompt hooks) a QTE prompt was drawn this frame: what it asks for (`action`: a bindings::Action
 // for kQteMash)
 void note_qte(Qte kind, int action);
+// (issue #130; the game thread, each game's game_prompt_show_queued) the HUD prompt slot whose prompt is up (-1: none).
+// Slot 2 is what the hero holds (both games' actor_tie: GOW1's ballista crank "WiggleBackForth", GOW2's turning handles'
+// stick rotation): a stick prompt there tells the player how to move what he holds, it is no QTE, and the turned or
+// shaken stick only fought the player's own push. A button mash there (GOW1's "R2ButtonPress" door lift) still counts.
+void note_prompt_slot(int slot);
 // (the game thread, src/sdk/pad.cpp: every read of port 0, after pc_camera::filter_pad) the assists' input
 void filter_pad(bindings::Ps3Pad& p);
 

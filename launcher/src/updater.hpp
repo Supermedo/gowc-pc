@@ -42,6 +42,7 @@ std::string sha256_hex(std::string_view data);                  // lowercase hex
 bool is_release_download_url(std::string_view url);             // https://github.com/Supermedo/gowc-pc/releases/download/...
 bool looks_like_appimage(std::string_view head);                // ELF with the AppImage type 2 mark ("AI" 2 at byte 8)
 std::string parse_sha256_text(std::string_view text);           // the first word if it is 64 hex digits (lowercased)
+bool is_appimage_extract_dir(std::string_view path);            // /.../appimage_extracted_<hex> (an unpacked run)
 
 // Linux: the AppImage updates itself from the same GitHub releases. start_check() offers the release's AppImage
 // when this launcher runs from an AppImage ($APPIMAGE) in a folder it can write to; begin_install() downloads it
@@ -51,6 +52,9 @@ std::string parse_sha256_text(std::string_view text);           // the first wor
 // AppImage in this same process. Off with GOWC_NO_UPDATE=1 or "appimage_updates=off" in gowc.ini (not "updates=off",
 // which the launcher writes itself for the game picker under Wine); GOWC_UPDATE_URL=<url>
 // reads another release description (a test aid; its download links are then not limited to GitHub).
+// Unpacked runs (APPIMAGE_EXTRACT_AND_RUN=1, as Flatpak Steam does it): the AppImage runtime leaves each version's
+// files in <tmp>/appimage_extracted_<hash> and never deletes them, so exec_restart() names the old folder in
+// GOWC_PREVIOUS_APPDIR and the new version's clean_old() removes it.
 struct InstallProgress {
     int stage = 0;  // 0 idle, 1 downloading, 2 checking, 3 installed (restart), 4 failed
     uint64_t got = 0;

@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "platform/pc_camera.h"
@@ -24,6 +26,9 @@ using Clock = std::chrono::steady_clock;
 // the prompt seen last and when (a prompt counts for kFresh after it was last drawn: one frame at 15 FPS)
 std::atomic<int> g_kind{kQteNone}, g_action{-1};
 std::atomic<int64_t> g_seen_ns{0};
+std::atomic<int> g_slot{-1};      // (issue #130) the HUD prompt slot that is up
+std::atomic<int> g_kind_slot{-1}; // (issue #130) the slot that was up when the prompt seen last was drawn
+constexpr int kHoldSlot = 2;
 constexpr int64_t kFresh = 70'000'000;
 int64_t now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(); }
 
@@ -91,8 +96,11 @@ void note_qte(Qte kind, int action) {
     if (kind == kQteNone) return;
     g_kind = kind;
     g_action = action;
+    g_kind_slot = g_slot.load();   // (its slot kept with it: a hold prompt let go stays the player's for kFresh too)
     g_seen_ns = now_ns();
 }
+
+void note_prompt_slot(int slot) { g_slot = slot; }
 
 void filter_pad(bd::Ps3Pad& p) {
     static uint64_t reads = 0;
@@ -101,6 +109,15 @@ void filter_pad(bd::Ps3Pad& p) {
     const int64_t t = now_ns();
     if (t - g_seen_ns.load() > kFresh) return;
     const int kind = g_kind.load();
+    const int slot = g_kind_slot.load();
+    if (static const bool log = std::getenv("GOWC_QTELOG") != nullptr; log) {   // (PC test aid, issue #130)
+        static int last_kind = -1, last_slot = -9;
+        if (kind != last_kind || slot != last_slot)
+            std::fprintf(stderr, "[qte] kind %d slot %d action %d -> %s\n", kind, slot, g_action.load(),
+                         slot == kHoldSlot && kind != kQteMash ? "left to the player" : "assisted");
+        last_kind = kind, last_slot = slot;
+    }
+    if (slot == kHoldSlot && kind != kQteMash) return;   // (issue #130) a held thing's stick prompt: not a QTE
     const double secs = double(t) * 1e-9;
     switch (kind) {
     case kQteMash: {

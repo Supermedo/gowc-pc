@@ -373,6 +373,22 @@ private:
     uint64_t h_ts_freq = 0;
     bool h_ts_open = false;
     bool h_ts_submitted[FRAMES]{};
+    // (PC test aid GOWC_DRAWQ=1: one-frame stretched polygons) every draw's covered samples (an occlusion
+    // query each) and its inputs (vertex constants, hashes of its vertex and index bytes); a draw that covers far more
+    // in one frame than the same draw in the frames before and after is logged as "[drawq] spike" with what of its
+    // inputs differs from both neighbours. Off by default.
+    struct DqInfo { uint64_t key, vp, fp, vh, ih; uint32_t index, n, vmin, vmax, rt, w, h, tex0, blend, raced; uint64_t samples, cin, cprim, psinv; uint32_t afmt[16], aea[16], iea, ielem, ifirst, icount, nranges, ibase, ind; std::vector<std::pair<uint32_t, uint32_t>> rg; };
+    struct DqGen { std::vector<DqInfo> d; std::vector<float> vc; std::unordered_map<uint64_t, uint32_t> at; uint64_t flip = 0; uint32_t resolved = 0; };
+    static constexpr uint32_t kDq = 8192;
+    const bool dq_on = [] { const char* e = std::getenv("GOWC_DRAWQ"); return e && *e == '1'; }();
+    ComPtr<ID3D12QueryHeap> dq_heap;
+    ComPtr<ID3D12Resource> dq_buf, dq_sbuf;
+    ComPtr<ID3D12QueryHeap> dq_sheap;   // pipeline statistics (clipper in/out, pixel shader runs)
+    const uint64_t* dq_ptr = nullptr;
+    const D3D12_QUERY_DATA_PIPELINE_STATISTICS* dq_sptr = nullptr;
+    DqGen dq_slot[FRAMES], dq_last, dq_before;
+    std::unordered_map<uint64_t, uint32_t> dq_seen;   // this frame's key -> occurrences (repeated draws)
+    uint64_t dq_raced = 0;
     bool h_ts_has_sample[FRAMES]{};
     double h_ts_accum_ms[FRAMES]{};
     ComPtr<ID3D12Resource> upload;
@@ -969,7 +985,151 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             h_ts_open = true;
         }
     }
+    void dq_resolve() {
+        DqGen& g0 = dq_slot[frame];
+        const uint32_t used = uint32_t(g0.d.size());
+        if (!dq_ptr || used <= g0.resolved) return;
+        cl->ResolveQueryData(dq_heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, UINT(frame * kDq + g0.resolved), UINT(used - g0.resolved),
+                             dq_buf.Get(), UINT64(frame * kDq + g0.resolved) * 8);
+        cl->ResolveQueryData(dq_sheap.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, UINT(frame * kDq + g0.resolved), UINT(used - g0.resolved),
+                             dq_sbuf.Get(), UINT64(frame * kDq + g0.resolved) * sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS));
+        g0.resolved = used;
+    }
+    // the slot's queries are done (its fence waited): spikes of the frame before it, judged by both neighbours
+    void dq_read(int slot) {
+        if (!dq_ptr) return;
+        DqGen& c = dq_slot[slot];
+        c.d.resize(c.resolved);
+        c.at.clear();
+        for (uint32_t i = 0; i < c.resolved; i++) {
+            const D3D12_QUERY_DATA_PIPELINE_STATISTICS& ps = dq_sptr[slot * kDq + i];
+            c.d[i].samples = dq_ptr[slot * kDq + i]; c.d[i].cin = ps.CInvocations; c.d[i].cprim = ps.CPrimitives; c.d[i].psinv = ps.PSInvocations;
+            c.at[c.d[i].key] = i;
+        }
+        for (uint32_t li = 0; li < uint32_t(dq_last.d.size()); li++) {
+            const DqInfo& d = dq_last.d[li];
+            const auto b = dq_before.at.find(d.key), a = c.at.find(d.key);
+            if (b == dq_before.at.end() || a == c.at.end()) continue;
+            const DqInfo &db = dq_before.d[b->second], &da = c.d[a->second];
+            if (!(d.samples > 6000 && d.samples > 4 * std::max(db.samples, da.samples) + 3000)) continue;
+            gowc::log("[drawq] spike flip %llu draw %u: %llu samples (before %llu, after %llu) n %u v %u-%u rt %08x %ux%u tex0 %08x blend %x "
+                      "vp %016llx fp %016llx | vertex bytes %s, indices %s, raced %u/%u/%u\n", (unsigned long long)dq_last.flip, d.index,
+                      (unsigned long long)d.samples, (unsigned long long)db.samples, (unsigned long long)da.samples, d.n, d.vmin, d.vmax, d.rt,
+                      d.w, d.h, d.tex0, d.blend, (unsigned long long)d.vp, (unsigned long long)d.fp,
+                      d.vh == db.vh && d.vh == da.vh ? "same" : d.vh != db.vh && d.vh != da.vh && db.vh == da.vh ? "DIFFER (neighbours agree)" : "change",
+                      d.ih == db.ih && d.ih == da.ih ? "same" : d.ih != db.ih && d.ih != da.ih && db.ih == da.ih ? "DIFFER (neighbours agree)" : "change",
+                      db.raced, d.raced, da.raced);
+            gowc::log("[drawq]   clipper in/out, pixel shader runs: before %llu/%llu %llu, now %llu/%llu %llu, after %llu/%llu %llu\n",
+                      (unsigned long long)db.cin, (unsigned long long)db.cprim, (unsigned long long)db.psinv, (unsigned long long)d.cin,
+                      (unsigned long long)d.cprim, (unsigned long long)d.psinv, (unsigned long long)da.cin, (unsigned long long)da.cprim,
+                      (unsigned long long)da.psinv);
+            // constants unlike both neighbours (beyond the neighbours' own change)
+            const float *vl = &dq_last.vc[size_t(li) * 1872], *vb = &dq_before.vc[size_t(b->second) * 1872], *va = &c.vc[size_t(a->second) * 1872];
+            int shown = 0, odd = 0;
+            for (int r = 0; r < 468; r++) {
+                float dev = 0, ref = 0;
+                for (int k = 0; k < 4; k++) {
+                    const float x = vl[4 * r + k], p = vb[4 * r + k], q = va[4 * r + k];
+                    const float m = 0.5f * (p + q), span = std::fabs(p - q);
+                    dev = std::max(dev, std::fabs(x - m) - span);
+                    ref = std::max(ref, std::max(std::fabs(p), std::fabs(q)));
+                    if (x != x) dev = 1e30f;
+                }
+                if (dev > 0.05f * ref + 0.05f) {
+                    odd++;
+                    if (shown++ < 24)
+                        gowc::log("[drawq]   c%-3d now %g %g %g %g | before %g %g %g %g | after %g %g %g %g\n", r, vl[4 * r], vl[4 * r + 1], vl[4 * r + 2],
+                                  vl[4 * r + 3], vb[4 * r], vb[4 * r + 1], vb[4 * r + 2], vb[4 * r + 3], va[4 * r], va[4 * r + 1], va[4 * r + 2], va[4 * r + 3]);
+                }
+            }
+            gowc::log("[drawq]   %d constant rows unlike both neighbours\n", odd);
+            static int dumps = 0;   // the first spikes of big meshes: constants of the 3 frames + the draw's data, for offline checks
+            if (d.n >= 300) gowc::log("[drawq]   indexed %u ranges %u base %u index ea %08x\n", d.ind, d.nranges, d.ibase, d.iea);
+            if (dumps < 6 && d.n >= 300 && d.iea) {
+                char name[96]; snprintf(name, sizeof name, "dq_spike_%llu_%u.txt", (unsigned long long)dq_last.flip, d.index);
+                if (FILE* f = fopen(name, "w")) {
+                    dumps++;
+                    fprintf(f, "draw %u flip %llu vp %016llx n %u v %u-%u samples %llu/%llu/%llu\n", d.index, (unsigned long long)dq_last.flip,
+                            (unsigned long long)d.vp, d.n, d.vmin, d.vmax, (unsigned long long)db.samples, (unsigned long long)d.samples, (unsigned long long)da.samples);
+                    const float* gens[3] = {vb, vl, va};
+                    const char* gn[3] = {"before", "now", "after"};
+                    for (int gi = 0; gi < 3; gi++) for (int r = 0; r < 468; r++)
+                        fprintf(f, "c %s %d %.9g %.9g %.9g %.9g\n", gn[gi], r, gens[gi][4 * r], gens[gi][4 * r + 1], gens[gi][4 * r + 2], gens[gi][4 * r + 3]);
+                    for (int i = 0; i < 16; i++) {
+                        const uint32_t fm = d.afmt[i], type = fm & 0xf, size = (fm >> 4) & 0xf, stride = (fm >> 8) & 0xff;
+                        if (!size || !d.aea[i]) continue;
+                        static const uint32_t tb[8] = {0, 2, 4, 2, 1, 2, 4, 1};
+                        const uint32_t elem = type == 6 ? 4 : tb[type & 7] * size;
+                        for (uint32_t v = d.vmin; v <= d.vmax; v++) {
+                            const uint8_t* q = mem(d.aea[i] + v * stride);
+                            fprintf(f, "a %d %u %u %u ", i, type, size, v);
+                            for (uint32_t k = 0; k < elem; k++) fprintf(f, "%02x", q[k]);
+                            fprintf(f, "\n");
+                        }
+                    }
+                    fprintf(f, "base %u\ni", d.ibase);
+                    for (auto& rr : d.rg) for (uint32_t k = 0; k < rr.second; k++) {
+                        const uint8_t* q = mem(d.iea + d.ielem * (rr.first + k));
+                        fprintf(f, " %u", d.ielem == 2 ? uint32_t(q[0] << 8 | q[1]) : uint32_t(q[0] << 24 | q[1] << 16 | q[2] << 8 | q[3]));
+                    }
+                    fprintf(f, "\n");
+                    fclose(f);
+                    gowc::log("[drawq]   data in %s\n", name);
+                }
+            }
+        }
+        dq_before = std::move(dq_last);
+        dq_last = std::move(c);
+        c = DqGen{};
+    }
+    bool dq_begin() {
+        if (!dq_on) return false;
+        if (!dq_heap) {
+            D3D12_QUERY_HEAP_DESC qhd{D3D12_QUERY_HEAP_TYPE_OCCLUSION, UINT(kDq * FRAMES), 0};
+            D3D12_HEAP_PROPERTIES rhp{D3D12_HEAP_TYPE_READBACK};
+            D3D12_RESOURCE_DESC qbd = buffer_desc(uint64_t(kDq) * FRAMES * 8);
+            void* p = nullptr;
+            if (FAILED(dev->CreateQueryHeap(&qhd, IID_PPV_ARGS(&dq_heap))) ||
+                FAILED(dev->CreateCommittedResource(&rhp, D3D12_HEAP_FLAG_NONE, &qbd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&dq_buf))) ||
+                FAILED(dq_buf->Map(0, nullptr, &p))) {
+                gowc::log("[drawq] no query heap\n");
+                return false;
+            }
+            D3D12_QUERY_HEAP_DESC shd{D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS, UINT(kDq * FRAMES), 0};
+            D3D12_RESOURCE_DESC sbd = buffer_desc(uint64_t(kDq) * FRAMES * sizeof(D3D12_QUERY_DATA_PIPELINE_STATISTICS));
+            void* sp = nullptr;
+            if (FAILED(dev->CreateQueryHeap(&shd, IID_PPV_ARGS(&dq_sheap))) ||
+                FAILED(dev->CreateCommittedResource(&rhp, D3D12_HEAP_FLAG_NONE, &sbd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&dq_sbuf))) ||
+                FAILED(dq_sbuf->Map(0, nullptr, &sp))) {
+                gowc::log("[drawq] no query heap\n");
+                return false;
+            }
+            dq_ptr = static_cast<const uint64_t*>(p);
+            dq_sptr = static_cast<const D3D12_QUERY_DATA_PIPELINE_STATISTICS*>(sp);
+            gowc::log("[drawq] on\n");
+        }
+        DqGen& g0 = dq_slot[frame];
+        if (g0.d.size() >= kDq) return false;
+        if (g0.d.empty()) { g0.flip = g.flip_count.load() + 1; dq_seen.clear(); }
+        cl->BeginQuery(dq_heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, UINT(frame * kDq + g0.d.size()));
+        cl->BeginQuery(dq_sheap.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, UINT(frame * kDq + g0.d.size()));
+        return true;
+    }
+    void dq_end(uint64_t vp, uint64_t fp, uint32_t n, uint32_t vmin, uint32_t vmax, uint64_t vh, uint64_t ih, uint32_t raced) {
+        DqGen& g0 = dq_slot[frame];
+        cl->EndQuery(dq_heap.Get(), D3D12_QUERY_TYPE_OCCLUSION, UINT(frame * kDq + g0.d.size()));
+        cl->EndQuery(dq_sheap.Get(), D3D12_QUERY_TYPE_PIPELINE_STATISTICS, UINT(frame * kDq + g0.d.size()));
+        DqInfo d{};
+        d.vp = vp; d.fp = fp; d.vh = vh; d.ih = ih; d.raced = raced; d.index = st_draws; d.n = n; d.vmin = vmin; d.vmax = vmax;
+        d.rt = bound_color[0] ? bound_color[0]->addr : 0; d.w = bound_w; d.h = bound_h;
+        d.tex0 = reg(M_TEXTURE); d.blend = reg(M_BLEND_ENABLE) ? reg(M_BLEND_DF) : 0;
+        const uint64_t k0 = vp * 0x9e3779b97f4a7c15ull ^ fp ^ (uint64_t(n) << 40) ^ (uint64_t(vmin) << 20) ^ d.rt ^ (uint64_t(d.tex0) << 32);
+        d.key = k0 + 0x632be59bd9b4e019ull * dq_seen[k0]++;
+        g0.d.push_back(d);
+        g0.vc.insert(g0.vc.end(), &vconst[0][0], &vconst[0][0] + 1872);
+    }
     void ts_end_and_resolve() {
+        dq_resolve();
         if (h_ts_ptr && h_ts_open) {
             cl->EndQuery(h_ts_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(frame * 2 + 1));
             cl->ResolveQueryData(h_ts_heap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, UINT(frame * 2), 2,
@@ -1048,6 +1208,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             }
         }
         ts_read_slot(frame, false);   // PC harness: publish completed GPU frame time (no-op when off)
+        dq_read(frame);               // (PC test aid GOWC_DRAWQ)
         HR(alloc[frame]->Reset());
         upload_pos = 0; srv_pos = 0; srv_gen++;
         begin_list();
@@ -2237,6 +2398,9 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
         Alloc vba = upload_alloc(vsize, 16);
         if (!inline_vbytes.empty()) memcpy(vba.cpu, inline_vbytes.data(), inline_vbytes.size());
         for (auto& c : vcopies) memcpy(vba.cpu + c.at, mem(c.src), c.bytes);
+        static std::vector<uint64_t> dq_copy_h;   // (PC test aid GOWC_DRAWQ) the guest bytes' hash right after the copy
+        dq_copy_h.clear();
+        if (dq_on) for (auto& c : vcopies) dq_copy_h.push_back(fnv(mem(c.src), c.bytes));
 
         phase_mark(6);
         // ---- record
@@ -2278,6 +2442,7 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
                 for (uint32_t i = 0; i < nrt; i++) if (bound_color[i]) cl->ClearRenderTargetView(rtv_heap.at(bound_color[i]->view), zero, 0, nullptr);
             }
         }
+        const bool dq = dq_begin();   // (PC test aid GOWC_DRAWQ)
         if (use_index && idx_gpu) {
             D3D12_INDEX_BUFFER_VIEW ib{idx_gpu, UINT(idx_count * 4), DXGI_FORMAT_R32_UINT};
             cl->IASetIndexBuffer(&ib);
@@ -2292,6 +2457,41 @@ float4 ps_x32f(float4 p : SV_Position) : SV_Target { return float4(asfloat(word(
             cl->DrawInstanced(vcount, 1, 0, 0);
         } else {
             cl->DrawInstanced(vcount, 1, 0, 0);   // one range from vertex 0, no base index (else drawn indexed)
+        }
+        if (dq) {
+            uint32_t vcnt = use_index ? (idx_gpu ? idx_count : uint32_t(idx.size())) : inline_words.empty() ? 0 : vcount;
+            if (!use_index && inline_words.empty()) for (auto& r : ranges) vcnt += r.count;
+            // the bytes the GPU reads (copied when recorded) and whether guest memory changed since that copy
+            uint64_t vh = fnv(inline_vbytes.data(), inline_vbytes.size());
+            uint32_t raced = 0;
+            for (size_t k = 0; k < vcopies.size() && k < dq_copy_h.size(); k++) {   // (the upload heap is slow to read)
+                const uint64_t h1 = dq_copy_h[k];
+                if (fnv(mem(vcopies[k].src), vcopies[k].bytes) != h1) raced++;
+                vh = fnv(&h1, 8, vh);
+            }
+            uint64_t ih = 0;
+            if (!idx.empty()) ih = fnv(idx.data(), idx.size() * 4);
+            else if (indexed) {
+                const uint32_t dma = reg(M_INDEX_DMA), ia = offset_to_ea(reg(M_INDEX_ADDRESS), dma & 0xf), elem = ((dma >> 4) & 0xf) == 1 ? 2 : 4;
+                ih = elem;
+                for (auto& r : ranges) ih = fnv(mem(ia + elem * r.first), size_t(r.count) * elem, ih);
+            }
+            if (raced) dq_raced++;
+            dq_end(vph, fph, vcnt, vmin, vmax, vh, ih, raced);
+            DqInfo& dl = dq_slot[frame].d.back();
+            for (int i = 0; i < 16; i++) {
+                const uint32_t o = reg(M_VERTEX_ARRAY_OFFSET + 4 * i);
+                dl.afmt[i] = reg(M_VERTEX_ARRAY_FORMAT + 4 * i);
+                dl.aea[i] = offset_to_ea((o & 0x7fffffff) + reg(M_VERTEX_BASE_OFFSET), o >> 31);
+            }
+            dl.nranges = uint32_t(ranges.size());
+            dl.ibase = reg(M_VERTEX_BASE_INDEX); dl.ind = indexed ? 1 : 0;
+            if (indexed && !ranges.empty()) {
+                const uint32_t dma = reg(M_INDEX_DMA);
+                dl.iea = offset_to_ea(reg(M_INDEX_ADDRESS), dma & 0xf); dl.ielem = ((dma >> 4) & 0xf) == 1 ? 2 : 4;
+                dl.ifirst = ranges[0].first; dl.icount = ranges[0].count;
+                for (auto& r : ranges) dl.rg.emplace_back(r.first, r.count);
+            }
         }
         for (uint32_t i = 0; i < nrt; i++) if (bound_color[i]) { bound_color[i]->last_write = draw_serial; bound_color[i]->last_fp = fph; }
         if (bound_depth) bound_depth->last_write = draw_serial;

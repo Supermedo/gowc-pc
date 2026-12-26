@@ -1095,6 +1095,19 @@ void test_updater_linux_appimage_helpers() {
     CHECK(parse_sha256_text("zzcb86f30f8de95d9fdca3eb918c611cc0992afe9612ff12ebb5ec6e75f7522f") == "");
     CHECK(parse_sha256_text("") == "");
 
+    CHECK(is_appimage_extract_dir("/tmp/appimage_extracted_1d2805ea86b7271aa59e92241defa6f7"));
+    CHECK(is_appimage_extract_dir("/run/user/1000/appimage_extracted_7898EBBA7DEE26AE"));
+    CHECK(!is_appimage_extract_dir(""));
+    CHECK(!is_appimage_extract_dir("/"));
+    CHECK(!is_appimage_extract_dir("tmp/appimage_extracted_1d2805ea86b7271a"));
+    CHECK(!is_appimage_extract_dir("/tmp/appimage_extracted_1d2805ea86b7271a/"));
+    CHECK(!is_appimage_extract_dir("/tmp/appimage_extracted_"));
+    CHECK(!is_appimage_extract_dir("/tmp/appimage_extracted_1d28"));
+    CHECK(!is_appimage_extract_dir("/tmp/appimage_extracted_1d2805ea86b7271x"));
+    CHECK(!is_appimage_extract_dir("/tmp/.mount_God_offLPpHJ"));
+    CHECK(!is_appimage_extract_dir("/home/medo"));
+    CHECK(!is_appimage_extract_dir("/tmp/../home/appimage_extracted_1d2805ea86b7271a"));
+
     std::string release_json = R"({
       "tag_name": "v0.1.17",
       "html_url": "https://github.com/Supermedo/gowc-pc/releases/tag/v0.1.17",

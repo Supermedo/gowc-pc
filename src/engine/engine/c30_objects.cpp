@@ -2,6 +2,7 @@
 // (see c30_objects.h).
 #include "engine/engine/c30_objects.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include "gow1/engine/c30_factory.h"
@@ -23,8 +24,16 @@ void c30_obj_a4_construct(C30ObjA4* o, u8* p) {
     std::memcpy(o->body, p + 0x84, 0x58);
     o->_9c = f32(*reinterpret_cast<be<f32>*>(p + 0xdc));
     o->_a0 = f32(*reinterpret_cast<be<f32>*>(p + 0xe0));
-    std::strcpy(o->name, reinterpret_cast<char*>(p + 0x54));
-    std::strcpy(o->name2, reinterpret_cast<char*>(p + 0x6c));
+    // (issue #149, as #118 in c13_obj_construct) the PS3 strcpy: a 24-character name fills name[0x18] and the copy
+    // goes on into the next field (name2, then body), which the PS3 and the Windows build do without harm. Copied
+    // through the object's bytes so the native Linux build's fortified strcpy does not stop the game on it (its
+    // "buffer overflow detected" abort here while a GOW2 level loaded).
+    auto ps3_strcpy = [o](u32 at, const u8* src) {
+        const size_t n = std::min(std::strlen(reinterpret_cast<const char*>(src)) + 1, size_t(sizeof(C30ObjA4) - at));
+        std::memcpy(reinterpret_cast<u8*>(o) + at, src, n);
+    };
+    ps3_strcpy(0x14, p + 0x54);   // name
+    ps3_strcpy(0x2c, p + 0x6c);   // name2
 }
 
 // @gow1 001e8e60 @gow2 002e7a28 @gow2 002e7b28 @gow1 001e8d60
@@ -33,7 +42,11 @@ void c30_obj_34_construct(C30Obj34* o, u8* p) {
     objdef_init_from(&o->def, reinterpret_cast<const ObjDefSrc*>(p), 0);
     o->src_04 = *reinterpret_cast<be<u32>*>(p + 4);
     o->flags = *reinterpret_cast<be<u32>*>(p + 0x54);
-    std::strcpy(o->name, reinterpret_cast<char*>(p + 0x70));
+    {   // (issue #149, as in c30_obj_a4_construct) the PS3 strcpy through the object's bytes: a 24-character name's
+        // 0 lands on flags' first byte as on the PS3, without the Linux build's fortified strcpy stopping the game
+        const char* src = reinterpret_cast<const char*>(p + 0x70);
+        std::memcpy(reinterpret_cast<u8*>(o) + 0x14, src, std::min(std::strlen(src) + 1, size_t(sizeof(C30Obj34) - 0x14)));
+    }
     const u32 kind = u32(o->flags) & 3;
     if (kind == 0) {
         o->extra = camera_curve_find(reinterpret_cast<char*>(p + 0x58));

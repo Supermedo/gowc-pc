@@ -1109,6 +1109,38 @@ void lx_install_job() {
     s.stage.store(3, std::memory_order_release);
 }
 
+// After a self-update in an unpacked run: the old version's files, which the AppImage runtime never deletes. Only a
+// real directory of ours named appimage_extracted_<hex> that holds this launcher, and never the one in use now.
+void lx_remove_previous_appdir() {
+    const std::string prev = env_str("GOWC_PREVIOUS_APPDIR");
+    if (prev.empty() || !is_appimage_extract_dir(prev)) return;
+    struct stat st {};
+    if (::lstat(prev.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::getuid()) return;
+    char* rp = ::realpath(prev.c_str(), nullptr);
+    if (!rp) return;
+    const std::string real_prev(rp);
+    std::free(rp);
+    if (!is_appimage_extract_dir(real_prev)) return;
+    const std::string cur = env_str("APPDIR");
+    if (!cur.empty()) {
+        if (char* rc = ::realpath(cur.c_str(), nullptr)) {
+            const bool same = (real_prev == rc);
+            std::free(rc);
+            if (same) return;
+        }
+    }
+    struct stat ls {};
+    if (::lstat((real_prev + "/usr/bin/gowc-launcher").c_str(), &ls) != 0 || !S_ISREG(ls.st_mode)) return;
+    std::error_code ec;
+    const auto removed = fs::remove_all(real_prev, ec);
+    if (ec) {
+        lx_log("could not remove the previous version's unpacked files " + real_prev + ": " + ec.message());
+    } else {
+        lx_log("removed the previous version's unpacked files " + real_prev + " (" + std::to_string(removed) +
+               " entries)");
+    }
+}
+
 #endif  // !_WIN32
 
 }  // namespace
@@ -1145,6 +1177,20 @@ std::string parse_sha256_text(std::string_view text) {
         if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return {};
     }
     return out;
+}
+
+bool is_appimage_extract_dir(std::string_view path) {
+    static constexpr std::string_view kPrefix = "appimage_extracted_";
+    if (path.size() < 2 || path.front() != '/' || path.back() == '/') return false;
+    if (path.find("/../") != std::string_view::npos || path.find("/./") != std::string_view::npos) return false;
+    const std::string_view name = path.substr(path.rfind('/') + 1);
+    if (name.size() <= kPrefix.size() || name.compare(0, kPrefix.size(), kPrefix) != 0) return false;
+    const std::string_view hash = name.substr(kPrefix.size());
+    if (hash.size() < 8 || hash.size() > 64) return false;
+    for (char c : hash) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+    }
+    return true;
 }
 
 bool is_newer_version(std::string_view tag, std::string_view current) {
@@ -1337,6 +1383,7 @@ void clean_old(const fs::path& game_dir) {
     }
 #else
     (void)game_dir;
+    lx_remove_previous_appdir();
     const std::string ai = lx_appimage_path();
     if (ai.empty()) return;
     const std::string prefix = lx_base_of(ai) + ".update-";
@@ -1582,7 +1629,12 @@ void exec_restart(int argc, char** argv) {
     }
     std::vector<std::string> args{ai};
     for (int i = 1; i < argc; ++i) args.emplace_back(argv[i]);
-    const std::vector<std::string> env = lx_host_env();
+    std::vector<std::string> env = lx_host_env();
+    env.erase(std::remove_if(env.begin(), env.end(),
+                             [](const std::string& e) { return e.rfind("GOWC_PREVIOUS_APPDIR=", 0) == 0; }),
+              env.end());
+    const std::string appdir = env_str("APPDIR");
+    if (is_appimage_extract_dir(appdir)) env.push_back("GOWC_PREVIOUS_APPDIR=" + appdir);  // the new one removes it
     std::vector<char*> av, ev;
     for (const std::string& a : args) av.push_back(const_cast<char*>(a.c_str()));
     av.push_back(nullptr);

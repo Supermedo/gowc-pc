@@ -787,7 +787,7 @@ std::string vs_variant(const std::string& hlsl) {
     std::string s = hlsl;
     const char* main_at = "V2P main(uint vid : SV_VertexID) {\n";
     const char* epi_at = "    V2P r;\n";
-    const char* pos_at = "    r.pos = float4((win.x * surf.z * 2.0 - 1.0) * w, ny * w, win.z * w, w);\n";
+    const char* pos_at = "    r.pos = float4(p.x * (vp_scale.x * surf.z * 2.0) + w * (vp_offset.x * surf.z * 2.0 - 1.0), ny, p.z * vp_scale.z + w * vp_offset.z, w);\n";
     const size_t m = s.find(main_at), e = s.find(epi_at);
     if (m == std::string::npos || e == std::string::npos || e < m || s.find(pos_at) == std::string::npos) return {};
     // the program once more with last frame's constants: only its position is used
@@ -800,10 +800,10 @@ std::string vs_variant(const std::string& hlsl) {
         return {};
     if (!insert_after(s, pos_at,
                       "    r.mv_cur = r.pos;\n"
-                      "    { float4 q = mv_prev_pos_(vid); float qw = q.w;\n"
-                      "      float3 qn = (abs(qw) > 1e-30 ? q.xyz / qw : q.xyz) * vp_scale.xyz + vp_offset.xyz;\n"
-                      "      float qy = (misc.x & 1) ? (qn.y * surf.w * 2.0 - 1.0) : (1.0 - qn.y * surf.w * 2.0);\n"
-                      "      r.mv_prev = float4((qn.x * surf.z * 2.0 - 1.0) * qw, qy * qw, 0, qw); }\n"
+                      "    { float4 q = mv_prev_pos_(vid); float qw = q.w;   // (the same linear map as r.pos, PC)\n"
+                      "      float qyw = q.y * (vp_scale.y * surf.w * 2.0) + qw * (vp_offset.y * surf.w * 2.0);\n"
+                      "      float qy = (misc.x & 1) ? (qyw - qw) : (qw - qyw);\n"
+                      "      r.mv_prev = float4(q.x * (vp_scale.x * surf.z * 2.0) + qw * (vp_offset.x * surf.z * 2.0 - 1.0), qy, 0, qw); }\n"
                       "    r.pos.xy += pc_scale.yz * r.pos.w;   // (PC upscaling: the sub-pixel jitter)\n"))
         return {};
     return s;

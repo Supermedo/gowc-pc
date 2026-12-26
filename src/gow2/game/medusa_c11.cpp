@@ -117,7 +117,7 @@ void medusa_flash_fx_c11(engine::Mat4 m) {
 
 // @gow2 0011b714  the Medusa head's flash (no player: nothing). Without the magic for its cost (+0x2c) the "no
 // magic" sound; else the cost is paid and SND_MEDUSA_RAY_SHOT plays on the hero. The flash leaves the player's
-// current target's model place along minus its y row (none: the origin, along -z), straightened against the hero's
+// current target's model place along minus its z row (none: the origin, along -z), straightened against the hero's
 // node's x row (its component along minus that row taken out), with its effect placed by the look matrix's
 // inverse. Every creature the touch about the point 8 x the reach (+0x18) ahead finds (0x11941c: ahead within
 // (reach + the state's +0x38) x 16, in the state's cone +0x34) and that the eye sees (0x11882c, to its height
@@ -138,10 +138,12 @@ void medusa_head_flash_c11() {
     if (player_slot14_target_c9()) {
         engine::Mat4 tm;
         engine::instance_model_matrix(&tm, ptr<engine::Instance>(player_slot14_target_c9()));
-        dx = -f32(tm.m[4]);
-        dy = -f32(tm.m[5]);
-        dz = -f32(tm.m[6]);
-        dw = -f32(tm.m[7]);
+        // (issue #134) minus the z row (the matrix's +0x20, as the beam's 0x11be54 too): the port once took the y row,
+        // so the flash pointed at the floor from the raised head, showed as an upright pillar and stunned nothing
+        dx = -f32(tm.m[8]);
+        dy = -f32(tm.m[9]);
+        dz = -f32(tm.m[10]);
+        dw = -f32(tm.m[11]);
         px = tm.m[12];
         py = tm.m[13];
         pz = tm.m[14];

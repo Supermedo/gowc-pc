@@ -368,12 +368,16 @@ VpProgram translate_vp(const uint32_t* ucode, uint32_t start) {
     s += ";\n    float4 cc0 = float4(0, 0, 0, 0), cc1 = float4(0, 0, 0, 0);\n    int4 a0 = int4(0, 0, 0, 0), a1 = int4(0, 0, 0, 0);\n";
     s += body;
     s += R"(    V2P r;
-    // RSX viewport transform: window = pos / w * scale + offset; then to D3D clip space keeping w for perspective
+    // RSX viewport transform (window = pos / w * scale + offset) taken to D3D clip space keeping w, written as the one
+    // linear map it is, with no division: D3D = pos * scale * 2 / size + w * (offset * 2 / size - 1). A vertex exactly
+    // on the camera plane (w == 0 in float) keeps its place and is clipped as on the RSX. (PC: the division
+    // form skipped w == 0 and put such a vertex at the clip-space origin; GOW2's chariot straps pass the camera, and in
+    // that frame a few of their off-screen triangles became wedges across the picture.)
     float4 p = o0;
     float w = p.w;
-    float3 win = (abs(w) > 1e-30 ? p.xyz / w : p.xyz) * vp_scale.xyz + vp_offset.xyz;
-    float ny = (misc.x & 1) ? (win.y * surf.w * 2.0 - 1.0) : (1.0 - win.y * surf.w * 2.0);
-    r.pos = float4((win.x * surf.z * 2.0 - 1.0) * w, ny * w, win.z * w, w);
+    float wy = p.y * (vp_scale.y * surf.w * 2.0) + w * (vp_offset.y * surf.w * 2.0);
+    float ny = (misc.x & 1) ? (wy - w) : (w - wy);
+    r.pos = float4(p.x * (vp_scale.x * surf.z * 2.0) + w * (vp_offset.x * surf.z * 2.0 - 1.0), ny, p.z * vp_scale.z + w * vp_offset.z, w);
     r.col0 = o1; r.col1 = o2; r.bcol0 = o3; r.bcol1 = o4;
     r.fog = o5.xxxx;
     r.tc0 = o7; r.tc1 = o8; r.tc2 = o9; r.tc3 = o10; r.tc4 = o11; r.tc5 = o12; r.tc6 = o13; r.tc7 = o14; r.tc8 = o15; r.tc9 = o6;

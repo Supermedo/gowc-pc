@@ -458,10 +458,12 @@ void game_prompt_show_queued2() {
     auto gw = [g](u32 off) { return u32(*reinterpret_cast<be<u32>*>(g + off)); };
     if (gw(0x1f9c) || gw(0x1fa0) || gw(0x1fa4)) return;
     u32 id = 0;
-    for (s32 i = 7; i >= 0; --i) {
+    s32 i = 7;
+    for (; i >= 0; --i) {
         id = *reinterpret_cast<be<u32>*>(g_00577c30 + 0x7c + 4 * u32(i));
         if (id) break;
     }
+    platform::pc_assist::note_prompt_slot(i);   // PC feature (issue #130): Auto QTE leaves the hold slot's prompt alone
     // PC test aid (env only, not PS3 behaviour): GOWC_PROMPT_TEST=<name>[,<name>...] (without "PB_") shows
     // those button sprites in turn (a new one every 120 frames of this call) when the game shows none
     static const char* const test = std::getenv("GOWC_PROMPT_TEST");
